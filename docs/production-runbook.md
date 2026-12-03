@@ -4,8 +4,10 @@
 서비스 서버로 쓴다. 지금 서비스는 다른 호스트(WSL 박스)에서
 `compose.yml` + `compose.pilot.yml`로 돌고 호스트 nginx가 `127.0.0.1:3100`으로 프록시한다.
 이 문서는 그 스택을 chaebee.net으로 옮기는 절차다. 파일럿 운영 절차 일반(키 회전, 백업 확인,
-크레딧 조정, 접속기록 점검 등)은 [`docs/pilot-runbook.md`](pilot-runbook.md)를 그대로 쓴다 —
-compose 명령에 `-f compose.production.yml`을 한 개 더 붙이는 것만 다르다.
+크레딧 조정, 접속기록 점검 등)은 [`docs/pilot-runbook.md`](pilot-runbook.md)를 그대로 쓰되,
+**이 서버의 모든 `docker compose` 명령은 세 파일(`-f compose.yml -f compose.pilot.yml -f
+compose.production.yml`)을 함께 쓴다 — 일회성 운영 명령도 예외가 아니다.** 파일럿 실행서의
+예시는 `-f compose.yml` 하나로 적혀 있으므로 그대로 복사하면 안 된다(§5.1).
 
 ## 서버 사실과 함께 도는 서비스
 
@@ -27,10 +29,13 @@ compose 명령에 `-f compose.production.yml`을 한 개 더 붙이는 것만 �
 | Next.js | 3000 | |
 | MariaDB | 127.0.0.1:3306 | |
 
-easy-doc이 쓰는 호스트 포트는 `127.0.0.1:3100`(프런트)과 `127.0.0.1:8100`(API) 둘뿐이고 둘 다
-비어 있다. `compose.yml`의 `127.0.0.1:8080:80`은 `compose.pilot.yml`이 `!override`로 3100으로
-바꾸므로 Tomcat과 부딪히지 않는다. PostgreSQL은 파일럿 오버레이가 호스트 포트를 닫아 Docker
-네트워크 안에서만 접근한다(5432도 비어 있지만 열지 않는다).
+easy-doc이 이 서버에서 쓰는 호스트 포트는 **`127.0.0.1:3100`(프런트) 하나뿐이다.**
+`compose.yml`의 `127.0.0.1:8080:80`은 `compose.pilot.yml`이 `!override`로 3100으로 바꾸므로
+Tomcat과 부딪히지 않고, API의 `127.0.0.1:8100`과 PostgreSQL의 `5432`는 오버레이가 닫는다
+(`compose.production.yml`의 `ports: !reset []`, `compose.pilot.yml`의 `ports: !reset []`).
+**이 서버는 우리만 쓰는 호스트가 아니므로 loopback을 신뢰 경계로 보지 않는다** — 같은 서버의
+다른 사용자·프로세스도 loopback 포트에 붙을 수 있다. 그래서 공개 경로 하나만 남기고,
+API·DB는 Compose 네트워크 안에서만 접근한다. 직접 봐야 할 때는 `docker compose … exec`를 쓴다.
 
 ```text
 browser -> Apache :443 (ops/apache/easydoc.kr.conf) -> 127.0.0.1:3100
@@ -107,6 +112,15 @@ FRONTEND_IMAGE=easy-doc-frontend:<적재한 태그>
 없으면 기동이 아니라 `docker compose config` 단계에서 멈춘다 — 옛 `:local` 이미지가 조용히
 뜨는 사고를 막기 위한 장치다.
 
+**결제 런타임 프로필은 이 이관으로 바뀌지 않는다.** `EASYDOC_RUNTIME_PROFILE`과
+`EASYDOC_WORKER_PROFILES_INCLUDE`는 옛 호스트의 `.env`에 있는 값을 **그대로 가져온다** —
+오늘 파일럿은 둘 다 `local`이고 결제는 `toss_test`다. 호스트를 옮기는 작업과 `production`
+/`toss_live`로 바꾸는 작업은 **다른 일**이며, 후자는
+[`docs/pilot-runbook.md`](pilot-runbook.md)의 「Production Start 출시 게이트」가 정하는
+별도의 의도된 변경이다. 바꿀 때는 두 변수를 **함께** 바꾼다 — 한 줄만 바꾸면 상시 컨테이너와
+`admin-grant` 같은 일회성 명령이 서로 다른 결제 설정으로 돈다. 이관 당일에는 두 줄을 건드리지
+않는 것이 정상이다.
+
 메모리 상한과 PostgreSQL 설정은 `.env`에 적지 않으면 `compose.production.yml`의 기본값을
 쓴다(값과 뜻은 `.env.example`의 「운영 서버 메모리 상한」, 계산은 §9 참고).
 
@@ -170,26 +184,30 @@ sha256sum /tmp/easydoc-cutover.dump | tee /tmp/easydoc-cutover.sha256
 
 `postgres`는 켜 둔 상태로 덤프한다. 이 순간부터 서비스는 멈춘 상태다(옛 호스트 nginx가 502).
 
-대조용 건수를 같은 시점에 적어 둔다.
+대조용 건수를 같은 시점에 **파일로** 적어 둔다. 쓰기를 멈춘 뒤에 뽑아야 복원본과 비교할 수
+있다. public 스키마의 모든 테이블을 세고, 새 서버에서 §4.4가 **같은 질의**를 돌린다.
 
 ```bash
 docker compose -f compose.yml -f compose.pilot.yml exec -T postgres sh -ec \
-  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
-     select 1, count(*) from flyway_schema_history
-     union all select 2, count(*) from users
-     union all select 3, count(*) from workspaces
-     union all select 4, count(*) from documents
-     union all select 5, count(*) from conversions
-     union all select 6, count(*) from subscription_payments
-     union all select 7, count(*) from credit_transactions
-     union all select 8, count(*) from personal_data_access_logs
-     order by 1"'
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F"|" -c "
+     select relname,
+            (xpath(E'"'"'/row/c/text()'"'"',
+                   query_to_xml(format(E'"'"'select count(*) as c from %I.%I'"'"', schemaname, relname),
+                                false, true, '"'"''"'"')))[1]::text::bigint as rows
+       from pg_stat_user_tables
+      where schemaname = '"'"'public'"'"'
+      order by relname"' > /tmp/counts-old.txt
+wc -l < /tmp/counts-old.txt
+head -5 /tmp/counts-old.txt
 ```
+
+이 파일을 덤프와 함께 새 서버로 복사한다(§4.2).
 
 ### 4.2 새 서버로 복사
 
 ```bash
-scp /tmp/easydoc-cutover.dump /tmp/easydoc-cutover.sha256 deploy@chaebee.net:/tmp/
+scp /tmp/easydoc-cutover.dump /tmp/easydoc-cutover.sha256 /tmp/counts-old.txt \
+  deploy@chaebee.net:/tmp/
 # 새 서버
 cd /tmp && sha256sum --check easydoc-cutover.sha256
 ```
@@ -211,26 +229,56 @@ docker compose $COMPOSE exec -T postgres sh -ec \
   'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "select count(*) from pg_tables where schemaname = current_schema()"'
 
 docker compose $COMPOSE exec -T postgres sh -ec \
-  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges' \
+  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges \
+     --single-transaction --exit-on-error' \
   < /tmp/easydoc-cutover.dump
+echo "pg_restore exit=$?"
 ```
 
-### 4.4 복원 검증
+**이 종료 코드를 눈으로 확인하는 것이 이 단계의 합격 조건이다.** `0`이 아니면 다음 단계로
+가지 않는다.
 
-`flyway_schema_history` 건수와 위 §4.1의 건수가 **같아야** 한다.
+- `--exit-on-error`: `pg_restore`의 기본값은 오류를 세어 놓고 **계속 진행한 뒤 0으로
+  끝내는** 것이다. 그러면 일부만 복원된 DB 위에서 Flyway가 돌아간다.
+- `--single-transaction`: 전부 아니면 전무로 만든다(이 옵션은 `--exit-on-error`를 포함한다).
+  실패하면 DB가 **빈 상태로 남아** 볼륨을 다시 만들지 않고 바로 재시도할 수 있다. 확인
+  결과: 잘린 덤프로 돌리면 종료 코드 1이고 복원 뒤 테이블 수는 0이었다.
+- 큰 덤프에서 `--single-transaction`이 메모리·락 때문에 실패하면, **그때만**
+  `--exit-on-error`만 남기고 다시 시도한다(그 경우 실패 시 DB를 지우고 다시 시작한다).
+- 복원은 평소보다 메모리를 더 쓴다. 필요하면 이 단계 동안만 `.env`에
+  `EASYDOC_POSTGRES_MEMORY_LIMIT=1g`, `EASYDOC_POSTGRES_MAINTENANCE_WORK_MEM=128MB`를 두고
+  `docker compose $COMPOSE up -d postgres`로 컨테이너를 다시 만든 뒤, 끝나고 되돌린다
+  (`mem_limit`은 `HostConfig`라 컨테이너 재생성 때만 반영된다). 앱이 아직 떠 있지 않은
+  단계라 이때는 여유가 가장 많다.
+
+### 4.4 복원 검증 — public 스키마 **전체** 테이블을 대조한다
+
+표를 몇 개 골라 세면 고르지 않은 표가 비어 있어도 통과한다. 양쪽에서 **같은 질의**로 전체
+테이블의 건수를 뽑아 `diff`로 비교한다(§4.1에서 옛 호스트 쪽 결과를 이미 저장해 두었다).
 
 ```bash
+# 새 서버
 docker compose $COMPOSE exec -T postgres sh -ec \
-  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
-     select 1, count(*) from flyway_schema_history
-     union all select 2, count(*) from users
-     union all select 3, count(*) from workspaces
-     union all select 4, count(*) from documents
-     union all select 5, count(*) from conversions
-     union all select 6, count(*) from subscription_payments
-     union all select 7, count(*) from credit_transactions
-     union all select 8, count(*) from personal_data_access_logs
-     order by 1"'
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F"|" -c "
+     select relname,
+            (xpath(E'"'"'/row/c/text()'"'"',
+                   query_to_xml(format(E'"'"'select count(*) as c from %I.%I'"'"', schemaname, relname),
+                                false, true, '"'"''"'"')))[1]::text::bigint as rows
+       from pg_stat_user_tables
+      where schemaname = '"'"'public'"'"'
+      order by relname"' > /tmp/counts-new.txt
+
+diff -u /tmp/counts-old.txt /tmp/counts-new.txt && echo '건수 전부 일치'
+wc -l < /tmp/counts-new.txt   # 테이블 개수 — 0이나 한 자리면 복원이 안 된 것이다
+```
+
+`query_to_xml`로 테이블마다 실제 `count(*)`를 돌린다 — `pg_stat_user_tables.n_live_tup`은
+추정치이고 복원 직후에는 `ANALYZE` 전이라 0으로 나온다. 뷰는 `pg_stat_user_tables`에
+없으므로 자동으로 빠진다.
+
+마이그레이션 버전도 같아야 한다.
+
+```bash
 docker compose $COMPOSE exec -T postgres sh -ec \
   'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "select version from flyway_schema_history order by installed_rank desc limit 1"'
 ```
@@ -250,13 +298,62 @@ cd ~/project/easy-doc
 COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
 docker compose $COMPOSE up -d --wait
 docker compose $COMPOSE ps
-curl --fail --silent http://127.0.0.1:8100/health
+# API는 호스트 포트를 열지 않는다(§5.1 아래) — 공개 경로와 컨테이너 안에서 확인한다.
 curl --fail --silent -I http://127.0.0.1:3100/
+curl --fail --silent http://127.0.0.1:3100/api/health
+docker compose $COMPOSE exec backend-api curl --fail --silent http://localhost:8100/health
 ```
 
 `EASYDOC_DEPLOYMENT_MODE=production`이면 `./docker_startup.sh`도 같은 세 파일을 쓰고
 `--build`를 붙이지 않는다. `--build`가 필요한 상황이 생기면 그건 이미지를 적재하지 않은
-것이다 — 서버에서 빌드하지 않고 §3으로 돌아간다.
+것이다 — 서버에서 빌드하지 않고 §3으로 돌아간다. `./docker_startup.sh restart`는 `down`
+뒤 `up -d`라서 컨테이너를 다시 만들고 그 사이 서비스가 끊긴다(DB 볼륨은 남는다). 설정만
+바꿀 때는 `up -d`를 쓰고, `mem_limit`·`oom_score_adj` 같은 `HostConfig` 변경을 반영해야 할
+때만 `restart`를 쓴다. `./docker_startup.sh reset`은 production 모드에서 거부된다 — DB
+볼륨을 지우는 명령이다.
+
+### 5.1 모든 compose 명령은 세 파일을 함께 쓴다 — 일회성 명령도
+
+이 서버에서 `docker compose`를 칠 때는 **항상** `-f compose.yml -f compose.pilot.yml -f
+compose.production.yml` 셋을 함께 준다. 파일을 빼면 다음이 조용히 달라진다.
+
+| 빼먹은 파일 | 결과 |
+| --- | --- |
+| `compose.production.yml` | `build:`가 살아나 **이 서버에서 이미지를 빌드**하려 하고, 메모리 상한·포트 축소가 빠진다. 이미지 태그 필수화(`:?`)도 사라져 옛 `:local` 이미지가 뜬다 |
+| `compose.pilot.yml` | `restart: unless-stopped`·로그 회전·CORS·SMS 필수값·백업 서비스가 빠지고, DB가 호스트 포트를 연다 |
+| 둘 다(= `-f compose.yml`만) | 위 둘이 모두 빠진다. 파일럿 실행서의 일회성 명령 예시가 이 형태이므로 **그대로 복사하면 안 된다** |
+
+[`docs/pilot-runbook.md`](pilot-runbook.md)의 운영 절차(키 회전, 사용량 리포트, 크레딧
+조정, 접속기록 점검, 관리자 부여)는 `docker compose -f compose.yml …` 한 파일로 적혀 있다.
+이 서버에서는 그 모든 명령의 `-f` 부분만 세 파일로 바꿔 읽는다. `admin-grant`,
+`credit-grant`, `usage-report`, `access-log-report`, `rotate-keys`, `migrate`가 모두
+그렇다(여섯 프로필 모두 파일럿 실행서와 백엔드 코드에 있는 이름이다).
+
+예: 파일럿 실행서의 사용량 리포트는 이렇게 적혀 있다.
+
+```bash
+# 파일럿 실행서 그대로 — 이 서버에서는 쓰지 않는다
+docker compose -f compose.yml run --rm -v "$PWD:/out" backend-worker \
+  java -jar /app/easy-doc-worker.jar --spring.profiles.active=usage-report \
+  --out=/out/usage-report.csv --actor-email=<운영자 이메일>
+```
+
+이 서버에서는 이렇게 쓴다.
+
+```bash
+cd ~/project/easy-doc
+COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
+docker compose $COMPOSE run --rm -v "$PWD:/out" backend-worker \
+  java -jar /app/easy-doc-worker.jar --spring.profiles.active=usage-report \
+  --out=/out/usage-report.csv --actor-email=<운영자 이메일>
+```
+
+`run --rm`도 `BACKEND_IMAGE`를 요구하므로 `.env`에 태그가 있어야 하고, 적재된 그 이미지로
+돈다 — 빌드하지 않는다. 명령을 치기 전에 한 번 확인하는 습관을 들인다.
+
+```bash
+docker compose $COMPOSE config --quiet   # 모델이 유효한지
+```
 
 DNS 전환 전에 공개 Host로 미리 확인한다(응답하는 서버는 새 서버다).
 
@@ -297,6 +394,7 @@ dig +short easydoc.kr A; dig +short www.easydoc.kr A
 | 메일(SMTP) | 변환 완료 알림 또는 이메일 인증 1건 | 수신 |
 | 백업 | `docker compose $COMPOSE ps postgres-backup` 과 `ls -l backups/postgres/` | healthy, `latest.dump` 생성 |
 | 로그 | `docker compose $COMPOSE logs --tail=50 backend-api backend-worker` | 기동 완료, ERROR 없음 |
+| API 직접 | `docker compose $COMPOSE exec backend-api curl -s http://localhost:8100/health` | 같은 결과(호스트 포트는 열려 있지 않다) |
 
 새 서버의 **공개 IP가 바뀌었다**는 사실이 외부 연동에 영향을 주는지는 이 문서에서
 **확인하지 않았다.** 최소한 아래 셋은 전환 직후에 실제로 한 번씩 돌려 본다 — Toss·SENS·SMTP
@@ -307,9 +405,19 @@ dig +short easydoc.kr A; dig +short www.easydoc.kr A
 DNS를 되돌리는 것이 롤백이다. **확인이 끝날 때까지 옛 호스트 스택은 멈춘 상태로 그대로
 둔다**(`down`이 아니라 `stop`이었으므로 컨테이너와 볼륨이 남아 있다).
 
-1. A 레코드를 옛 호스트 IP로 되돌린다.
-2. 옛 호스트에서 `docker compose -f compose.yml -f compose.pilot.yml up -d --wait`.
-3. 새 서버는 `docker compose $COMPOSE stop`으로 멈춘다(볼륨은 남긴다).
+**순서를 지킨다 — 두 스택이 동시에 쓰기를 받는 순간을 만들지 않는다.** DNS 전파에는 시간이
+걸리므로, 옛 호스트를 먼저 켜면 그 사이 일부 사용자는 새 서버에 쓰고 일부는 옛 호스트에
+쓴다. 그러면 어느 쪽도 완전한 데이터가 아니게 되고 합칠 방법이 없다.
+
+1. **새 서버를 먼저 멈춘다.** `docker compose $COMPOSE stop` (볼륨은 남긴다 — 전환 뒤
+   들어온 쓰기가 그 안에 있고, 나중에 꺼내야 할 수도 있다). 이 시점부터 사이트는
+   503/502이며, 그것이 의도다.
+2. **그 다음 A 레코드를 옛 호스트 IP로 되돌린다.**
+3. **마지막에 옛 호스트를 켠다.** `docker compose -f compose.yml -f compose.pilot.yml up -d --wait`
+   (DNS가 아직 새 서버를 가리키는 동안 옛 호스트가 떠 있어도, 1번에서 새 서버가 멈춰
+   있으므로 쓰기를 받는 곳은 한 곳뿐이다.)
+4. 새 서버의 쓰기를 살려야 하면 멈춘 볼륨에서 `pg_dump`로 꺼내 운영자가 판단한다. 자동으로
+   합치지 않는다.
 
 전환 뒤 새 서버에 들어온 쓰기는 옛 호스트에 없다. 롤백이 늦어질수록 그 간격이 커지므로
 §7 확인은 전환 직후에 한 번에 끝낸다. 확인이 끝나고 며칠 운영한 뒤에야 옛 호스트 스택을
@@ -357,6 +465,13 @@ ps -eo pid,rss,args --sort=-rss | head
   더 다툰다 — 올릴 이유가 있을 때만 올린다.
 - 컨테이너가 조용히 사라지면 `dmesg -T | grep -i oom`과
   `docker inspect <컨테이너> --format '{{.State.OOMKilled}}'`를 먼저 본다.
+- **PostgreSQL이 OOM kill 되면** 순서대로 줄인다: `EASYDOC_POSTGRES_SHARED_BUFFERS`
+  (128MB → 96MB, 가장 큰 고정 할당), `EASYDOC_POSTGRES_MAINTENANCE_WORK_MEM`(64MB → 32MB,
+  VACUUM·인덱스 작업 때만 쓴다), `EASYDOC_POSTGRES_WORK_MEM`(4MB → 2MB, 커넥션·정렬마다
+  곱해진다), `EASYDOC_POSTGRES_MAX_CONNECTIONS`(50 → 30, 백엔드 프로세스 수를 줄인다).
+  `EASYDOC_POSTGRES_EFFECTIVE_CACHE_SIZE`는 플래너 힌트라 실제 메모리를 쓰지 않으므로
+  여기서 손댈 값이 아니다. 반대로 상한을 올려야 한다면 `EASYDOC_POSTGRES_MEMORY_LIMIT`
+  하나로 올리고, 모든 변경은 `up -d`로 컨테이너를 다시 만들어야 반영된다.
 - `compose.production.yml`은 파일럿의 `oom_score_adj: -500`을 0으로 되돌린다. 우리 JVM을
   보호하면 커널이 대신 Tomcat이나 Next.js를 고른다 — 이 서버에서는 그쪽이 더 큰 사고다.
 - 메모리 상한(`mem_limit`)과 `oom_score_adj`는 `HostConfig` 값이라 **컨테이너를 다시 만들
@@ -388,6 +503,9 @@ ps -eo pid,rss,args --sort=-rss | head
   reload(graceful)만 하고 Tomcat·Next.js·MariaDB는 start/stop/restart하지 않는다.
 - 재부팅 뒤 확인 순서: `swapon --show` → `docker compose $COMPOSE ps`(5개 모두 Up) →
   `curl -s https://easydoc.kr/api/health` → chaebee.net 화면.
+- `./docker_startup.sh restart`는 재부팅과 비슷한 다운타임을 만든다 — `down`(컨테이너·네트워크
+  삭제, 볼륨 유지) 뒤 `up -d`다. 설정 반영만 필요하면 `up -d`를, `HostConfig`(메모리 상한·
+  `oom_score_adj`) 변경에는 `restart`를 쓴다. `reset`은 production 모드에서 거부된다.
 
 ## 11. 앞단 프록시와 결제 콜백 rate limit
 
@@ -407,6 +525,18 @@ OAuth·결제 query string 비기록.
    `X-Real-IP`를 실제 클라이언트로 쓰고(`set_real_ip_from`을 사설 대역으로 한정), 접속
    로그에 남기는 주소는 종전처럼 앞단 프록시 주소다. 옛 nginx 앞단에서는 바깥 제한을
    통과한 요청만 안쪽 제한을 보므로 동작이 달라지지 않는다.
+
+   이 신뢰의 경계는 **공개 클라이언트까지**다. 앞단이 헤더를 덮어쓰고 컨테이너 포트는
+   `127.0.0.1:3100`에만 열려 있으므로 외부에서는 위조할 수 없다. 반면 **이 서버에 셸이
+   있는 로컬 프로세스**는 3100에 직접 붙어 임의의 `X-Real-IP`를 보낼 수 있다 — 공유
+   호스트이므로 loopback은 신뢰 경계가 아니다. 그 결과는 자기 요청의 제한 키와 관리자
+   접속기록의 접속지 정보를 흐리는 것까지다.
+
+안쪽 nginx는 OAuth 반환 경로의 오류 로그도 버린다. 계약의
+`POST /auth/oauth/{provider}/callback`·`.../link/callback`과, 공급자가 브라우저를 되돌리는
+SPA 라우트 `/auth/{provider}/callback?code=…&state=…` 셋 다 `code`·`state`를 query string에
+싣고, nginx의 upstream·파일 열기 진단은 access_log 형식과 무관하게 원래 요청 줄을 적는다.
+세 경로 모두 `error_log /dev/null`인 전용 location으로 보내며 프록시·정적 응답 동작은 그대로다.
 
 접속 로그는 nginx와 같이 남기지 않는다(`CustomLog /dev/null easydoc_private_uri`). **지시어
 자체를 지우지 않는다** — 빼면 vhost가 메인 서버의 `CustomLog`를 물려받고 그 형식(보통
@@ -431,3 +561,10 @@ Apache 쪽에서 `LogLevel`을 `debug`·`trace1` 이상으로 올리지 않는�
 - `/swapfile`에 유효한 swap 서명이 남아 있는지. 남아 있으면 `bootstrap-server.sh`가
   `swapon`만, 없으면 `mkswap` 뒤 `swapon`한다 — 어느 쪽이든 자동으로 처리되지만 재부팅
   뒤 `swapon --show`로 결과를 확인한다.
+- 이 서버에 **다른 사용자가 몇 명 있고 누가 loopback에 붙을 수 있는지.** `127.0.0.1:3100`은
+  열어 두어야 하므로(Apache가 그리로 프록시한다) 그 포트에 붙을 수 있는 주체는 `X-Real-IP`를
+  위조할 수 있다 — §11의 경계 설명 참고. 그 범위가 운영자 혼자가 아니라면 접속기록의 신뢰
+  수준을 운영자가 다시 판단해야 한다.
+- 이관 당일의 `EASYDOC_RUNTIME_PROFILE`·`EASYDOC_WORKER_PROFILES_INCLUDE` 실제 값. 이
+  문서는 "옛 호스트의 값을 그대로 가져온다"만 정하고(오늘 파일럿은 `local`/`toss_test`),
+  파일을 읽어 확인하지는 않았다 — 복사 뒤 두 줄이 같은 쪽을 가리키는지 운영자가 본다.
