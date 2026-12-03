@@ -197,11 +197,18 @@ docker compose -f compose.yml -f compose.pilot.yml exec -T postgres sh -ec \
        from pg_stat_user_tables
       where schemaname = '"'"'public'"'"'
       order by relname"' > /tmp/counts-old.txt
-wc -l < /tmp/counts-old.txt
-head -5 /tmp/counts-old.txt
+# `>` 는 psql 이 돌기 전에 파일을 비운다 — psql 이 실패하면 빈 파일이 남고, 그 빈 파일은
+# §4.4 의 diff 를 그냥 통과한다. 비어 있으면 **여기서 멈춘다.**
+if [ -s /tmp/counts-old.txt ]; then
+  wc -l < /tmp/counts-old.txt
+  head -5 /tmp/counts-old.txt
+else
+  echo '건수 수집이 실패했다(빈 파일) — 이관을 계속하지 않는다. psql 오류를 먼저 본다.'
+fi
 ```
 
-이 파일을 덤프와 함께 새 서버로 복사한다(§4.2).
+이 파일을 덤프와 함께 새 서버로 복사한다(§4.2). 줄 수가 저장소의 테이블 수(2026-12 기준
+V51까지 50여 개)와 자릿수가 다르면 그것도 멈출 이유다.
 
 ### 4.2 새 서버로 복사
 
@@ -238,13 +245,26 @@ echo "pg_restore exit=$?"
 **이 종료 코드를 눈으로 확인하는 것이 이 단계의 합격 조건이다.** `0`이 아니면 다음 단계로
 가지 않는다.
 
-- `--exit-on-error`: `pg_restore`의 기본값은 오류를 세어 놓고 **계속 진행한 뒤 0으로
-  끝내는** 것이다. 그러면 일부만 복원된 DB 위에서 Flyway가 돌아간다.
-- `--single-transaction`: 전부 아니면 전무로 만든다(이 옵션은 `--exit-on-error`를 포함한다).
-  실패하면 DB가 **빈 상태로 남아** 볼륨을 다시 만들지 않고 바로 재시도할 수 있다. 확인
-  결과: 잘린 덤프로 돌리면 종료 코드 1이고 복원 뒤 테이블 수는 0이었다.
+세 옵션 조합의 차이는 **종료 코드가 아니라 실패 뒤에 DB에 남는 것**이다. 복원 도중 오류가
+하나 생기는 상황을 만들어 PostgreSQL 16.14에서 측정한 결과다(두 표 `t_a`·`t_b`를 담은 덤프를,
+`t_b`만 미리 있는 DB에 복원 — `t_a`는 성공하고 `t_b`에서 충돌한다).
+
+| 옵션 | 종료 코드 | 마지막 출력 | 복원 뒤 DB |
+| --- | --- | --- | --- |
+| 없음 | 1 | `pg_restore: warning: errors ignored on restore: 3` | `t_a,t_b` — **첫 오류 뒤에도 계속 진행**해 `t_a`가 3행까지 복원되고, `t_b`는 COPY가 중복 키로 또 실패 |
+| `--exit-on-error` | 1 | 첫 오류 한 줄 | `t_a,t_b` — 첫 오류에서 **멈추지만** 그 전에 성공한 것(빈 `t_a`)은 남는다 |
+| `--single-transaction --exit-on-error` | 1 | 첫 오류 한 줄 | `t_b`만 — **덤프에서 적용된 것이 아무것도 없다**(복원 전 상태) |
+
+- 즉 기본값도 0으로 끝나지는 않는다. 문제는 **첫 오류 뒤에도 계속 진행해 일부만 복원된 DB를
+  남기는 것**이고, 그 상태로 다음 단계에 가면 Flyway가 반쯤 복원된 스키마 위에서 돈다.
+- `--exit-on-error`만으로도 즉시 멈추지만, 이미 적용된 부분은 남는다. `--single-transaction`
+  (이 옵션은 `--exit-on-error`를 포함한다)이 있어야 **되돌아간다** — 실패하면 DB가 복원 전
+  상태라 볼륨을 다시 만들지 않고 바로 재시도할 수 있다.
+- 빈 DB에 정상 복원되는 경우에는 세 조합 모두 종료 코드 0이고 결과가 같다. 이 옵션들은
+  "아무 일도 없을 때"가 아니라 "중간에 무언가 실패할 때"를 위한 것이다.
 - 큰 덤프에서 `--single-transaction`이 메모리·락 때문에 실패하면, **그때만**
-  `--exit-on-error`만 남기고 다시 시도한다(그 경우 실패 시 DB를 지우고 다시 시작한다).
+  `--exit-on-error`만 남기고 다시 시도한다. 그 경우 실패하면 위 표의 가운데 줄처럼 일부가
+  남으므로, DB를 지우고(§4.3 처음부터) 다시 시작한다.
 - 복원은 평소보다 메모리를 더 쓴다. 필요하면 이 단계 동안만 `.env`에
   `EASYDOC_POSTGRES_MEMORY_LIMIT=1g`, `EASYDOC_POSTGRES_MAINTENANCE_WORK_MEM=128MB`를 두고
   `docker compose $COMPOSE up -d postgres`로 컨테이너를 다시 만든 뒤, 끝나고 되돌린다
@@ -258,6 +278,8 @@ echo "pg_restore exit=$?"
 
 ```bash
 # 새 서버
+cd ~/project/easy-doc
+COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
 docker compose $COMPOSE exec -T postgres sh -ec \
   'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F"|" -c "
      select relname,
@@ -268,8 +290,13 @@ docker compose $COMPOSE exec -T postgres sh -ec \
       where schemaname = '"'"'public'"'"'
       order by relname"' > /tmp/counts-new.txt
 
-diff -u /tmp/counts-old.txt /tmp/counts-new.txt && echo '건수 전부 일치'
-wc -l < /tmp/counts-new.txt   # 테이블 개수 — 0이나 한 자리면 복원이 안 된 것이다
+# 두 파일 중 하나라도 비어 있으면 diff 는 "차이 없음"으로 통과한다 — 먼저 거른다.
+if [ -s /tmp/counts-old.txt ] && [ -s /tmp/counts-new.txt ]; then
+  wc -l /tmp/counts-old.txt /tmp/counts-new.txt
+  if diff -u /tmp/counts-old.txt /tmp/counts-new.txt; then echo '건수 전부 일치'; fi
+else
+  echo '건수 파일이 비었다 — 비교하지 않는다. 어느 쪽이 비었는지 보고 그 psql 부터 고친다.'
+fi
 ```
 
 `query_to_xml`로 테이블마다 실제 `count(*)`를 돌린다 — `pg_stat_user_tables.n_live_tup`은
@@ -355,6 +382,23 @@ docker compose $COMPOSE run --rm -v "$PWD:/out" backend-worker \
 docker compose $COMPOSE config --quiet   # 모델이 유효한지
 ```
 
+`.env`에 `COMPOSE_FILE=compose.yml:compose.pilot.yml:compose.production.yml`을 두면 맨
+`docker compose`도 세 파일을 읽는다(측정 확인: 그렇게 두면 `mem_limit`·포트 축소·백업
+서비스가 모두 적용되고, 명시적 `-f`는 여전히 그것을 덮어쓰므로 `docker_startup.sh`는 영향이
+없다). **이 문서의 기본 절차로 채택하지 않았다** — 세 가지 때문이다.
+
+1. `env_file: .env`가 이 값을 **모든 컨테이너 환경변수로 주입한다**(렌더된 config에서 확인).
+   읽는 코드는 없어 무해하지만, 앱 설정이 아닌 값이 앱 환경에 들어간다.
+2. 경로가 **현재 디렉터리 기준**이다. 저장소 루트가 아닌 곳에서 치면
+   `stat /compose.yml: no such file or directory`로 끝난다(`--project-directory`를 줘도
+   그렇다). cron이나 다른 디렉터리에서 돌리는 스크립트에서 헷갈린다.
+3. `.env.example`은 CI와 새 개발자가 그대로 복사한다. 거기에 두면 로컬에서 맨
+   `docker compose up`이 갑자기 파일럿·운영 오버레이를 집어 이미지 태그 필수화(`:?`)로
+   실패한다.
+
+운영자가 이 서버에서만 쓰기로 하면 위 세 가지를 알고 `.env`에 직접 한 줄 넣으면 된다. 그래도
+이 문서의 명령은 `-f` 세 개를 계속 명시한다 — 읽는 사람이 어느 파일이 적용되는지 보도록.
+
 DNS 전환 전에 공개 Host로 미리 확인한다(응답하는 서버는 새 서버다).
 
 ```bash
@@ -380,6 +424,14 @@ dig +short easydoc.kr A; dig +short www.easydoc.kr A
 ```
 
 ## 7. 전환 뒤 확인
+
+아래 표의 `$COMPOSE`는 새 셸마다 다시 정의한다. **정의하지 않고 `docker compose`를 치면
+`compose.yml` 하나만 읽혀** 다른 스택을 다루게 된다(예: `stop`이 `postgres-backup`을 남긴다).
+
+```bash
+cd ~/project/easy-doc
+COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
+```
 
 | 항목 | 확인 방법 | 기대 |
 | --- | --- | --- |
@@ -408,6 +460,12 @@ DNS를 되돌리는 것이 롤백이다. **확인이 끝날 때까지 옛 호스
 **순서를 지킨다 — 두 스택이 동시에 쓰기를 받는 순간을 만들지 않는다.** DNS 전파에는 시간이
 걸리므로, 옛 호스트를 먼저 켜면 그 사이 일부 사용자는 새 서버에 쓰고 일부는 옛 호스트에
 쓴다. 그러면 어느 쪽도 완전한 데이터가 아니게 되고 합칠 방법이 없다.
+
+```bash
+# 새 서버 — 새 셸이면 반드시 다시 정의한다(정의 없이 치면 compose.yml 하나만 읽힌다)
+cd ~/project/easy-doc
+COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
+```
 
 1. **새 서버를 먼저 멈춘다.** `docker compose $COMPOSE stop` (볼륨은 남긴다 — 전환 뒤
    들어온 쓰기가 그 안에 있고, 나중에 꺼내야 할 수도 있다). 이 시점부터 사이트는
@@ -502,7 +560,8 @@ ps -eo pid,rss,args --sort=-rss | head
 - easy-doc 배포 작업은 이 두 서비스를 건드리지 않는다. `bootstrap-server.sh`도 apache2를
   reload(graceful)만 하고 Tomcat·Next.js·MariaDB는 start/stop/restart하지 않는다.
 - 재부팅 뒤 확인 순서: `swapon --show` → `docker compose $COMPOSE ps`(5개 모두 Up) →
-  `curl -s https://easydoc.kr/api/health` → chaebee.net 화면.
+  `curl -s https://easydoc.kr/api/health` → chaebee.net 화면. 새 셸이므로 `cd ~/project/easy-doc`과
+  `COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"`를 먼저 다시 정의한다.
 - `./docker_startup.sh restart`는 재부팅과 비슷한 다운타임을 만든다 — `down`(컨테이너·네트워크
   삭제, 볼륨 유지) 뒤 `up -d`다. 설정 반영만 필요하면 `up -d`를, `HostConfig`(메모리 상한·
   `oom_score_adj`) 변경에는 `restart`를 쓴다. `reset`은 production 모드에서 거부된다.
