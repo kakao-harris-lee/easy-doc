@@ -53,6 +53,38 @@ if [[ "${DEPLOYMENT_MODE}" == "auto" ]]; then
   esac
 fi
 
+SUBCOMMAND="${1:-up}"
+
+# 운영 서버 표식. ops/production/bootstrap-server.sh 가 root 로 1회 만들며 저장소 밖에 있다
+# (체크아웃·복사로 옮겨오지 않는다). 이 파일이 있는 호스트에서 production 이 아닌 모드로
+# **기동**하면 compose.production.yml 이 빠진 채 `--build` 가 붙어 서비스 서버에서 이미지를
+# 빌드하게 된다 — 그래서 up·restart 만 멈춘다.
+#
+# 나머지 하위명령(logs·status·down·reset)은 막지 않는다. 장애 중에 로그를 보거나 멈추는
+# 길을 모드 오타 때문에 닫으면 안 된다. 대신 그때도 **파일 세트는 production 으로 고친다** —
+# `-f compose.yml` 만으로 `down` 하면 postgres-backup 이 남는다. 파일럿 호스트에는 이
+# 파일이 없으므로 아래 블록 전체가 걸리지 않는다(표식 없음 = 종전 동작 그대로).
+readonly PRODUCTION_MARKER='/etc/easydoc-production'
+if [ -e "${PRODUCTION_MARKER}" ] && [[ "${DEPLOYMENT_MODE}" != "production" ]]; then
+  case "${SUBCOMMAND}" in
+    up|restart)
+      cat >&2 <<EOF
+이 호스트는 운영 서버 표식(${PRODUCTION_MARKER})을 가지고 있는데 실행 모드가
+'${DEPLOYMENT_MODE}'입니다. .env 에 EASYDOC_DEPLOYMENT_MODE=production 을 두려던 것이
+아닌지 확인하세요 — 이 모드로는 compose.production.yml 이 적용되지 않고 이 서버에서
+이미지를 빌드하려 합니다. 자세한 절차는 docs/production-runbook.md 를 보세요.
+EOF
+      exit 1
+      ;;
+    *)
+      echo "경고: 운영 서버 표식(${PRODUCTION_MARKER})이 있는데 실행 모드가 '${DEPLOYMENT_MODE}'입니다." >&2
+      echo "      '${SUBCOMMAND}'는 그대로 실행하되 Compose 파일은 production 세트로 맞춥니다." >&2
+      echo "      .env 에 EASYDOC_DEPLOYMENT_MODE=production 을 넣으세요." >&2
+      DEPLOYMENT_MODE=production
+      ;;
+  esac
+fi
+
 # 운영 서버에서는 이미지를 만들지 않는다 — up/restart가 --build를 붙이지 않게 비운다.
 BUILD_FLAG=(--build)
 
@@ -74,21 +106,6 @@ case "${DEPLOYMENT_MODE}" in
     exit 1
     ;;
 esac
-
-# 운영 서버 표식. ops/production/bootstrap-server.sh 가 root 로 1회 만들며 저장소 밖에 있다
-# (체크아웃·복사로 옮겨오지 않는다). 이 파일이 있는 호스트에서 production 이 아닌 모드로
-# 기동하면 compose.production.yml 이 빠진 채 `--build` 가 붙어 서비스 서버에서 이미지를
-# 빌드하게 된다 — 그래서 멈춘다. 파일럿 호스트에는 이 파일이 없으므로 걸리지 않는다.
-readonly PRODUCTION_MARKER='/etc/easydoc-production'
-if [ -e "${PRODUCTION_MARKER}" ] && [[ "${DEPLOYMENT_MODE}" != "production" ]]; then
-  cat >&2 <<EOF
-이 호스트는 운영 서버 표식(${PRODUCTION_MARKER})을 가지고 있는데 실행 모드가
-'${DEPLOYMENT_MODE}'입니다. .env 에 EASYDOC_DEPLOYMENT_MODE=production 을 두려던 것이
-아닌지 확인하세요 — 이 모드로는 compose.production.yml 이 적용되지 않고 이 서버에서
-이미지를 빌드하려 합니다. 자세한 절차는 docs/production-runbook.md 를 보세요.
-EOF
-  exit 1
-fi
 
 require() {
   command -v "$1" >/dev/null 2>&1 || { echo "필요한 명령이 없습니다: $1" >&2; exit 1; }
@@ -131,7 +148,7 @@ Google Cloud Console 의 redirect URI 와 .env 의 EASYDOC_OAUTH_GOOGLE_REDIRECT
 EOF
 }
 
-case "${1:-up}" in
+case "${SUBCOMMAND}" in
   up)
     preflight
     # local·pilot에서는 --build 를 빼지 않는다: 코드를 고친 뒤 up 만 하면 옛 이미지가
