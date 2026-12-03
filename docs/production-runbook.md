@@ -11,7 +11,8 @@ compose 명령에 `-f compose.production.yml`을 한 개 더 붙이는 것만 �
 
 | 항목 | 값 |
 | --- | --- |
-| OS·사양 | Ubuntu 24.04 x86_64, 2 vCPU, **RAM 2 GB**(여유 약 590 MB), swap 8 GB, 디스크 여유 30 GB |
+| OS·사양 | Ubuntu 24.04 x86_64, 4 vCPU, **RAM 3,915 MB**(아래 서비스가 돌고 있는 상태의 여유 약 2.7 GB), 디스크 여유 30 GB |
+| swap | `/swapfile` 8 GB가 **있지만 리사이즈 재부팅 뒤 꺼져 있고** `/etc/fstab`에도 없다 — `bootstrap-server.sh`가 켜고 fstab에 넣는다(§10) |
 | 공개 IP | 115.68.192.50 |
 | 저장소 | `~/project/easy-doc` (GitHub SSH 인증 동작) |
 | Docker | **없음** — `ops/production/bootstrap-server.sh`가 설치한다 |
@@ -53,8 +54,9 @@ sudo ops/production/bootstrap-server.sh
 
 하는 일: Docker Engine + compose 플러그인 설치(Docker 공식 apt 저장소), `deploy`를 `docker`
 그룹에 추가, docker 부팅 활성화, `/etc/docker/daemon.json`이 **없을 때만** 로그 회전 기본값
-설정, Apache 모듈 활성화, `ops/apache/easydoc.kr.conf`를 `sites-available`로 설치, 인증서가
-있으면 `a2ensite`, `apache2ctl configtest` 통과 뒤 `systemctl reload apache2`(graceful).
+설정, **`/swapfile`을 켜고 `/etc/fstab`에 넣기**(§9·§10), Apache 모듈 활성화,
+`ops/apache/easydoc.kr.conf`를 `sites-available`로 설치, 인증서가 있으면 `a2ensite`,
+`apache2ctl configtest` 통과 뒤 `systemctl reload apache2`(graceful).
 여러 번 실행해도 안전하다. 다른 서비스는 start/stop/restart하지 않으며 `apt-get upgrade`도
 돌리지 않는다. Apache 모듈 네 개는 이미 켜져 있어 "이미 켜져 있습니다"로 지나갈 것이다.
 
@@ -106,7 +108,7 @@ FRONTEND_IMAGE=easy-doc-frontend:<적재한 태그>
 뜨는 사고를 막기 위한 장치다.
 
 메모리 상한과 PostgreSQL 설정은 `.env`에 적지 않으면 `compose.production.yml`의 기본값을
-쓴다(값과 뜻은 `.env.example`의 「운영 서버(2 GB) 메모리 상한」 참고).
+쓴다(값과 뜻은 `.env.example`의 「운영 서버 메모리 상한」, 계산은 §9 참고).
 
 백업 컨테이너는 `${POSTGRES_BACKUP_UID:-1000}`로 돈다. `id -u deploy`가 1000이 아니면
 `.env`에 `POSTGRES_BACKUP_UID`·`POSTGRES_BACKUP_GID`를 적는다.
@@ -118,7 +120,8 @@ install -d -m 700 ~/project/easy-doc/backups/postgres
 
 ## 3. 이미지 빌드와 적재
 
-**운영 서버에서는 이미지를 만들지 않는다.** Gradle 이미지 빌드가 2 GB RAM에 들어가지 않는다.
+**운영 서버에서는 이미지를 만들지 않는다.** Gradle 이미지 빌드를 서비스와 같은 호스트에서
+돌리지 않는다 — 빌드 JVM이 위 §9의 여유를 그대로 먹고 Tomcat·MariaDB까지 끌어내린다.
 빌드 호스트에서 만들어 `docker save | gzip | ssh docker load`로 보낸다.
 
 ```bash
@@ -314,21 +317,44 @@ DNS를 되돌리는 것이 롤백이다. **확인이 끝날 때까지 옛 호스
 
 ## 9. 메모리 관찰 항목
 
-RAM 2 GB에 Apache·Tomcat·Next.js·MariaDB가 이미 상주하는 서버다. 기본 상한의 합(API 640 MB,
-worker 448 MB, PostgreSQL 384 MB, 프런트 64 MB, 백업 256 MB)은 남은 RAM보다 크고, 평상시에도
-swap을 쓰게 된다. 상한은 "여기까지만 쓴다"는 뜻이고 예약이 아니다.
+RAM 3,915 MB에 Apache·Tomcat·Next.js·MariaDB가 이미 상주하는 서버다(그 상태의 여유가 약
+2.7 GB). 기본 상한의 합은 그 여유 **안에** 들어간다.
+
+| 컨테이너 | `mem_limit` | JVM 힙 |
+| --- | --- | --- |
+| backend-api | 768 MB | `-Xms128m -Xmx512m` |
+| backend-worker | 640 MB | `-Xms128m -Xmx384m` |
+| postgres | 512 MB | — (`shared_buffers=128MB`) |
+| frontend | 64 MB | — |
+| postgres-backup | 256 MB | — |
+| **합** | **2,240 MB** | |
+
+여유 약 2,700 MB − 상한 합 2,240 MB ≈ **460 MB**가 남는다(위 수치는 모두 `free -m`과 같은
+1,024 기준 단위다 — `mem_limit: 768m`도 compose가 768 MiB로 읽는다). 상한은 "여기까지만
+쓴다"는 뜻이고 예약이 아니므로 실제 사용량은 이보다 작다(JVM 두 개의 RSS는 힙 + metaspace +
+스레드 스택 + 직접 버퍼 합이라 각각 상한의 70~90% 선을 쓴다고 보면 된다). 그래도 460 MB는
+Tomcat이나 Next.js가 평소보다 커지는 것까지 흡수할 만큼 넉넉하지는 않다 — 첫 기동 뒤 아래
+수치를 실제로 한 번 보고 판단한다.
 
 ```bash
 free -m
+swapon --show
 docker stats --no-stream
 ps -eo pid,rss,args --sort=-rss | head
 ```
 
-- `free -m`의 **Swap free가 2 GB 미만**으로 내려가면 상한을 줄인다. 먼저 줄일 곳은
-  `EASYDOC_WORKER_JAVA_TOOL_OPTIONS`(변환 동시성이 낮으면 `-Xmx192m`까지), 다음이
-  `EASYDOC_API_JAVA_TOOL_OPTIONS`(`-Xmx320m`).
+- **swap이 켜져 있는지 먼저 본다.** 리사이즈 재부팅 뒤 `/swapfile`(8 GB)은 남아 있지만
+  활성 상태가 아니었고 `/etc/fstab`에도 없었다. `bootstrap-server.sh`가 그 둘을 모두
+  처리한다(§10). `swapon --show`가 비어 있으면 상한 합이 여유를 넘는 순간 OOM killer로
+  바로 간다.
+- `free -m`의 **available이 500 MB 미만**으로 내려가면 상한을 줄인다. 먼저 줄일 곳은
+  `EASYDOC_WORKER_JAVA_TOOL_OPTIONS`(변환 동시성이 낮으면 `-Xmx256m`까지), 다음이
+  `EASYDOC_API_JAVA_TOOL_OPTIONS`(`-Xmx384m`). 함께 `mem_limit`도 같은 비율로 줄인다.
 - JVM 플래그를 직접 적을 때 `-XX:+ExitOnOutOfMemoryError`를 빼지 않는다. 빼면 힙이 고갈된
   JVM이 죽지 않고 매달려 `restart: unless-stopped`가 복구하지 못한다.
+- 지금 상한에서 JVM은 컨테이너를 server class로 보지 않아 **SerialGC**를 고른다. `mem_limit`을
+  1792m 이상으로 올리면 같은 힙 설정에서도 G1으로 바뀌고 GC 스레드가 늘어 Tomcat과 코어를
+  더 다툰다 — 올릴 이유가 있을 때만 올린다.
 - 컨테이너가 조용히 사라지면 `dmesg -T | grep -i oom`과
   `docker inspect <컨테이너> --format '{{.State.OOMKilled}}'`를 먼저 본다.
 - `compose.production.yml`은 파일럿의 `oom_score_adj: -500`을 0으로 되돌린다. 우리 JVM을
@@ -339,7 +365,31 @@ ps -eo pid,rss,args --sort=-rss | head
 - 이 서버에는 earlyoom이 없다(옛 WSL 호스트에만 있다). 설치하지 않았다 — 설치하면 다른
   서비스까지 대상이 되므로 운영자 판단이 필요하다.
 
-## 10. 앞단 프록시와 결제 콜백 rate limit
+## 10. 재부팅 뒤 동작
+
+재부팅 뒤 사람이 손대지 않아도 돌아오는지가 이 서버에서 세 가지로 갈린다.
+
+| 대상 | 복구 방법 | 어디에 있는 설정인가 |
+| --- | --- | --- |
+| easy-doc 컨테이너 | `docker.service`가 부팅 시 켜지고(`bootstrap-server.sh` 3단계), 컨테이너는 `restart: unless-stopped`(compose.pilot.yml)로 다시 뜬다 | 이 저장소 + bootstrap |
+| swap | `/etc/fstab`의 `/swapfile none swap sw 0 0`(`bootstrap-server.sh` 5단계) | 서버 `/etc/fstab` |
+| Tomcat · Next.js | **systemd 유닛이 아니다.** deploy 사용자의 crontab이 `@reboot`과 5분마다 `~/bin/ensure-services.sh`를 실행해 띄운다 | **저장소 밖의 서버 설정** |
+
+- easy-doc 쪽은 `docker compose ... down`을 쓰면 컨테이너 자체가 없어져 자동 복구되지
+  않는다. 일시 중단에는 `stop`을, 재배포에는 `up -d`를 쓴다(파일럿 실행서와 같다).
+- swap은 `bootstrap-server.sh`를 돌린 **뒤에만** 부팅에서 유지된다. 재부팅 뒤
+  `swapon --show`가 비어 있으면 fstab 줄이 들어갔는지부터 본다.
+- Tomcat·Next.js의 watchdog cron은 이 저장소가 소유하지 않는다 — 서버에 이미 있는 구성이며
+  내용·동작을 이 문서에서 확인하지는 않았다. 운영자가 알아야 할 점은 두 가지다.
+  1. 5분마다 도는 감시이므로, 우리 작업 때문에 두 서비스가 잠깐 멈추면 **저절로 다시
+     뜬다**. 중지한 상태로 두어야 하는 작업이 있으면 cron을 먼저 멈춘다.
+  2. 끄는 스위치는 `touch ~/.ensure-services.disabled`다. 끝나면 그 파일을 지운다.
+- easy-doc 배포 작업은 이 두 서비스를 건드리지 않는다. `bootstrap-server.sh`도 apache2를
+  reload(graceful)만 하고 Tomcat·Next.js·MariaDB는 start/stop/restart하지 않는다.
+- 재부팅 뒤 확인 순서: `swapon --show` → `docker compose $COMPOSE ps`(5개 모두 Up) →
+  `curl -s https://easydoc.kr/api/health` → chaebee.net 화면.
+
+## 11. 앞단 프록시와 결제 콜백 rate limit
 
 `ops/apache/easydoc.kr.conf`가 `ops/nginx/easydoc.kr.conf`의 역할을 대신한다. 설치와 reload는
 `bootstrap-server.sh`가 하고, 손으로 스니펫을 끼워 넣지 않는다. 같은 성질을 유지한다: Host
@@ -350,6 +400,7 @@ OAuth·결제 query string 비기록.
 
 1. **기본 vhost가 아니다.** `sites-enabled`는 사전순으로 읽히고 각 포트의 첫 vhost가 기본
    vhost다. `chaebee*`가 앞이라 모르는 Host로 들어온 요청은 chaebee 쪽이 받는다.
+   nginx에서는 apex 블록이 443의 기본 server였으므로 이 점이 달라진다.
 2. **rate limit 위치.** 호스트 nginx는 `/api/payments/toss/billing/callback`에 클라이언트
    IP당 30r/m을 걸었지만 Apache 2.4에는 내장 대응 기능이 없다. 그래서 그 제한은 컨테이너
    안쪽 nginx(`frontend/nginx.conf`)로 내렸다. 안쪽 nginx는 앞단이 `set`으로 덮어쓴
@@ -357,13 +408,26 @@ OAuth·결제 query string 비기록.
    로그에 남기는 주소는 종전처럼 앞단 프록시 주소다. 옛 nginx 앞단에서는 바깥 제한을
    통과한 요청만 안쪽 제한을 보므로 동작이 달라지지 않는다.
 
+접속 로그는 nginx와 같이 남기지 않는다(`CustomLog /dev/null easydoc_private_uri`). **지시어
+자체를 지우지 않는다** — 빼면 vhost가 메인 서버의 `CustomLog`를 물려받고 그 형식(보통
+`combined`)이 OAuth·결제 query string을 그대로 기록한다. 디버깅 때 목적지를 파일로 바꾸더라도
+형식은 `easydoc_private_uri`(`%U`, query string 없음)를 그대로 두고, 끝나면 `/dev/null`로
+되돌린다. 오류 로그는 vhost 전용 파일에 남으며 `ErrorLogFormat`에서 referer를 뺐다.
+
 Apache 쪽에서 `LogLevel`을 `debug`·`trace1` 이상으로 올리지 않는다 — 그 수준에서는 모듈들이
 전체 요청 줄(결제·OAuth query string 포함)을 오류 로그에 남긴다.
 
-## 11. 이 문서에서 확인하지 않은 것
+## 12. 이 문서에서 확인하지 않은 것
 
 - DNS 공급자·현재 TTL, AAAA 레코드 존재 여부, 인증서 만료일.
 - 새 공개 IP에 대한 Toss·NAVER SENS·SMTP 발신 제한(IP 허용 목록 등)의 유무.
 - 서버의 송신 방화벽(SMTP 465, LLM provider HTTPS)이 열려 있는지.
 - 전환 시점 DB 크기와 그에 따른 덤프·복원 소요 시간.
 - 원격 백업(`POSTGRES_BACKUP_REMOTE_ENABLED`)을 새 서버에서도 켤지 여부.
+- `~/bin/ensure-services.sh`(Tomcat·Next.js watchdog cron)의 내용과 실제 동작. 저장소 밖의
+  서버 설정이라 이 문서는 "있다"와 끄는 방법(`touch ~/.ensure-services.disabled`)만 적는다.
+- 첫 기동 뒤 실제 메모리 사용량(§9의 460 MB 여유가 충분한지). 수치를 보고 상한을 조정할지
+  운영자가 판단한다.
+- `/swapfile`에 유효한 swap 서명이 남아 있는지. 남아 있으면 `bootstrap-server.sh`가
+  `swapon`만, 없으면 `mkswap` 뒤 `swapon`한다 — 어느 쪽이든 자동으로 처리되지만 재부팅
+  뒤 `swapon --show`로 결과를 확인한다.
