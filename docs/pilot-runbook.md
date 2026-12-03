@@ -93,6 +93,10 @@ browser -> frontend/nginx -> backend-api -> PostgreSQL
 
 ### easydoc.kr 파일럿 배포
 
+chaebee.net 운영 서버로 옮기는 절차(1회성 root 준비, 이미지 적재, 데이터 이관, DNS 전환,
+롤백)는 [`docs/production-runbook.md`](production-runbook.md)에 따로 있다 — 그 서버는
+`compose.production.yml`을 한 개 더 쓴다.
+
 `.env`에는 운영 도메인과 강한 DB 비밀번호를 넣는다. OAuth 공급자 콘솔에도 아래 두 콜백을
 공급자별로 등록해야 실제 로그인이 끝까지 동작한다.
 
