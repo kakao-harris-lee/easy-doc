@@ -46,6 +46,42 @@ jobs:
           BACKEND_IMAGE: easy-doc-backend:ci-model-check
           FRONTEND_IMAGE: easy-doc-frontend:ci-model-check
         run: docker compose -f compose.yml -f compose.pilot.yml -f compose.production.yml config --quiet
+      - name: 프런트 nginx 설정 파싱 검증
+        # backend-api 는 Compose 밖에서 풀리지 않으므로 이름만 붙여 준다(nginx 는 기동 시
+        # upstream 호스트명을 한 번 풀어 본다). 비밀값이 필요 없는 문법 검사다.
+        run: |
+          docker run --rm --add-host backend-api:127.0.0.1 \
+            -v "$PWD/frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+            nginx:alpine nginx -t
+      - name: Apache vhost 파싱 검증
+        # 운영 서버가 켜는 모듈만 올리고 저장소의 vhost 를 그대로 Include 한다.
+        # mod_ssl 이 설정 단계에서 인증서를 읽으므로 더미 자체서명 인증서를 만든다.
+        run: |
+          mkdir -p /tmp/gogetssl
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=easydoc.kr \
+            -keyout /tmp/gogetssl/easydoc.kr_2026082445173.key.pem \
+            -out /tmp/gogetssl/easydoc.kr_2026082445173.all.crt.pem 2>/dev/null
+          cat > /tmp/httpd-configtest.conf <<'HTTPD'
+          ServerRoot /usr/local/apache2
+          ServerName configtest.invalid
+          Listen 80
+          Listen 443
+          LoadModule mpm_event_module modules/mod_mpm_event.so
+          LoadModule unixd_module modules/mod_unixd.so
+          LoadModule authz_core_module modules/mod_authz_core.so
+          LoadModule log_config_module modules/mod_log_config.so
+          LoadModule alias_module modules/mod_alias.so
+          LoadModule headers_module modules/mod_headers.so
+          LoadModule proxy_module modules/mod_proxy.so
+          LoadModule proxy_http_module modules/mod_proxy_http.so
+          LoadModule ssl_module modules/mod_ssl.so
+          ErrorLog /dev/stderr
+          Define APACHE_LOG_DIR /tmp
+          Include /mnt/ops/apache/easydoc.kr.conf
+          HTTPD
+          docker run --rm -v "$PWD:/mnt:ro" -v /tmp/gogetssl:/etc/gogetssl:ro \
+            -v /tmp/httpd-configtest.conf:/tmp/httpd-configtest.conf:ro \
+            httpd:2.4 httpd -t -f /tmp/httpd-configtest.conf
 
   backend:
     runs-on: ubuntu-latest
