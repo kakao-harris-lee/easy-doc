@@ -56,11 +56,20 @@ jobs:
       - name: Apache vhost 파싱 검증
         # 운영 서버가 켜는 모듈만 올리고 저장소의 vhost 를 그대로 Include 한다.
         # mod_ssl 이 설정 단계에서 인증서를 읽으므로 더미 자체서명 인증서를 만든다.
+        # 경로는 vhost 에서 뽑는다(bootstrap-server.sh 와 같은 awk) — 파일명을 여기에
+        # 박아 두면 vhost 가 바뀔 때 조용히 어긋난다.
         run: |
-          mkdir -p /tmp/gogetssl
+          set -euo pipefail
+          VHOST=ops/apache/easydoc.kr.conf
+          CRT="$(awk '/^[[:space:]]*SSLCertificateFile[[:space:]]/ { print $2; exit }' "$VHOST")"
+          KEY="$(awk '/^[[:space:]]*SSLCertificateKeyFile[[:space:]]/ { print $2; exit }' "$VHOST")"
+          test -n "$CRT" && test -n "$KEY"
+          CERT_DIR="$(dirname "$CRT")"
+          test "$CERT_DIR" = "$(dirname "$KEY")"
+          echo "vhost 가 요구하는 인증서: $CRT / $KEY"
+          mkdir -p "/tmp/certs${CERT_DIR}"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=easydoc.kr \
-            -keyout /tmp/gogetssl/easydoc.kr_2026082445173.key.pem \
-            -out /tmp/gogetssl/easydoc.kr_2026082445173.all.crt.pem 2>/dev/null
+            -keyout "/tmp/certs${KEY}" -out "/tmp/certs${CRT}" 2>/dev/null
           cat > /tmp/httpd-configtest.conf <<'HTTPD'
           ServerRoot /usr/local/apache2
           ServerName configtest.invalid
@@ -79,7 +88,8 @@ jobs:
           Define APACHE_LOG_DIR /tmp
           Include /mnt/ops/apache/easydoc.kr.conf
           HTTPD
-          docker run --rm -v "$PWD:/mnt:ro" -v /tmp/gogetssl:/etc/gogetssl:ro \
+          docker run --rm -v "$PWD:/mnt:ro" \
+            -v "/tmp/certs${CERT_DIR}:${CERT_DIR}:ro" \
             -v /tmp/httpd-configtest.conf:/tmp/httpd-configtest.conf:ro \
             httpd:2.4 httpd -t -f /tmp/httpd-configtest.conf
 

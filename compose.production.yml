@@ -87,7 +87,9 @@ services:
     build: !reset null
     # `build:`를 지우므로 `image:`를 여기서도 적는다. compose.pilot.yml에만 있던 값이라
     # 이 줄이 없으면 `-f compose.yml -f compose.production.yml`(pilot 없이) 조합이
-    # "neither an image nor a build context"로 깨진다 — 오버레이를 혼자서도 일관되게 둔다.
+    # "neither an image nor a build context"로 **파싱 단계에서** 깨진다. 이 줄은 그
+    # 조합의 config 파싱을 유효하게 유지할 뿐이며, 운영 기동은 언제나 세 파일을 함께 쓴다
+    # (pilot 없이는 restart 정책·로그 회전·백업 서비스가 빠진다).
     image: ${POSTGRES_BACKUP_IMAGE:-easy-doc-postgres-backup:local}
     pull_policy: never
     mem_limit: ${EASYDOC_POSTGRES_BACKUP_MEMORY_LIMIT:-256m}

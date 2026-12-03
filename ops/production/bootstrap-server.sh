@@ -361,7 +361,9 @@ if [ "${DRY_RUN}" -eq 0 ] && [ -f "${VHOST_DST}" ]; then
 fi
 write_file "${VHOST_DST}" 0644 < "${VHOST_SRC}"
 if [ "${WROTE_FILE}" -eq 1 ]; then
-  if [ -z "${VHOST_BACKUP}" ]; then
+  # dry-run 에서는 아무것도 만들지 않았으므로 되돌릴 대상으로 표시하지 않는다
+  # (dry-run 은 백업도 뜨지 않아 VHOST_BACKUP 이 비어 있다).
+  if [ "${DRY_RUN}" -eq 0 ] && [ -z "${VHOST_BACKUP}" ]; then
     VHOST_CREATED_NOW=1
   fi
   note "${VHOST_DST} 를 저장소 내용으로 설치했습니다."
