@@ -11,7 +11,7 @@
 #
 # EASYDOC_DEPLOYMENT_MODE=pilot이면 compose.pilot.yml을 함께 적용한다. production이면
 # compose.pilot.yml과 compose.production.yml을 함께 적용하고 --build를 쓰지 않는다 —
-# 운영 서버(2GB)에서는 이미지를 만들지 않고 빌드 호스트에서 적재한다
+# 운영 서버에서는 이미지를 만들지 않고 빌드 호스트에서 적재한다
 # (ops/production/ship-images.sh, docs/production-runbook.md). mode가 auto이거나 비어
 # 있으면 EASYDOC_APP_PUBLIC_BASE_URL이 localhost인지 보고 local/pilot을 선택한다 —
 # production은 자동으로 고르지 않고 운영자가 .env에 명시한다.

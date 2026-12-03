@@ -5,8 +5,8 @@
 #   FRONTEND_IMAGE=easy-doc-frontend:20261203-abcdef12 ops/production/ship-images.sh
 #   ops/production/ship-images.sh --target deploy@203.0.113.10 easy-doc-backend:local
 #
-# 운영 서버(2 vCPU / 2 GB)에서는 이미지를 만들 수 없다 — Gradle 이미지 빌드가 그 메모리에
-# 들어가지 않는다. 그래서 이미지는 여기서 만들고 `docker save | gzip | ssh docker load` 로
+# 운영 서버(4 vCPU / 4 GB)에서는 이미지를 만들지 않는다 — Gradle 이미지 빌드를 서비스와 같은
+# 호스트에서 돌리지 않는다. 그래서 이미지는 여기서 만들고 `docker save | gzip | ssh docker load` 로
 # 보낸다. 이 스크립트는 **빌드하지 않고** compose 도 실행하지 않는다. 빌드는 평소의
 # `docker compose build` 로, 기동은 운영 서버에서 docs/production-runbook.md 를 따른다.
 #

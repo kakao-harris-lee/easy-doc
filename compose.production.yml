@@ -1,13 +1,15 @@
-# chaebee.net 운영 서버(2 vCPU / 2 GB RAM) 전용 세 번째 오버레이.
+# chaebee.net 운영 서버(4 vCPU / 4 GB RAM) 전용 세 번째 오버레이.
 # 사용법: docker compose -f compose.yml -f compose.pilot.yml -f compose.production.yml up -d --wait
 #
 # compose.pilot.yml의 모든 설정(restart 정책, 로그 회전, DB 포트 닫기, CORS·SMS 필수값,
 # 백업 서비스)을 그대로 물려받고 아래 세 가지만 덧붙인다.
 #
-#   1. 메모리 상한 — JVM 힙과 컨테이너 상한을 2 GB 호스트에 맞춘다. 모든 값은 환경변수로
-#      덮어쓸 수 있다(.env.example 「운영 서버(2 GB) 메모리 상한」 참고).
-#   2. 빌드 금지 — 이 서버에서는 이미지를 만들지 않는다. Gradle 이미지 빌드가 2 GB RAM에서
-#      돌지 않기 때문에 `build:` 자체를 지우고(`!reset null`) 로컬에 적재된 이미지만 쓴다
+#   1. 메모리 상한 — JVM 힙과 컨테이너 상한을 이 호스트에 맞춘다. 서버 총 RAM은 3,915 MB고
+#      Apache·Tomcat·Next.js·MariaDB가 상주한 상태의 여유가 약 2.7 GB다. 아래 기본값의 합은
+#      2,240 MB로 그 여유 안에 들어간다(계산은 docs/production-runbook.md 「메모리」 참고).
+#      모든 값은 환경변수로 덮어쓸 수 있다(.env.example 「운영 서버 메모리 상한」 참고).
+#   2. 빌드 금지 — 이 서버에서는 이미지를 만들지 않는다. Gradle 이미지 빌드를 운영 서버에서
+#      돌리지 않기 위해 `build:` 자체를 지우고(`!reset null`) 로컬에 적재된 이미지만 쓴다
 #      (`pull_policy: never`). 이미지는 빌드 호스트에서 `ops/production/ship-images.sh`로 보낸다.
 #   3. OOM 우선순위 중립화 — 이 서버에는 Apache·Tomcat·Next.js·MariaDB가 함께 돈다.
 #      파일럿 호스트의 `oom_score_adj: -500`을 그대로 쓰면 메모리 고갈 때 커널이 우리
@@ -18,21 +20,22 @@
 
 services:
   postgres:
-    # 기본 설정은 더 큰 호스트를 가정한다. 2 GB 호스트에서 공유 버퍼와 커넥션 상한만
-    # 적당히 줄인다. Hikari 기본 풀이 api·worker 각 10이라 50이면 넉넉하다.
+    # 기본 설정은 더 큰 호스트를 가정한다. 공유 버퍼와 커넥션 상한만 적당히 줄인다.
+    # Hikari 기본 풀이 api·worker 각 10이라 50이면 넉넉하다. effective_cache_size는 플래너
+    # 힌트일 뿐이라(실제 할당이 아니다) 호스트 여유를 반영해 512MB로 둔다.
     command:
       - postgres
       - -c
-      - shared_buffers=${EASYDOC_POSTGRES_SHARED_BUFFERS:-96MB}
+      - shared_buffers=${EASYDOC_POSTGRES_SHARED_BUFFERS:-128MB}
       - -c
-      - effective_cache_size=${EASYDOC_POSTGRES_EFFECTIVE_CACHE_SIZE:-256MB}
+      - effective_cache_size=${EASYDOC_POSTGRES_EFFECTIVE_CACHE_SIZE:-512MB}
       - -c
       - work_mem=${EASYDOC_POSTGRES_WORK_MEM:-4MB}
       - -c
       - maintenance_work_mem=${EASYDOC_POSTGRES_MAINTENANCE_WORK_MEM:-64MB}
       - -c
       - max_connections=${EASYDOC_POSTGRES_MAX_CONNECTIONS:-50}
-    mem_limit: ${EASYDOC_POSTGRES_MEMORY_LIMIT:-384m}
+    mem_limit: ${EASYDOC_POSTGRES_MEMORY_LIMIT:-512m}
 
   backend-api:
     build: !reset null
@@ -42,8 +45,13 @@ services:
       # Dockerfile의 기본값(-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError)을 덮어쓴다.
       # 힙을 직접 고정하므로 MaxRAMPercentage는 더 이상 의미가 없지만, 힙 고갈 때 프로세스를
       # 끝내 restart 정책이 다시 띄우도록 ExitOnOutOfMemoryError는 반드시 유지한다.
-      JAVA_TOOL_OPTIONS: ${EASYDOC_API_JAVA_TOOL_OPTIONS:--Xms128m -Xmx384m -XX:+ExitOnOutOfMemoryError}
-    mem_limit: ${EASYDOC_API_MEMORY_LIMIT:-640m}
+      #
+      # 아래 상한(768m)에서 JVM은 이 컨테이너를 server class로 보지 않아 SerialGC를 고른다
+      # (확인: `java -XX:+PrintFlagsFinal -version`에서 UseSerialGC=true {ergonomic}).
+      # `mem_limit`을 1792m 이상으로 올리면 같은 힙 설정에서도 G1으로 바뀐다 — 코어를
+      # Tomcat과 나눠 쓰는 서버라 GC 스레드가 늘어나는 변화는 의도해서만 하도록 적어 둔다.
+      JAVA_TOOL_OPTIONS: ${EASYDOC_API_JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m -XX:+ExitOnOutOfMemoryError}
+    mem_limit: ${EASYDOC_API_MEMORY_LIMIT:-768m}
     oom_score_adj: 0
 
   backend-worker:
@@ -51,8 +59,8 @@ services:
     image: ${BACKEND_IMAGE:?BACKEND_IMAGE must name an image already loaded on this server (ops/production/ship-images.sh)}
     pull_policy: never
     environment:
-      JAVA_TOOL_OPTIONS: ${EASYDOC_WORKER_JAVA_TOOL_OPTIONS:--Xms96m -Xmx256m -XX:+ExitOnOutOfMemoryError}
-    mem_limit: ${EASYDOC_WORKER_MEMORY_LIMIT:-448m}
+      JAVA_TOOL_OPTIONS: ${EASYDOC_WORKER_JAVA_TOOL_OPTIONS:--Xms128m -Xmx384m -XX:+ExitOnOutOfMemoryError}
+    mem_limit: ${EASYDOC_WORKER_MEMORY_LIMIT:-640m}
     oom_score_adj: 0
 
   frontend:
