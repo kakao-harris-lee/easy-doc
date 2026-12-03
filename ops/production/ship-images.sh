@@ -101,6 +101,13 @@ fi
 
 ssh "${TARGET}" 'command -v docker >/dev/null' \
   || fail "원격에 docker 가 없거나 ssh 가 실패했습니다: ${TARGET} (bootstrap-server.sh 를 먼저 실행하세요)"
+# 데몬에 **접근**까지 되는지 본다. docker 그룹 추가는 다시 로그인해야 적용되므로,
+# bootstrap 직후에는 바이너리는 있어도 권한이 없을 수 있다. 수백 MB 를 보낸 뒤
+# `docker load` 가 권한 오류로 죽는 것보다 지금 멈추는 편이 낫다.
+ssh "${TARGET}" 'docker info >/dev/null 2>&1' \
+  || fail "원격에서 docker 데몬에 접근할 수 없습니다: ${TARGET}
+  deploy 를 docker 그룹에 넣은 뒤 **다시 로그인**해야 적용됩니다(bootstrap-server.sh 3단계).
+  원격에서 'docker ps' 가 sudo 없이 되는지 확인하세요."
 
 SHIPPED=()
 SKIPPED=()
