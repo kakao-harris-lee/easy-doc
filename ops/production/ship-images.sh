@@ -17,11 +17,13 @@
 #
 # 옵션
 #   --target <user@host>   ssh 대상 (기본 ${EASYDOC_SHIP_TARGET:-deploy@chaebee.net})
-#   --force                원격에 같은 이미지 ID 가 이미 있어도 다시 보낸다
+#   --force                원격에 같은 내용의 이미지가 이미 있어도 다시 보낸다
 #   --dry-run              무엇을 보낼지만 출력한다(ssh·전송 없음)
 #   --help
 #
-# 끝나면 각 이미지의 로컬·원격 image ID 가 같은지 확인하고 요약을 출력한다.
+# 끝나면 각 이미지의 내용 지문(RootFS 레이어 diff ID + Config)이 로컬·원격에서 같은지 확인하고
+# 요약을 출력한다. image ID 는 저장소 방식(고전 image store / containerd image store)에 따라
+# 같은 이미지에서도 달라지므로 비교하지 않는다.
 set -euo pipefail
 
 TARGET="${EASYDOC_SHIP_TARGET:-deploy@chaebee.net}"
@@ -38,12 +40,49 @@ fail() {
   exit 1
 }
 
-# 원격 이미지 ID. 이미지 이름은 원격 셸의 위치 인자로 넘긴다(명령 문자열에 끼워 넣어
-# 원격에서 다시 해석되게 하지 않는다). 없는 이미지면 빈 문자열이다.
-remote_image_id() {
-  ssh "${TARGET}" sh -s -- "$1" <<'REMOTE' || true
-docker image inspect --format '{{.Id}}' "$1" 2>/dev/null
-REMOTE
+# 이미지 지문 — 내용으로 비교한다. `.Id` 는 쓸 수 없다. 고전 image store 는 image config
+# 파일의 해시를 ID 로 보고하지만, containerd image store(Docker 29 이상에서
+# `--feature containerd-snapshotter=true`, `docker info` 의 driver-type
+# io.containerd.snapshotter.v1 — 운영 서버가 이 설정이다)는 manifest digest 를 ID 로
+# 보고한다. 그래서 `docker save | docker load` 로 **바이트가 같은** 이미지를 옮겨도 두
+# 호스트의 ID 가 다르고, ID 를 대조하면 매번 실패한다.
+#
+# 대신 저장소 방식과 무관한 값을 비교한다 — 순서가 있는 RootFS 레이어 diff ID 와, 런타임
+# 동작을 정하는 Config 필드(Entrypoint·Cmd·Env·WorkingDir·User·ExposedPorts·Labels)다.
+# map 인 ExposedPorts·Labels 도 Go 템플릿이 키를 정렬해 출력하므로 결과가 일정하다.
+# 비어 있는 목록·map 은 `range` 가 아무것도 내지 않아 null/{} 표기 차이에 걸리지 않는다.
+# shellcheck disable=SC2016  # 템플릿 안의 변수는 Go 템플릿 것이다 — 셸이 확장하면 안 된다.
+FINGERPRINT_TEMPLATE='{{range .RootFS.Layers}}layer {{.}}
+{{end}}{{range .Config.Entrypoint}}entrypoint {{.}}
+{{end}}{{range .Config.Cmd}}cmd {{.}}
+{{end}}{{range .Config.Env}}env {{.}}
+{{end}}workingdir {{.Config.WorkingDir}}
+user {{.Config.User}}
+{{range $port, $unused := .Config.ExposedPorts}}port {{$port}}
+{{end}}{{range $key, $value := .Config.Labels}}label {{$key}}={{$value}}
+{{end}}'
+
+# 로컬과 원격이 **같은 코드**로 해시해야 비교에 뜻이 있으므로, 스니펫 하나를 양쪽 sh 에
+# 먹인다. 이미지 이름과 템플릿은 셸의 위치 인자로 넘긴다(명령 문자열에 끼워 넣어 원격에서
+# 다시 해석되게 하지 않는다). 이미지가 없으면 빈 문자열이다 — docker 가 실패했을 때
+# 빈 입력의 해시(모든 이미지에 같은 값)가 나오지 않게 해시 전에 멈춘다.
+# shellcheck disable=SC2016  # 양쪽 sh 가 실행할 코드다 — 변수는 그 sh 가 해석한다.
+FINGERPRINT_SNIPPET='
+if ! command -v sha256sum >/dev/null 2>&1; then
+  echo "sha256sum 이 없어 이미지 지문을 계산할 수 없습니다." >&2
+  exit 0
+fi
+inspected="$(docker image inspect --format "$2" "$1" 2>/dev/null)" || exit 0
+[ -n "$inspected" ] || exit 0
+printf "%s" "$inspected" | sha256sum | cut -d " " -f 1
+'
+
+local_image_fingerprint() {
+  printf '%s' "${FINGERPRINT_SNIPPET}" | sh -s -- "$1" "${FINGERPRINT_TEMPLATE}"
+}
+
+remote_image_fingerprint() {
+  printf '%s' "${FINGERPRINT_SNIPPET}" | ssh "${TARGET}" sh -s -- "$1" "${FINGERPRINT_TEMPLATE}" || true
 }
 
 while [ "$#" -gt 0 ]; do
@@ -74,17 +113,19 @@ fi
 command -v docker >/dev/null || fail 'docker 가 필요합니다.'
 command -v gzip >/dev/null || fail 'gzip 이 필요합니다.'
 command -v ssh >/dev/null || fail 'ssh 가 필요합니다.'
+command -v sha256sum >/dev/null || fail 'sha256sum 이 필요합니다(이미지 지문 계산).'
 
 # 하나라도 없으면 아무것도 보내지 않는다 — 반쯤 보낸 상태로 끝나지 않게 먼저 전부 확인한다.
 echo "=== 로컬 이미지 확인 ==="
-LOCAL_IDS=()
+LOCAL_FINGERPRINTS=()
 for image in "${IMAGES[@]}"; do
-  if ! id="$(docker image inspect --format '{{.Id}}' "${image}" 2>/dev/null)"; then
+  if ! size="$(docker image inspect --format '{{.Size}}' "${image}" 2>/dev/null)"; then
     fail "로컬에 이미지가 없습니다: ${image} (먼저 빌드하세요 — 이 스크립트는 빌드하지 않습니다)"
   fi
-  size="$(docker image inspect --format '{{.Size}}' "${image}")"
-  LOCAL_IDS+=("${id}")
-  printf '  %s\n    %s  (%s MB, 압축 전)\n' "${image}" "${id}" "$((size / 1000000))"
+  fingerprint="$(local_image_fingerprint "${image}")"
+  [ -n "${fingerprint}" ] || fail "로컬 이미지의 지문을 계산하지 못했습니다: ${image}"
+  LOCAL_FINGERPRINTS+=("${fingerprint}")
+  printf '  %s\n    지문 %s  (%s MB, 압축 전)\n' "${image}" "${fingerprint}" "$((size / 1000000))"
 done
 
 echo "=== 대상 ==="
@@ -95,7 +136,7 @@ if [ "${DRY_RUN}" -eq 1 ]; then
   for image in "${IMAGES[@]}"; do
     echo "  docker save ${image} | gzip -c | ssh ${TARGET} docker load"
   done
-  echo "  ssh ${TARGET} docker image inspect --format '{{.Id}}' <각 이미지>"
+  echo "  ssh ${TARGET} sh -s -- <각 이미지>   # 원격 지문(RootFS 레이어 diff ID + Config)을 로컬과 대조"
   exit 0
 fi
 
@@ -113,12 +154,12 @@ SHIPPED=()
 SKIPPED=()
 index=0
 for image in "${IMAGES[@]}"; do
-  local_id="${LOCAL_IDS[${index}]}"
+  local_fingerprint="${LOCAL_FINGERPRINTS[${index}]}"
   index=$((index + 1))
 
-  remote_id="$(remote_image_id "${image}")"
-  if [ "${FORCE}" -eq 0 ] && [ "${remote_id}" = "${local_id}" ]; then
-    echo "=== 건너뜀: ${image} (원격에 같은 ID 가 이미 있습니다) ==="
+  remote_fingerprint="$(remote_image_fingerprint "${image}")"
+  if [ "${FORCE}" -eq 0 ] && [ "${remote_fingerprint}" = "${local_fingerprint}" ]; then
+    echo "=== 건너뜀: ${image} (원격에 같은 내용의 이미지가 이미 있습니다) ==="
     SKIPPED+=("${image}")
     continue
   fi
@@ -128,13 +169,15 @@ for image in "${IMAGES[@]}"; do
   # 잘린 tar 가 원격에서 load 되지 않게 한다.
   docker save "${image}" | gzip -c | ssh "${TARGET}" docker load
 
-  remote_id="$(remote_image_id "${image}")"
-  if [ "${remote_id}" != "${local_id}" ]; then
-    fail "원격 image ID 가 다릅니다: ${image}
-  로컬  ${local_id}
-  원격  ${remote_id}"
+  remote_fingerprint="$(remote_image_fingerprint "${image}")"
+  if [ "${remote_fingerprint}" != "${local_fingerprint}" ]; then
+    fail "원격 이미지의 내용이 다릅니다: ${image}
+  로컬  ${local_fingerprint}
+  원격  ${remote_fingerprint:-(지문 없음 — 원격에 이미지가 없거나 docker inspect 가 실패했습니다)}
+  지문은 RootFS 레이어 diff ID 와 Config(Entrypoint·Cmd·Env·WorkingDir·User·ExposedPorts·Labels) 의
+  sha256 이다. image ID 는 저장소 방식에 따라 달라지므로 비교하지 않는다."
   fi
-  echo "  확인: 원격 ID 가 로컬과 같습니다."
+  echo "  확인: 원격 이미지의 지문이 로컬과 같습니다."
   SHIPPED+=("${image}")
 done
 
