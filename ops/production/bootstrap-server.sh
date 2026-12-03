@@ -9,10 +9,12 @@
 #   2. deploy 사용자를 docker 그룹에 추가
 #   3. docker 서비스를 부팅 시 활성화
 #   4. /etc/docker/daemon.json 이 없을 때만 로그 회전 기본값 설정
-#   5. vhost가 요구하는 Apache 모듈 활성화(ssl, proxy, proxy_http, headers)
-#   6. ops/apache/easydoc.kr.conf 를 sites-available 로 설치하고, 인증서 두 개가
+#   5. /swapfile 이 있고 꺼져 있으면 켜고, /etc/fstab 에 항목이 없으면 추가
+#      (파일을 새로 만들지는 않는다 — 없으면 알리고 지나간다)
+#   6. vhost가 요구하는 Apache 모듈 활성화(ssl, proxy, proxy_http, headers)
+#   7. ops/apache/easydoc.kr.conf 를 sites-available 로 설치하고, 인증서 두 개가
 #      실제로 있을 때만 a2ensite 로 켠다
-#   7. apache2ctl configtest 통과 뒤에만 apache2 를 **reload**(graceful)
+#   8. apache2ctl configtest 통과 뒤에만 apache2 를 **reload**(graceful)
 #
 # 하지 않는 일 — 이 서버에는 chaebee.net 의 Apache·Tomcat·Next.js·MariaDB 가 함께 돈다.
 #   * 우리 것이 아닌 서비스를 start/stop/restart 하지 않는다.
@@ -27,6 +29,9 @@ readonly DEPLOY_USER='deploy'
 readonly DOCKER_KEYRING='/etc/apt/keyrings/docker.asc'
 readonly DOCKER_APT_LIST='/etc/apt/sources.list.d/docker.list'
 readonly DOCKER_DAEMON_JSON='/etc/docker/daemon.json'
+readonly SWAP_FILE='/swapfile'
+readonly FSTAB='/etc/fstab'
+readonly SWAP_FSTAB_LINE='/swapfile none swap sw 0 0'
 readonly APACHE_SITE_NAME='easydoc.kr'
 readonly APACHE_SITES_AVAILABLE='/etc/apache2/sites-available'
 readonly APACHE_MODULES=(ssl proxy proxy_http headers)
@@ -111,7 +116,7 @@ if [ "${DRY_RUN}" -eq 1 ]; then
 fi
 
 # --- 1. Docker Engine + compose 플러그인 -------------------------------------
-echo '[1/7] Docker Engine'
+echo '[1/8] Docker Engine'
 if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
   note "Docker 와 compose 플러그인이 이미 있습니다($(docker --version | cut -d, -f1))."
 else
@@ -152,7 +157,7 @@ EOF
 fi
 
 # --- 2. deploy 사용자를 docker 그룹에 ----------------------------------------
-echo '[2/7] docker 그룹'
+echo '[2/8] docker 그룹'
 if ! id "${DEPLOY_USER}" >/dev/null 2>&1; then
   note "경고: ${DEPLOY_USER} 사용자가 없습니다 — docker 그룹 추가를 건너뜁니다."
 elif ! getent group docker >/dev/null; then
@@ -166,7 +171,7 @@ else
 fi
 
 # --- 3. 부팅 시 활성화 --------------------------------------------------------
-echo '[3/7] docker 부팅 활성화'
+echo '[3/8] docker 부팅 활성화'
 if systemctl is-enabled docker.service >/dev/null 2>&1; then
   note 'docker.service 가 이미 부팅 시 활성화되어 있습니다.'
 else
@@ -177,7 +182,7 @@ fi
 # --- 4. Docker 로그 회전 기본값 ----------------------------------------------
 # 컨테이너별 설정은 compose.pilot.yml 의 x-pilot-logging(local, 20m x 5)이 이미 한다.
 # 이 파일은 그 밖의 일회성 컨테이너까지 디스크를 먹지 않게 하는 안전망이다.
-echo '[4/7] Docker 로그 회전 기본값'
+echo '[4/8] Docker 로그 회전 기본값'
 if [ -e "${DOCKER_DAEMON_JSON}" ]; then
   note "${DOCKER_DAEMON_JSON} 이 이미 있어 건드리지 않았습니다 — log-driver/log-opts 를 직접 확인하세요."
 else
@@ -209,8 +214,76 @@ if [ "${DOCKER_NEEDS_RESTART}" -eq 1 ]; then
   fi
 fi
 
-# --- 5. Apache 모듈 -----------------------------------------------------------
-echo '[5/7] Apache 모듈'
+# --- 5. swap ------------------------------------------------------------------
+# 리사이즈 재부팅으로 swap 이 꺼진 상태를 되살린다. **파일을 새로 만들지는 않는다** —
+# 8 GB 할당은 용량 판단이 필요한 일이라 운영자 몫이고, 이 스크립트는 이미 있는 파일을
+# 켜서 부팅 뒤에도 유지되게 하는 것까지만 한다.
+echo '[5/8] swap'
+if [ ! -e "${SWAP_FILE}" ]; then
+  note "${SWAP_FILE} 이 없습니다 — swap 단계를 건너뜁니다(이 스크립트는 swap 파일을 만들지 않습니다)."
+else
+  swap_active=0
+  if swapon --show=NAME --noheadings 2>/dev/null | grep -qxF "${SWAP_FILE}"; then
+    swap_active=1
+    note "${SWAP_FILE} 이 이미 활성 상태입니다."
+  fi
+
+  if [ "${swap_active}" -eq 0 ]; then
+    # 소유자·권한을 먼저 본다. swap 파일에는 프로세스 메모리가 그대로 들어가므로 root 전용이
+    # 아니면 읽히는 것 자체가 유출이다. 틀렸으면 고치지 않고 알리고 건너뛴다 — 권한을 조용히
+    # 바꾸는 것보다 운영자가 왜 틀렸는지 보는 편이 낫다.
+    swap_owner="$(stat -c '%u:%g' "${SWAP_FILE}")"
+    swap_mode="$(stat -c '%a' "${SWAP_FILE}")"
+    if [ "${swap_owner}" != '0:0' ] || [ "${swap_mode}" != '600' ]; then
+      note "경고: ${SWAP_FILE} 의 소유자·권한이 root:root / 600 이 아닙니다(현재 ${swap_owner} / ${swap_mode}) — 켜지 않았습니다. chown root:root ${SWAP_FILE} && chmod 600 ${SWAP_FILE} 뒤 다시 실행하세요."
+    elif [ "${DRY_RUN}" -eq 1 ]; then
+      echo "  [dry-run] swapon ${SWAP_FILE}  (swap 서명이 없다는 응답이면 mkswap ${SWAP_FILE} 뒤 재시도)"
+      note "${SWAP_FILE} 을 켰습니다."
+      swap_active=1
+    else
+      # mkswap 은 **비활성임을 확인한 뒤에만** 돈다. 커널이 쓰고 있는 파일에 서명을 다시
+      # 쓰면 쓰고 있는 영역을 덮어쓴다. 그래서 위 활성 분기가 이 블록 밖에 있다.
+      swapon_err=''
+      if swapon_err="$(swapon "${SWAP_FILE}" 2>&1)"; then
+        note "${SWAP_FILE} 을 켰습니다."
+        swap_active=1
+      else
+        case "${swapon_err}" in
+          *[Ii]nvalid\ argument*|*read\ swap\ header\ failed*|*[Nn]ot\ a\ valid\ swap*|*[Ii]nvalid\ swap*)
+            mkswap "${SWAP_FILE}" >/dev/null
+            swapon "${SWAP_FILE}"
+            note "${SWAP_FILE} 에 swap 서명이 없어 mkswap 뒤 켰습니다."
+            swap_active=1
+            ;;
+          *)
+            note "경고: swapon 이 실패했습니다 — ${swapon_err}"
+            ;;
+        esac
+      fi
+    fi
+  fi
+
+  if [ "${swap_active}" -eq 1 ]; then
+    # 부팅 뒤에도 유지되게 fstab 항목을 확인한다. 첫 필드가 정확히 ${SWAP_FILE} 인
+    # 주석 아닌 줄이 하나라도 있으면 손대지 않는다(옵션은 운영자 선택일 수 있다).
+    if awk -v f="${SWAP_FILE}" '!/^[[:space:]]*#/ && $1 == f { found = 1 } END { exit !found }' "${FSTAB}"; then
+      note "${FSTAB} 에 ${SWAP_FILE} 항목이 이미 있습니다."
+    elif [ "${DRY_RUN}" -eq 1 ]; then
+      echo "  [dry-run] append to ${FSTAB}: ${SWAP_FSTAB_LINE}"
+      note "${FSTAB} 에 swap 항목을 추가했습니다."
+    else
+      # 마지막 줄이 개행으로 끝나지 않은 fstab 에 그냥 덧붙이면 줄이 붙어 버린다.
+      if [ -s "${FSTAB}" ] && [ "$(tail -c 1 "${FSTAB}" | wc -l)" -eq 0 ]; then
+        printf '\n' >> "${FSTAB}"
+      fi
+      printf '%s\n' "${SWAP_FSTAB_LINE}" >> "${FSTAB}"
+      note "${FSTAB} 에 swap 항목을 추가했습니다 — 재부팅 뒤에도 켜집니다."
+    fi
+  fi
+fi
+
+# --- 6. Apache 모듈 -----------------------------------------------------------
+echo '[6/8] Apache 모듈'
 command -v a2enmod >/dev/null || fail 'a2enmod 이 없습니다 — Ubuntu 의 apache2 패키지가 필요합니다.'
 for mod in "${APACHE_MODULES[@]}"; do
   if [ -e "/etc/apache2/mods-enabled/${mod}.load" ]; then
@@ -222,8 +295,8 @@ for mod in "${APACHE_MODULES[@]}"; do
   fi
 done
 
-# --- 6. vhost 설치와 활성화 ---------------------------------------------------
-echo '[6/7] easydoc.kr vhost'
+# --- 7. vhost 설치와 활성화 ---------------------------------------------------
+echo '[7/8] easydoc.kr vhost'
 write_file "${VHOST_DST}" 0644 < "${VHOST_SRC}"
 if [ "${WROTE_FILE}" -eq 1 ]; then
   note "${VHOST_DST} 를 저장소 내용으로 설치했습니다."
@@ -256,8 +329,8 @@ else
   APACHE_NEEDS_RELOAD=1
 fi
 
-# --- 7. configtest 뒤에만 reload ---------------------------------------------
-echo '[7/7] configtest 와 reload'
+# --- 8. configtest 뒤에만 reload ---------------------------------------------
+echo '[8/8] configtest 와 reload'
 if [ "${DRY_RUN}" -eq 1 ]; then
   echo '  [dry-run] apache2ctl configtest'
   echo '  [dry-run] systemctl reload apache2  (변경이 있을 때만)'
