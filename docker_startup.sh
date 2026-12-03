@@ -2,14 +2,19 @@
 # easy-doc Compose 기동 스크립트.
 #
 #   ./docker_startup.sh            # 빌드 후 기동(--build --wait), 상태·주소 출력
+#                                  # (production 모드는 빌드 없이 기동)
 #   ./docker_startup.sh logs       # backend-api·backend-worker 로그 추적
 #   ./docker_startup.sh status     # 컨테이너 상태
-#   ./docker_startup.sh restart    # 재빌드 후 재기동
+#   ./docker_startup.sh restart    # 재빌드 후 재기동(production은 빌드 없이)
 #   ./docker_startup.sh down       # 중지 (DB 데이터 유지)
 #   ./docker_startup.sh reset      # 중지 + DB 볼륨 삭제(확인 질문 있음)
 #
-# EASYDOC_DEPLOYMENT_MODE=pilot이면 compose.pilot.yml을 함께 적용한다. mode가 auto이거나
-# 비어 있으면 EASYDOC_APP_PUBLIC_BASE_URL이 localhost인지 보고 local/pilot을 선택한다.
+# EASYDOC_DEPLOYMENT_MODE=pilot이면 compose.pilot.yml을 함께 적용한다. production이면
+# compose.pilot.yml과 compose.production.yml을 함께 적용하고 --build를 쓰지 않는다 —
+# 운영 서버(2GB)에서는 이미지를 만들지 않고 빌드 호스트에서 적재한다
+# (ops/production/ship-images.sh, docs/production-runbook.md). mode가 auto이거나 비어
+# 있으면 EASYDOC_APP_PUBLIC_BASE_URL이 localhost인지 보고 local/pilot을 선택한다 —
+# production은 자동으로 고르지 않고 운영자가 .env에 명시한다.
 # 전제: Docker 실행 중, 저장소 루트에 .env 존재(.env.example 참고).
 # 비밀값은 .env 에만 둔다 — 이 스크립트는 값을 출력하지 않는다.
 set -euo pipefail
@@ -46,6 +51,9 @@ if [[ "${DEPLOYMENT_MODE}" == "auto" ]]; then
   esac
 fi
 
+# 운영 서버에서는 이미지를 만들지 않는다 — up/restart가 --build를 붙이지 않게 비운다.
+BUILD_FLAG=(--build)
+
 case "${DEPLOYMENT_MODE}" in
   local)
     ;;
@@ -53,8 +61,14 @@ case "${DEPLOYMENT_MODE}" in
     [ -f compose.pilot.yml ] || { echo "compose.pilot.yml이 없습니다." >&2; exit 1; }
     COMPOSE+=(-f compose.pilot.yml)
     ;;
+  production)
+    [ -f compose.pilot.yml ] || { echo "compose.pilot.yml이 없습니다." >&2; exit 1; }
+    [ -f compose.production.yml ] || { echo "compose.production.yml이 없습니다." >&2; exit 1; }
+    COMPOSE+=(-f compose.pilot.yml -f compose.production.yml)
+    BUILD_FLAG=()
+    ;;
   *)
-    echo "EASYDOC_DEPLOYMENT_MODE는 auto, local, pilot 중 하나여야 합니다." >&2
+    echo "EASYDOC_DEPLOYMENT_MODE는 auto, local, pilot, production 중 하나여야 합니다." >&2
     exit 1
     ;;
 esac
@@ -73,10 +87,10 @@ preflight() {
 }
 
 print_endpoints() {
-  if [[ "${DEPLOYMENT_MODE}" == "pilot" ]]; then
+  if [[ "${DEPLOYMENT_MODE}" != "local" ]]; then
     cat <<EOF
 
-기동 완료 (pilot).
+기동 완료 (${DEPLOYMENT_MODE}).
   프런트          ${PUBLIC_BASE_URL:-EASYDOC_APP_PUBLIC_BASE_URL을 설정하세요}
   API 헬스체크    ${PUBLIC_BASE_URL:-EASYDOC_APP_PUBLIC_BASE_URL을 설정하세요}/api/health
   PostgreSQL      Docker 내부 네트워크 전용 (호스트 포트 없음)
@@ -103,15 +117,17 @@ EOF
 case "${1:-up}" in
   up)
     preflight
-    # --build 를 빼지 않는다: 코드를 고친 뒤 up 만 하면 옛 이미지가 그대로 뜬다(README).
-    "${COMPOSE[@]}" up -d --build --wait
+    # local·pilot에서는 --build 를 빼지 않는다: 코드를 고친 뒤 up 만 하면 옛 이미지가
+    # 그대로 뜬다(README). production에서는 BUILD_FLAG가 비어 있다 — 그 서버는 이미지를
+    # 만들지 않고 .env의 BACKEND_IMAGE·FRONTEND_IMAGE 태그로 적재된 이미지를 띄운다.
+    "${COMPOSE[@]}" up -d "${BUILD_FLAG[@]}" --wait
     "${COMPOSE[@]}" ps
     print_endpoints
     ;;
   restart)
     preflight
     "${COMPOSE[@]}" down
-    "${COMPOSE[@]}" up -d --build --wait
+    "${COMPOSE[@]}" up -d "${BUILD_FLAG[@]}" --wait
     "${COMPOSE[@]}" ps
     print_endpoints
     ;;
