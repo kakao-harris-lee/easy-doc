@@ -5,9 +5,11 @@
 #                                  # (production 모드는 빌드 없이 기동)
 #   ./docker_startup.sh logs       # backend-api·backend-worker 로그 추적
 #   ./docker_startup.sh status     # 컨테이너 상태
-#   ./docker_startup.sh restart    # 재빌드 후 재기동(production은 빌드 없이)
+#   ./docker_startup.sh restart    # down 후 재기동 — 컨테이너를 다시 만든다.
+#                                  # DB 볼륨은 유지하고 재빌드한다(production은 빌드 없이).
 #   ./docker_startup.sh down       # 중지 (DB 데이터 유지)
-#   ./docker_startup.sh reset      # 중지 + DB 볼륨 삭제(확인 질문 있음)
+#   ./docker_startup.sh reset      # 중지 + DB 볼륨 삭제(확인 질문 있음).
+#                                  # production 모드에서는 거부한다.
 #
 # EASYDOC_DEPLOYMENT_MODE=pilot이면 compose.pilot.yml을 함께 적용한다. production이면
 # compose.pilot.yml과 compose.production.yml을 함께 적용하고 --build를 쓰지 않는다 —
@@ -73,6 +75,21 @@ case "${DEPLOYMENT_MODE}" in
     ;;
 esac
 
+# 운영 서버 표식. ops/production/bootstrap-server.sh 가 root 로 1회 만들며 저장소 밖에 있다
+# (체크아웃·복사로 옮겨오지 않는다). 이 파일이 있는 호스트에서 production 이 아닌 모드로
+# 기동하면 compose.production.yml 이 빠진 채 `--build` 가 붙어 서비스 서버에서 이미지를
+# 빌드하게 된다 — 그래서 멈춘다. 파일럿 호스트에는 이 파일이 없으므로 걸리지 않는다.
+readonly PRODUCTION_MARKER='/etc/easydoc-production'
+if [ -e "${PRODUCTION_MARKER}" ] && [[ "${DEPLOYMENT_MODE}" != "production" ]]; then
+  cat >&2 <<EOF
+이 호스트는 운영 서버 표식(${PRODUCTION_MARKER})을 가지고 있는데 실행 모드가
+'${DEPLOYMENT_MODE}'입니다. .env 에 EASYDOC_DEPLOYMENT_MODE=production 을 두려던 것이
+아닌지 확인하세요 — 이 모드로는 compose.production.yml 이 적용되지 않고 이 서버에서
+이미지를 빌드하려 합니다. 자세한 절차는 docs/production-runbook.md 를 보세요.
+EOF
+  exit 1
+fi
+
 require() {
   command -v "$1" >/dev/null 2>&1 || { echo "필요한 명령이 없습니다: $1" >&2; exit 1; }
 }
@@ -126,6 +143,9 @@ case "${1:-up}" in
     ;;
   restart)
     preflight
+    # down 은 컨테이너와 네트워크를 지우고 named volume(DB)은 남긴다. 그래서 재기동까지
+    # 서비스가 끊기며, 그 사이 restart 정책도 없다(컨테이너 자체가 없다). mem_limit·
+    # oom_score_adj 같은 HostConfig 변경은 이 경로로만 반영된다.
     "${COMPOSE[@]}" down
     "${COMPOSE[@]}" up -d "${BUILD_FLAG[@]}" --wait
     "${COMPOSE[@]}" ps
@@ -141,6 +161,18 @@ case "${1:-up}" in
     "${COMPOSE[@]}" down
     ;;
   reset)
+    # 운영 DB를 지우는 길을 열어 두지 않는다. 운영 서버에서 볼륨을 지워야 하는 경우는
+    # 이관 실패 복구뿐이고, 그때는 docs/production-runbook.md 「데이터 이관」의 절차대로
+    # 백업을 확인한 뒤 compose 명령을 직접 입력한다 — 확인 질문 하나를 잘못 눌러서
+    # 되는 일이 아니다.
+    if [[ "${DEPLOYMENT_MODE}" == "production" ]]; then
+      cat >&2 <<'EOF'
+production 모드에서 reset 은 거부합니다 — DB 볼륨(easy-doc_postgres_data)을 지우는 명령입니다.
+운영 데이터를 지워야 한다면 docs/production-runbook.md 「데이터 이관」을 먼저 읽고,
+백업(backups/postgres/latest.dump)을 확인한 뒤 compose 명령을 직접 실행하세요.
+EOF
+      exit 1
+    fi
     read -r -p "DB 볼륨(easy-doc_postgres_data)까지 삭제합니다. 계속할까요? [y/N] " answer
     [[ "${answer}" =~ ^[Yy]$ ]] || { echo "취소했습니다."; exit 0; }
     "${COMPOSE[@]}" down -v
