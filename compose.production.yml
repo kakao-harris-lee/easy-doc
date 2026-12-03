@@ -1,0 +1,68 @@
+# chaebee.net 운영 서버(2 vCPU / 2 GB RAM) 전용 세 번째 오버레이.
+# 사용법: docker compose -f compose.yml -f compose.pilot.yml -f compose.production.yml up -d --wait
+#
+# compose.pilot.yml의 모든 설정(restart 정책, 로그 회전, DB 포트 닫기, CORS·SMS 필수값,
+# 백업 서비스)을 그대로 물려받고 아래 세 가지만 덧붙인다.
+#
+#   1. 메모리 상한 — JVM 힙과 컨테이너 상한을 2 GB 호스트에 맞춘다. 모든 값은 환경변수로
+#      덮어쓸 수 있다(.env.example 「운영 서버(2 GB) 메모리 상한」 참고).
+#   2. 빌드 금지 — 이 서버에서는 이미지를 만들지 않는다. Gradle 이미지 빌드가 2 GB RAM에서
+#      돌지 않기 때문에 `build:` 자체를 지우고(`!reset null`) 로컬에 적재된 이미지만 쓴다
+#      (`pull_policy: never`). 이미지는 빌드 호스트에서 `ops/production/ship-images.sh`로 보낸다.
+#   3. OOM 우선순위 중립화 — 이 서버에는 Apache·Tomcat·Next.js·MariaDB가 함께 돈다.
+#      파일럿 호스트의 `oom_score_adj: -500`을 그대로 쓰면 메모리 고갈 때 커널이 우리
+#      JVM 대신 그 서비스들을 먼저 죽인다. 운영 서버에서는 0(중립)으로 되돌린다.
+#
+# `BACKEND_IMAGE`와 `FRONTEND_IMAGE`는 `:?`로 필수화한다 — 태그를 적지 않고 배포하면
+# compose config 단계에서 멈춘다(옛 `:local` 이미지가 조용히 다시 뜨는 사고를 막는다).
+
+services:
+  postgres:
+    # 기본 설정은 더 큰 호스트를 가정한다. 2 GB 호스트에서 공유 버퍼와 커넥션 상한만
+    # 적당히 줄인다. Hikari 기본 풀이 api·worker 각 10이라 50이면 넉넉하다.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${EASYDOC_POSTGRES_SHARED_BUFFERS:-96MB}
+      - -c
+      - effective_cache_size=${EASYDOC_POSTGRES_EFFECTIVE_CACHE_SIZE:-256MB}
+      - -c
+      - work_mem=${EASYDOC_POSTGRES_WORK_MEM:-4MB}
+      - -c
+      - maintenance_work_mem=${EASYDOC_POSTGRES_MAINTENANCE_WORK_MEM:-64MB}
+      - -c
+      - max_connections=${EASYDOC_POSTGRES_MAX_CONNECTIONS:-50}
+    mem_limit: ${EASYDOC_POSTGRES_MEMORY_LIMIT:-384m}
+
+  backend-api:
+    build: !reset null
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE must name an image already loaded on this server (ops/production/ship-images.sh)}
+    pull_policy: never
+    environment:
+      # Dockerfile의 기본값(-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError)을 덮어쓴다.
+      # 힙을 직접 고정하므로 MaxRAMPercentage는 더 이상 의미가 없지만, 힙 고갈 때 프로세스를
+      # 끝내 restart 정책이 다시 띄우도록 ExitOnOutOfMemoryError는 반드시 유지한다.
+      JAVA_TOOL_OPTIONS: ${EASYDOC_API_JAVA_TOOL_OPTIONS:--Xms128m -Xmx384m -XX:+ExitOnOutOfMemoryError}
+    mem_limit: ${EASYDOC_API_MEMORY_LIMIT:-640m}
+    oom_score_adj: 0
+
+  backend-worker:
+    build: !reset null
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE must name an image already loaded on this server (ops/production/ship-images.sh)}
+    pull_policy: never
+    environment:
+      JAVA_TOOL_OPTIONS: ${EASYDOC_WORKER_JAVA_TOOL_OPTIONS:--Xms96m -Xmx256m -XX:+ExitOnOutOfMemoryError}
+    mem_limit: ${EASYDOC_WORKER_MEMORY_LIMIT:-448m}
+    oom_score_adj: 0
+
+  frontend:
+    build: !reset null
+    # 배포마다 태그가 달라진다(프리렌더·robots.txt가 빌드 산출물이라 이미지에 박힌다).
+    image: ${FRONTEND_IMAGE:?FRONTEND_IMAGE must name the image tag shipped for this deploy}
+    pull_policy: never
+    mem_limit: ${EASYDOC_FRONTEND_MEMORY_LIMIT:-64m}
+
+  postgres-backup:
+    build: !reset null
+    pull_policy: never
+    mem_limit: ${EASYDOC_POSTGRES_BACKUP_MEMORY_LIMIT:-256m}
