@@ -18,12 +18,14 @@
 # 옵션
 #   --target <user@host>   ssh 대상 (기본 ${EASYDOC_SHIP_TARGET:-deploy@chaebee.net})
 #   --force                원격에 같은 내용의 이미지가 이미 있어도 다시 보낸다
-#   --dry-run              무엇을 보낼지만 출력한다(ssh·전송 없음)
+#   --dry-run              로컬·원격 지문을 읽어 무엇이 나갈지 보여준다(읽기만, 전송 없음)
 #   --help
 #
 # 끝나면 각 이미지의 내용 지문(RootFS 레이어 diff ID + Config)이 로컬·원격에서 같은지 확인하고
 # 요약을 출력한다. image ID 는 저장소 방식(고전 image store / containerd image store)에 따라
-# 같은 이미지에서도 달라지므로 비교하지 않는다.
+# 같은 이미지에서도 달라지므로 비교하지 않는다. 지문에는 레이어를 바꾸지 않는 지시어
+# (HEALTHCHECK·VOLUME·SHELL·STOPSIGNAL)도 들어간다 — `:local` 처럼 재사용하는 태그에서
+# 그런 변경만 있는 이미지를 "이미 있음" 으로 건너뛰지 않게 한다.
 set -euo pipefail
 
 TARGET="${EASYDOC_SHIP_TARGET:-deploy@chaebee.net}"
@@ -48,9 +50,13 @@ fail() {
 # 호스트의 ID 가 다르고, ID 를 대조하면 매번 실패한다.
 #
 # 대신 저장소 방식과 무관한 값을 비교한다 — 순서가 있는 RootFS 레이어 diff ID 와, 런타임
-# 동작을 정하는 Config 필드(Entrypoint·Cmd·Env·WorkingDir·User·ExposedPorts·Labels)다.
-# map 인 ExposedPorts·Labels 도 Go 템플릿이 키를 정렬해 출력하므로 결과가 일정하다.
-# 비어 있는 목록·map 은 `range` 가 아무것도 내지 않아 null/{} 표기 차이에 걸리지 않는다.
+# 동작을 정하는 Config 필드다. Entrypoint·Cmd·Env·Shell·WorkingDir·User·StopSignal·
+# ExposedPorts·Volumes·Labels·Healthcheck 가 모두 들어간다. 레이어를 바꾸지 않는
+# 지시어(HEALTHCHECK·VOLUME·SHELL·STOPSIGNAL)만 다른 이미지가 같은 지문이 나오면,
+# `:local` 처럼 재사용하는 태그에서 바뀐 이미지를 "이미 있음" 으로 건너뛴다.
+# map 인 ExposedPorts·Volumes·Labels 도 Go 템플릿이 키를 정렬해 출력하므로 결과가 일정하다.
+# 비어 있는 목록·map 은 `range` 가 아무것도 내지 않아 null/{} 표기 차이에 걸리지 않고,
+# Healthcheck 는 설정이 없으면 nil 포인터라서 `with` 로 감싼다(없으면 아무것도 내지 않는다).
 #
 # **ssh 에는 argv 가 없다.** ssh 는 호스트 뒤의 인자를 공백 하나로 이어 붙여 **문자열 하나**로
 # 보내고, 원격 로그인 셸이 그것을 다시 파싱한다. 그래서 줄바꿈과 공백이 든 템플릿을 인자로
@@ -73,10 +79,18 @@ template='{{range .RootFS.Layers}}layer {{.}}
 {{end}}{{range .Config.Entrypoint}}entrypoint {{.}}
 {{end}}{{range .Config.Cmd}}cmd {{.}}
 {{end}}{{range .Config.Env}}env {{.}}
+{{end}}{{range .Config.Shell}}shell {{.}}
 {{end}}workingdir {{.Config.WorkingDir}}
 user {{.Config.User}}
+stopsignal {{.Config.StopSignal}}
 {{range $port, $unused := .Config.ExposedPorts}}port {{$port}}
+{{end}}{{range $volume, $unused := .Config.Volumes}}volume {{$volume}}
 {{end}}{{range $key, $value := .Config.Labels}}label {{$key}}={{$value}}
+{{end}}{{with .Config.Healthcheck}}{{range .Test}}healthcheck-test {{.}}
+{{end}}healthcheck-interval {{.Interval}}
+healthcheck-timeout {{.Timeout}}
+healthcheck-startperiod {{.StartPeriod}}
+healthcheck-retries {{.Retries}}
 {{end}}'
 
 command -v docker >/dev/null 2>&1 || { echo '지문: docker 가 없습니다.' >&2; exit 3; }
@@ -113,7 +127,7 @@ remote_sh() {
 # 보내자" 로 읽어 수백 MB 를 흘려보내지 않는다.
 FP_RESULT=''
 probe_fingerprint() {
-  local side="$1" image="$2" label='로컬' output status
+  local side="$1" image="$2" label='로컬' output status answer
   [ "${side}" = local ] || label='원격'
 
   if [ "${side}" = local ]; then
@@ -122,26 +136,24 @@ probe_fingerprint() {
     if output="$(fingerprint_script "${image}" | remote_sh)"; then status=0; else status=$?; fi
   fi
 
-  if [ "${status}" -eq 0 ] && [ "${output}" = ABSENT ]; then
-    FP_RESULT=''
-    return 0
-  fi
-  case "${output}" in
-    'FINGERPRINT '*) ;;
-    *) fail "${label} 지문 조회의 출력을 알아볼 수 없습니다: ${image} (종료코드 ${status})
+  # 원격 로그인 셸의 dotfile 이 뭔가 출력할 수 있으므로(배너·echo) 줄을 골라 읽는다.
+  # 고르는 조건은 느슨하게 두지 않는다 — 형식이 정확히 맞는 **마지막** 줄만 답으로 본다.
+  answer="$(printf '%s\n' "${output}" \
+    | grep -E '^(FINGERPRINT [0-9a-f]{64}|ABSENT)$' | tail -n 1)" || true
+  if [ -z "${answer}" ]; then
+    fail "${label} 지문 조회에서 답을 찾지 못했습니다: ${image} (종료코드 ${status})
   받은 출력: ${output:-(없음)}
   위에 셸 오류가 찍혔다면 원격에 보낸 명령이 재해석된 것이다 — ssh 는 호스트 뒤 인자를
-  공백으로 이어 붙여 원격 셸이 다시 파싱하게 하므로, 보낼 것은 모두 stdin 으로 가야 한다." ;;
-  esac
-  [ "${status}" -eq 0 ] || fail "${label} 지문 조회가 종료코드 ${status} 로 끝났습니다: ${image}"
+  공백으로 이어 붙여 원격 셸이 다시 파싱하게 하므로, 보낼 것은 모두 stdin 으로 가야 한다."
+  fi
+  [ "${status}" -eq 0 ] \
+    || fail "${label} 지문 조회가 '${answer}' 를 냈는데 종료코드 ${status} 로 끝났습니다: ${image}"
 
-  FP_RESULT="${output#FINGERPRINT }"
-  case "${FP_RESULT}" in
-    '' | *[!0-9a-f]*) fail "${label} 지문이 16진수 한 줄이 아닙니다: ${image}
-  받은 값: ${FP_RESULT:-(없음)}" ;;
-  esac
-  [ "${#FP_RESULT}" -eq 64 ] \
-    || fail "${label} 지문 길이가 64 가 아닙니다: ${image} (${FP_RESULT})"
+  if [ "${answer}" = ABSENT ]; then
+    FP_RESULT=''
+  else
+    FP_RESULT="${answer#FINGERPRINT }"
+  fi
 }
 
 while [ "$#" -gt 0 ]; do
@@ -188,16 +200,7 @@ done
 
 echo "=== 대상 ==="
 echo "  ssh ${TARGET}"
-if [ "${DRY_RUN}" -eq 1 ]; then
-  echo
-  echo '=== dry-run: 아래 명령을 실행하지 않습니다 ==='
-  for image in "${IMAGES[@]}"; do
-    echo "  docker save ${image} | gzip -c | ssh ${TARGET} docker load"
-  done
-  echo "  ssh ${TARGET} sh   # 지문 스크립트를 stdin 으로 보내 원격 지문을 로컬과 대조"
-  exit 0
-fi
-
+# dry-run 도 이 확인은 한다 — 읽기만 하고, 원격이 준비됐는지는 미리 알고 싶은 것이다.
 printf '%s\n' 'command -v docker >/dev/null' | remote_sh \
   || fail "원격에 docker 가 없거나 ssh 가 실패했습니다: ${TARGET} (bootstrap-server.sh 를 먼저 실행하세요)"
 # 데몬에 **접근**까지 되는지 본다. docker 그룹 추가는 다시 로그인해야 적용되므로,
@@ -208,6 +211,34 @@ printf '%s\n' 'docker info >/dev/null 2>&1' | remote_sh \
   deploy 를 docker 그룹에 넣은 뒤 **다시 로그인**해야 적용됩니다(bootstrap-server.sh 3단계).
   원격에서 'docker ps' 가 sudo 없이 되는지 확인하세요."
 
+# dry-run 은 원격 지문까지 **읽어서** 무엇이 전송될지 보여준다. 읽기만 하므로 원격 상태를
+# 바꾸지 않는다 — 어차피 보내기 전에 알고 싶은 것은 "이번에 무엇이 실제로 나가는가" 다.
+if [ "${DRY_RUN}" -eq 1 ]; then
+  echo
+  echo '=== dry-run: 원격 지문만 읽고 아무것도 보내지 않습니다 ==='
+  index=0
+  for image in "${IMAGES[@]}"; do
+    local_fingerprint="${LOCAL_FINGERPRINTS[${index}]}"
+    index=$((index + 1))
+    probe_fingerprint remote "${image}"
+    if [ "${FORCE}" -eq 1 ]; then
+      action='보냄 (--force — 원격 지문을 보지 않는다)'
+    elif [ "${FP_RESULT}" = "${local_fingerprint}" ]; then
+      action='건너뜀 (원격에 같은 내용이 이미 있다)'
+    else
+      action='보냄'
+    fi
+    printf '  %s\n    로컬  %s\n    원격  %s\n    실제로 실행하면: %s\n' \
+      "${image}" "${local_fingerprint}" "${FP_RESULT:-ABSENT (원격에 그 이미지가 없다)}" "${action}"
+  done
+  echo
+  echo '전송은 이렇게 한다 — dry-run 이라 실행하지 않는다'
+  for image in "${IMAGES[@]}"; do
+    echo "  docker save ${image} | gzip -c | ssh ${TARGET} docker load"
+  done
+  exit 0
+fi
+
 SHIPPED=()
 SKIPPED=()
 index=0
@@ -215,13 +246,17 @@ for image in "${IMAGES[@]}"; do
   local_fingerprint="${LOCAL_FINGERPRINTS[${index}]}"
   index=$((index + 1))
 
-  # 지문을 못 읽는 상황(원격 셸이 스크립트를 잘못 해석했거나 데몬이 죽은 경우)은
-  # probe_fingerprint 안에서 바로 멈춘다 — 보내기 전에 멈추는 편이 낫다.
-  probe_fingerprint remote "${image}"
-  if [ "${FORCE}" -eq 0 ] && [ "${FP_RESULT}" = "${local_fingerprint}" ]; then
-    echo "=== 건너뜀: ${image} (원격에 같은 내용의 이미지가 이미 있습니다) ==="
-    SKIPPED+=("${image}")
-    continue
+  # --force 면 전송 전 조회를 하지 않는다. 결과를 쓰지도 않는데, 그 조회가 실패하면
+  # 운영자가 일부러 강제한 전송이 시작조차 못 하고 끝난다. 전송 뒤 검증은 그대로 한다.
+  if [ "${FORCE}" -eq 0 ]; then
+    # 지문을 못 읽는 상황(원격 셸이 스크립트를 잘못 해석했거나 데몬이 죽은 경우)은
+    # probe_fingerprint 안에서 바로 멈춘다 — 수백 MB 를 보내기 전에 멈추는 편이 낫다.
+    probe_fingerprint remote "${image}"
+    if [ "${FP_RESULT}" = "${local_fingerprint}" ]; then
+      echo "=== 건너뜀: ${image} (원격에 같은 내용의 이미지가 이미 있습니다) ==="
+      SKIPPED+=("${image}")
+      continue
+    fi
   fi
 
   echo "=== 전송: ${image} ==="
@@ -242,8 +277,9 @@ for image in "${IMAGES[@]}"; do
     fail "원격 이미지의 내용이 다릅니다: ${image}
   로컬  ${local_fingerprint}
   원격  ${FP_RESULT}
-  지문은 RootFS 레이어 diff ID 와 Config(Entrypoint·Cmd·Env·WorkingDir·User·ExposedPorts·Labels) 의
-  sha256 이다. image ID 는 저장소 방식에 따라 달라지므로 비교하지 않는다."
+  지문은 RootFS 레이어 diff ID 와 Config(Entrypoint·Cmd·Env·Shell·WorkingDir·User·StopSignal·
+  ExposedPorts·Volumes·Labels·Healthcheck) 의 sha256 이다. image ID 는 저장소 방식에 따라
+  달라지므로 비교하지 않는다."
   fi
   echo "  확인: 원격 이미지의 지문이 로컬과 같습니다."
   SHIPPED+=("${image}")

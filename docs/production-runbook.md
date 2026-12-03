@@ -157,10 +157,16 @@ ops/production/ship-images.sh
 
 `ship-images.sh`는 로컬에 세 이미지가 다 있는지 먼저 확인하고, 하나씩 전송한 뒤 원격 이미지의
 **내용 지문**이 로컬과 같은지 대조한다. 지문은 순서가 있는 RootFS 레이어 diff ID와 런타임 동작을
-정하는 Config 필드(Entrypoint·Cmd·Env·WorkingDir·User·ExposedPorts·Labels)를 양쪽에서 같은
-방식으로 sha256 한 값이다. 원격에 같은 지문의 이미지가 이미 있으면 건너뛴다(`--force`로 강제).
+정하는 Config 필드(Entrypoint·Cmd·Env·Shell·WorkingDir·User·StopSignal·ExposedPorts·Volumes·
+Labels·Healthcheck)를 양쪽에서 같은 방식으로 sha256 한 값이다. 레이어를 바꾸지 않는
+지시어(HEALTHCHECK·VOLUME·SHELL·STOPSIGNAL)도 지문에 들어간다 — 백업 이미지처럼 `:local`
+태그를 재사용하는 경우, 그런 변경만 있는 새 이미지를 "이미 있음"으로 건너뛰면 안 되기 때문이다.
+원격에 같은 지문의 이미지가 이미 있으면 건너뛴다(`--force`로 강제).
 `pgvector/pgvector:pg16`은 Docker Hub에서 서버가 직접 받는다. 적재 용량은 백엔드 약 420 MB,
 백업 이미지 약 590 MB, 프런트 약 60 MB(압축 전)로 첫 전송이 가장 오래 걸린다.
+
+`--dry-run`은 원격 지문까지 **읽어서** 이미지별로 로컬·원격 지문과 "실제로 실행하면 보냄/건너뜀"을
+보여준다. 읽기만 하므로 서버 상태를 바꾸지 않으니, 전송 전에 한 번 돌려 무엇이 나가는지 확인한다.
 
 **이 서버의 `docker image ls`가 보여주는 image ID와 SIZE는 빌드 호스트의 값과 다르다.** 운영
 서버는 containerd image store를 쓰고(`docker info`에 driver-type io.containerd.snapshotter.v1),
