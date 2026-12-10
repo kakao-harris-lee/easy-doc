@@ -155,7 +155,7 @@ export function UsagePage() {
   return (
     <section aria-labelledby="usage-heading" className="mx-auto max-w-5xl">
       <PageHeader
-        context={currentName ?? '사용량'}
+        context={currentName ?? '플랜·사용량'}
         title="플랜과 사용량"
         description="월 플랜을 선택하고 현재 이용 기간의 사용량과 남은 이용량을 확인합니다."
         titleId="usage-heading"
