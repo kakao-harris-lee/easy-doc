@@ -15,12 +15,12 @@
 | 운영 서버 | chaebee.net(115.68.192.50)에서 응답. `/api/health`의 `database`·`queue` 모두 true, `/` 200 | 공인 DNS(`dig @1.1.1.1`)와 `curl --resolve`로 직접 확인 |
 | DNS | `easydoc.kr`·`www.easydoc.kr` A 레코드 모두 115.68.192.50 | `dig @1.1.1.1` |
 | TLS 인증서 | `CN=easydoc.kr`, 만료 2027-03-11 | `openssl s_client` |
-| 운영 이미지와 main | 백엔드 `prod-20261118`(커밋 `1308237f`) 이후 `backend-kotlin/` 변경은 `ClientIpResolver.kt`의 주석뿐이다. 프런트 `prod-20261203-53b45c33` 이후 `frontend/` 변경은 없다. **전환에 재빌드가 필요 없다** | `git diff 1308237f origin/main -- backend-kotlin`, `git diff 53b45c33 origin/main -- frontend` |
+| 운영 이미지와 main | 백엔드 `prod-20261118`(커밋 `1308237f`) 이후 `backend-kotlin/` 변경은 `ClientIpResolver.kt`의 주석뿐이다. 프런트 `prod-20261203-53b45c33` 이후 `frontend/` 변경은 없다. **결제 전환 자체에는 재빌드가 필요 없다.** 그 전에 하는 방침 개정(B1) 배포만 새 이미지가 필요하다 | `git diff 1308237f origin/main -- backend-kotlin`, `git diff 53b45c33 origin/main -- frontend` |
 | 결제 설정 | 2026-12-03 이관 기록 기준 `EASYDOC_RUNTIME_PROFILE=local`, `toss_test` | **오늘 다시 읽지 못했다**(§6) |
 | 실결제 시각 관문 | `LegalSnapshot.EFFECTIVE_AT` = 2026-11-01 00:00 KST. 이미 지났다 | `TossBillingService` |
 | 약관 | `terms-2026-11-17` 게시 중. 제9조가 Start 가격·해지·환불 산식을 담는다 | `frontend/src/content/legal/terms-of-service.md` |
 | 사업자 표시 | 통신판매업 신고번호·전화번호가 푸터와 약관에 있다 | `frontend/src/config/company.ts` |
-| 개인정보처리방침 §4 | **사실과 다르다.** "회사가 국내에서 직접 운영하는 장비", "가비아(이전 예정)"로 적혀 있는데 서비스는 12월 3일에 chaebee.net 서버로 옮겼다 | `frontend/src/content/legal/privacy-policy.md` 100~113행 |
+| 개인정보처리방침 §4 | **사실과 다르다.** "회사가 국내에서 직접 운영하는 장비", "가비아(이전 예정)"로 적혀 있는데 서비스는 12월 3일에 chaebee.net 서버(스마일서브 iwinv 가상서버)로 옮겼다 | `frontend/src/content/legal/privacy-policy.md` 100~113행 |
 | 분석 도구 | 없다. 방침 §9가 "광고·분석 쿠키를 사용하지 않습니다"라고 적는다 | `frontend/` 검색 |
 | 마케팅 수신 동의 | 가입 절차에 항목이 없다 | `frontend/src`, `backend-kotlin` 검색 |
 
