@@ -12,6 +12,18 @@ object SubscriptionPlanCatalog {
                 allowance = 50,
                 monthlyPrice = 99_000,
             ),
+            SubscriptionPlan(
+                id = "basic",
+                name = "Basic",
+                allowance = 200,
+                monthlyPrice = 190_000,
+            ),
+            SubscriptionPlan(
+                id = "pro",
+                name = "Pro",
+                allowance = 1_000,
+                monthlyPrice = 599_000,
+            ),
         )
 
     fun all(): List<SubscriptionPlan> = plans

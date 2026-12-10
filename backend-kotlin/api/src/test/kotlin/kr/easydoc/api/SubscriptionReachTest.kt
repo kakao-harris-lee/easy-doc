@@ -95,11 +95,24 @@ class SubscriptionReachTest {
             .isZero()
     }
 
+    /**
+     * 세 플랜을 모두 판다(운영자 결정 2026-12-10). HTTP 경계가 받는 `plan_id` 집합은 계약 enum 과
+     * 카탈로그와 같아야 하고, 그 밖의 값은 계약이 선언한 422 로 거절된다.
+     */
     @Test
-    fun `Basic and Pro are not available through test checkout`() {
-        val token = account()
-        val workspace = workspace(token)
-        listOf("basic", "pro").forEach { plan ->
+    fun `every sold plan is reachable through test checkout and unknown ids stay rejected`() {
+        assertThat(
+            kr.easydoc.api.support.ContractSpec
+                .strings("components", "schemas", "SubscriptionCheckoutRequest", "properties", "plan_id", "enum"),
+        ).containsExactlyElementsOf(
+            kr.easydoc.application.subscription.SubscriptionPlanCatalog
+                .all()
+                .map { it.id },
+        )
+
+        listOf("basic" to 200, "pro" to 1000).forEach { (plan, allowance) ->
+            val token = account()
+            val workspace = workspace(token)
             val response =
                 send(
                     "/workspaces/$workspace/subscription/checkout",
@@ -107,8 +120,24 @@ class SubscriptionReachTest {
                     "POST",
                     """{"plan_id":"$plan","order_id":"${UUID.randomUUID()}"}""",
                 )
-            assertThat(response.statusCode()).isEqualTo(422)
+            assertThat(response.statusCode()).describedAs(plan).isEqualTo(200)
+            val body = json.readTree(response.body())
+            assertThat(body["subscription"]["plan_id"].asString()).isEqualTo(plan)
+            assertThat(body["subscription"]["allowance"].asInt()).isEqualTo(allowance)
+            assertThat(creditValue("SELECT allowance FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
+                .isEqualByComparingTo(allowance.toBigDecimal())
         }
+
+        val unknown = account()
+        val unknownWorkspace = workspace(unknown)
+        assertThat(
+            send(
+                "/workspaces/$unknownWorkspace/subscription/checkout",
+                unknown,
+                "POST",
+                """{"plan_id":"enterprise","order_id":"${UUID.randomUUID()}"}""",
+            ).statusCode(),
+        ).isEqualTo(422)
     }
 
     @Test
