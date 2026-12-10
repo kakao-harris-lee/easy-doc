@@ -1099,9 +1099,13 @@ private fun consentVersionWasInForce(
     consentVersion: String?,
     consentAt: Instant,
 ): Boolean {
-    val defining = consentVersion?.let(PlanConsentVersions::definedBy) ?: return false
-    val inForce = LegalSnapshot.termsVersionAt(consentAt) ?: return false
-    val definingOrder = LegalSnapshot.TERMS_VERSIONS.indexOf(defining)
-    val inForceOrder = LegalSnapshot.TERMS_VERSIONS.indexOf(inForce)
-    return definingOrder >= 0 && inForceOrder >= definingOrder
+    val defining = termsOrder(consentVersion?.let(PlanConsentVersions::definedBy))
+    val inForce = termsOrder(LegalSnapshot.termsVersionAt(consentAt))
+    return defining >= 0 && inForce >= defining
 }
+
+/**
+ * [version] 이 약관 이력에서 몇 번째 판인가. 이력에 없거나 `null` 이면 -1 — 비교할 수 없으므로
+ * 위 판정은 거짓이 된다. 첫 약관 시행 전의 동의가 그 자리에 떨어진다.
+ */
+private fun termsOrder(version: String?): Int = LegalSnapshot.TERMS_VERSIONS.indexOfFirst { it == version }

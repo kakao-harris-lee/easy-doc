@@ -85,8 +85,7 @@ class TossBillingPlanSelectionTest {
     @Test
     fun `initial approval of Pro grants the Pro allowance at the Pro price`() {
         val f = live()
-        val order =
-            f.order.copy(planId = "pro", amount = 599_000).also { f.store.orders[it.id] = it }
+        val order = proOrder(f)
         f.gateway.payment = approved(order.id, 599_000, f.now)
 
         f.service.process(order.id)
@@ -114,7 +113,9 @@ class TossBillingPlanSelectionTest {
 
         f.service.runDue()
 
-        val renewal = f.store.orders.values.single()
+        val renewal =
+            f.store.orders.values
+                .single()
         assertThat(renewal.kind).isEqualTo("renewal")
         assertThat(renewal.planId).isEqualTo("basic")
         assertThat(renewal.amount).isEqualTo(190_000)
@@ -223,8 +224,19 @@ class TossBillingPlanSelectionTest {
             it.store.currentSession = null
         }
 
-    private fun basicOrder(f: TossBillingFixture): BillingOrder =
-        f.order.copy(planId = "basic", amount = 190_000).also { f.store.orders[it.id] = it }
+    private fun basicOrder(f: TossBillingFixture): BillingOrder = planOrder(f, "basic", 190_000)
+
+    private fun proOrder(f: TossBillingFixture): BillingOrder = planOrder(f, "pro", 599_000)
+
+    private fun planOrder(
+        f: TossBillingFixture,
+        planId: String,
+        amount: Int,
+    ): BillingOrder {
+        val order = f.order.copy(planId = planId, amount = amount)
+        f.store.orders[order.id] = order
+        return order
+    }
 
     private fun approved(
         order: UUID,
