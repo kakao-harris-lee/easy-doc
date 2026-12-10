@@ -208,6 +208,51 @@ class JdbcRetainedTransactionRepositoryTest {
             .isEqualTo(legalResource("legal/privacy-2026-11-10.md"))
     }
 
+    /**
+     * 위 11-10 테스트가 역사 판을 리터럴로 고정하므로, **현재 판**이 실제로 증빙에 담기는지는
+     * 이 쌍이 본다. 방침이 개정될 때마다 이 두 건의 시각만 옮기면 된다.
+     */
+    @Test
+    fun `consent one instant before the policy revision archives the previous policy`() {
+        val db = database("retained_consent_before_policy_revision")
+        val (user, workspace, session) = owner(db)
+        val repository = repository(db, 1)
+        val fixture = paymentIds(db, workspace, "start", 1000, 0)
+        val beforeRevision = Instant.parse("2026-12-10T23:59:59+09:00")
+        val consent = sessionModel(workspace, session, user).copy(consentAt = beforeRevision)
+
+        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
+
+        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
+        assertThat(archivedConsent.summary.manualReview).isFalse()
+        val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
+        assertThat(payload["privacy_version"].asString()).isEqualTo("privacy-2026-11-10")
+        assertThat(payload["privacy_snapshot"].asString())
+            .isEqualTo(legalResource("legal/privacy-2026-11-10.md"))
+        assertThat(payload["privacy_snapshot"].asString()).doesNotContain("스마일서브")
+    }
+
+    @Test
+    fun `consent after the December eleventh revision archives the revised policy`() {
+        val db = database("retained_consent_after_policy_revision")
+        val (user, workspace, session) = owner(db)
+        val repository = repository(db, 1)
+        val fixture = paymentIds(db, workspace, "start", 1000, 0)
+        val afterRevision = Instant.parse("2026-12-11T00:00:00+09:00")
+        val consent = sessionModel(workspace, session, user).copy(consentAt = afterRevision)
+
+        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
+
+        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
+        assertThat(archivedConsent.summary.manualReview).isFalse()
+        val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
+        assertThat(payload["privacy_version"].asString()).isEqualTo("privacy-${LegalSnapshot.PRIVACY_VERSION}")
+        assertThat(payload["privacy_snapshot"].asString())
+            .isEqualTo(legalResource("legal/privacy-${LegalSnapshot.PRIVACY_VERSION}.md"))
+        assertThat(payload["privacy_snapshot"].asString())
+            .contains("주식회사 스마일서브가 운영하는 iwinv의 가상서버")
+    }
+
     @Test
     fun `consent one instant before the November cutoff is quarantined without snapshots`() {
         val db = database("retained_consent_before_cutoff")
