@@ -72,8 +72,11 @@ describe('간결한 이용 가이드', () => {
       expect(details).toHaveTextContent(`${plan.monthlyCredits.toLocaleString('ko-KR')}크레딧`)
       expect(details).toHaveTextContent(plan.sourceCharacters)
       expect(details).toHaveTextContent(plan.pageEquivalent)
+      expect(details).toHaveTextContent(plan.paidServiceStart)
     }
-    expect(details).toHaveTextContent('2026년 11월 1일')
+    // 적용일은 플랜별이다 — Start는 2026-11-01, Basic·Pro는 약관 새 판의 2026-12-11이다.
+    expect(details).toHaveTextContent('Start의 유료 조건은 2026년 11월 1일')
+    expect(details).toHaveTextContent('Basic·Pro의 유료 조건은 2026년 12월 11일부터 적용')
     expect(details).toHaveTextContent('실제 승인일부터 한 달')
     expect(details).toHaveTextContent('다음 결제가 중단')
     expect(details).toHaveTextContent('이미 결제한 이용 기간은 유지')
