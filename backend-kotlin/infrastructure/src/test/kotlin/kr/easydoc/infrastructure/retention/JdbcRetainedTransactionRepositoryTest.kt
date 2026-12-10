@@ -2,6 +2,7 @@ package kr.easydoc.infrastructure.retention
 
 import kr.easydoc.application.retention.ComplaintDecisionCommand
 import kr.easydoc.application.retention.RefundDecisionCommand
+import kr.easydoc.application.subscription.BillingSession
 import kr.easydoc.application.subscription.LegalSnapshot
 import kr.easydoc.core.exceptions.ConflictException
 import org.assertj.core.api.Assertions.assertThat
@@ -104,25 +105,33 @@ class JdbcRetainedTransactionRepositoryTest {
      */
     @Test
     fun `consent evidence is incomplete unless both legal snapshots were loaded`() {
-        val consentAt = Instant.parse("2026-11-17T00:00:00+09:00")
-
-        fun complete(
-            snapshotEligible: Boolean = true,
-            consentVersion: String? = "start-monthly-v1",
-            at: Instant? = consentAt,
-            terms: String? = "약관 본문",
-            privacy: String? = "방침 본문",
-        ) = consentEvidenceIsComplete(snapshotEligible, consentVersion, at, terms, privacy)
-
         assertThat(complete()).isTrue()
         assertThat(complete(terms = null)).isFalse()
         assertThat(complete(privacy = null)).isFalse()
         assertThat(complete(snapshotEligible = false)).isFalse()
-        assertThat(complete(consentVersion = "start-monthly-v0")).isFalse()
-        assertThat(complete(consentVersion = null)).isFalse()
-        assertThat(complete(at = null)).isFalse()
-        assertThat(complete(at = LegalSnapshot.EFFECTIVE_AT.minusSeconds(1))).isFalse()
-        assertThat(complete(at = LegalSnapshot.EFFECTIVE_AT)).isTrue()
+        assertThat(complete(session = consentSession(consentVersion = "start-monthly-v0"))).isFalse()
+        assertThat(complete(session = consentSession(consentVersion = null))).isFalse()
+        assertThat(complete(session = consentSession(at = null))).isFalse()
+        assertThat(complete(session = consentSession(at = LegalSnapshot.EFFECTIVE_AT.minusSeconds(1)))).isFalse()
+        assertThat(complete(session = consentSession(at = LegalSnapshot.EFFECTIVE_AT))).isTrue()
+    }
+
+    /**
+     * 동의 판은 **그 행의 플랜**의 것이어야 한다. `plan_id='start'` 인 세션에 Basic 판이 붙은 행을
+     * 완전한 증거로 남기면 그 결제가 무엇에 동의받은 것인지 그 행으로 입증할 수 없다.
+     *
+     * 오늘 이 조합은 등록 검증·카드 변경·이전 세션 검사의 사슬 때문에 닿지 않지만, 그것은 검사가
+     * 아니라 우연이다 — `TossBillingService.begin` 의 `consentVersion ?: previous?.consentVersion`
+     * 물려받기가 세션의 판과 플랜을 갈라 놓을 수 있다.
+     */
+    @Test
+    fun `consent evidence is incomplete when the version is not the row's plan`() {
+        val afterBasic = Instant.parse("2026-12-11T00:00:00+09:00")
+
+        assertThat(complete(session = consentSession("start", "basic-monthly-v1", afterBasic))).isFalse()
+        assertThat(complete(session = consentSession("basic", "start-monthly-v1", afterBasic))).isFalse()
+        assertThat(complete(session = consentSession("basic", "basic-monthly-v1", afterBasic))).isTrue()
+        assertThat(complete(session = consentSession("start", "start-monthly-v1", afterBasic))).isTrue()
     }
 
     /**
@@ -137,21 +146,22 @@ class JdbcRetainedTransactionRepositoryTest {
     fun `a plan consent version before the terms that defined it is quarantined`() {
         val basicEffective = Instant.parse("2026-12-11T00:00:00+09:00")
 
-        fun complete(
-            consentVersion: String?,
+        fun completeAt(
+            planId: String,
             at: Instant,
-        ) = consentEvidenceIsComplete(true, consentVersion, at, "약관 본문", "방침 본문")
+        ) = complete(session = consentSession(planId, "$planId-monthly-v1", at))
 
-        listOf("basic-monthly-v1", "pro-monthly-v1").forEach { version ->
-            assertThat(complete(version, basicEffective)).describedAs(version).isTrue()
-            assertThat(complete(version, basicEffective.minusSeconds(1))).describedAs(version).isFalse()
-            assertThat(complete(version, LegalSnapshot.EFFECTIVE_AT)).describedAs(version).isFalse()
+        listOf("basic", "pro").forEach { plan ->
+            assertThat(completeAt(plan, basicEffective)).describedAs(plan).isTrue()
+            assertThat(completeAt(plan, basicEffective.minusSeconds(1))).describedAs(plan).isFalse()
+            assertThat(completeAt(plan, LegalSnapshot.EFFECTIVE_AT)).describedAs(plan).isFalse()
         }
 
-        assertThat(complete("start-monthly-v1", LegalSnapshot.EFFECTIVE_AT)).isTrue()
-        assertThat(complete("start-monthly-v1", basicEffective.minusSeconds(1))).isTrue()
-        assertThat(complete("start-monthly-v1", basicEffective)).isTrue()
-        assertThat(complete("enterprise-monthly-v1", basicEffective)).isFalse()
+        assertThat(completeAt("start", LegalSnapshot.EFFECTIVE_AT)).isTrue()
+        assertThat(completeAt("start", basicEffective.minusSeconds(1))).isTrue()
+        assertThat(completeAt("start", basicEffective)).isTrue()
+        // 게시한 약관이 정한 적 없는 플랜의 판은 어느 시각에도 완전한 증거가 아니다.
+        assertThat(completeAt("enterprise", basicEffective)).isFalse()
     }
 
     @Test
@@ -504,6 +514,29 @@ class JdbcRetainedTransactionRepositoryTest {
             db.queryInt("SELECT count(*) FROM retained_transaction_records WHERE manual_review=true"),
         ).isGreaterThan(0)
     }
+
+    private fun complete(
+        snapshotEligible: Boolean = true,
+        session: BillingSession = consentSession(),
+        terms: String? = "약관 본문",
+        privacy: String? = "방침 본문",
+    ) = consentEvidenceIsComplete(snapshotEligible, session, terms, privacy)
+
+    private fun consentSession(
+        planId: String = "start",
+        consentVersion: String? = "start-monthly-v1",
+        at: Instant? = Instant.parse("2026-11-17T00:00:00+09:00"),
+    ) = BillingSession(
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        planId,
+        Instant.parse("2030-01-01T00:00:00Z"),
+        environment = "toss_live",
+        purpose = "purchase",
+        consentVersion = consentVersion,
+        consentAt = at,
+    )
 
     /**
      * 게시 문안이 있는 `frontend/src/content/legal` 디렉터리.

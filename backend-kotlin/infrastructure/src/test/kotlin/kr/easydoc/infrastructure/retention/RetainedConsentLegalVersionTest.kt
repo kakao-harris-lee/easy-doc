@@ -90,6 +90,8 @@ class RetainedConsentLegalVersionTest {
         assertThat(archivedConsent.summary.manualReview).isFalse()
         val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
         assertThat(payload["consent_version"].asString()).isEqualTo("basic-monthly-v1")
+        // 동의 판이 어느 플랜의 것인지 행 자체로 읽히게 플랜도 함께 남긴다.
+        assertThat(payload["plan_id"].asString()).isEqualTo("basic")
         assertThat(payload["terms_version"].asString()).isEqualTo("terms-${LegalSnapshot.TERMS_VERSION}")
         assertThat(payload["terms_snapshot"].asString())
             .isEqualTo(legalResource("legal/terms-${LegalSnapshot.TERMS_VERSION}.md"))
@@ -119,6 +121,36 @@ class RetainedConsentLegalVersionTest {
         val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
         assertThat(archivedConsent.summary.manualReview).isTrue()
         assertThat(archivedConsent.payloadJson).contains(
+            "\"consent_version\":\"basic-monthly-v1\"",
+            "\"terms_version\":null",
+            "\"terms_snapshot\":null",
+        )
+    }
+
+    /**
+     * 동의 판이 그 행의 플랜의 것이 아니면 격리한다 — Start 를 산 세션에 Basic 판이 붙어 있으면
+     * 그 결제가 무엇에 동의받은 것인지 행으로 입증할 수 없다.
+     */
+    @Test
+    fun `a consent version that is not the row's plan is quarantined`() {
+        val db = database("retained_consent_plan_mismatch")
+        val (user, workspace, session) = owner(db)
+        val repository = repository(db, 1)
+        val fixture = paymentIds(db, workspace, "start", 1000, 0)
+        val afterRevision = Instant.parse("2026-12-11T00:00:00+09:00")
+        val consent =
+            sessionModel(workspace, session, user).copy(
+                planId = "start",
+                consentVersion = "basic-monthly-v1",
+                consentAt = afterRevision,
+            )
+
+        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
+
+        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
+        assertThat(archivedConsent.summary.manualReview).isTrue()
+        assertThat(archivedConsent.payloadJson).contains(
+            "\"plan_id\":\"start\"",
             "\"consent_version\":\"basic-monthly-v1\"",
             "\"terms_version\":null",
             "\"terms_snapshot\":null",
