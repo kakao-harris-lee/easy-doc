@@ -70,28 +70,36 @@ it('서버가 Start만 팔면 Basic·Pro는 결제 준비 중이고 결제를 �
   expect(checkoutSubscription).not.toHaveBeenCalled()
 })
 
-it('세 플랜을 파는 서버에서는 고른 플랜과 그 플랜의 동의 판으로 결제를 시작한다', async () => {
-  vi.mocked(getSubscription).mockResolvedValue({
-    ...available,
-    mock_enabled: false,
-    toss_enabled: true,
-    billing_environment: 'toss_live',
-    purchase_enabled: true,
-    plans: sellingAllPlans,
-  })
-  vi.mocked(openTossBilling).mockResolvedValue()
-  const user = userEvent.setup()
-  render(<SubscriptionCard workspaceId="w1" />)
+// 동의 판은 플랜마다 다른 계약값이다 — 세 판을 각각 고정한다.
+it.each([
+  ['Start', 'start', 'Start 월 99,000원 정기결제 시작', 'start-monthly-v1'],
+  ['Basic', 'basic', 'Basic 월 190,000원 정기결제 시작', 'basic-monthly-v1'],
+  ['Pro', 'pro', 'Pro 월 599,000원 정기결제 시작', 'pro-monthly-v1'],
+])(
+  '세 플랜을 파는 서버에서 %s를 고르면 그 플랜의 동의 판으로 결제를 시작한다',
+  async (radio, plan, buttonLabel, consentVersion) => {
+    vi.mocked(getSubscription).mockResolvedValue({
+      ...available,
+      mock_enabled: false,
+      toss_enabled: true,
+      billing_environment: 'toss_live',
+      purchase_enabled: true,
+      plans: sellingAllPlans,
+    })
+    vi.mocked(openTossBilling).mockResolvedValue()
+    const user = userEvent.setup()
+    render(<SubscriptionCard workspaceId="w1" />)
 
-  await user.click(await screen.findByRole('radio', { name: 'Basic' }))
-  await user.click(
-    screen.getByLabelText(
-      '금액, 제공량, 매월 자동결제, 갱신 중단 및 환불 조건을 확인하고 동의합니다.',
-    ),
-  )
-  await user.click(screen.getByRole('button', { name: 'Basic 월 190,000원 정기결제 시작' }))
-  expect(openTossBilling).toHaveBeenCalledWith('w1', 'basic', false, 'purchase', 'basic-monthly-v1')
-})
+    await user.click(await screen.findByRole('radio', { name: radio }))
+    await user.click(
+      screen.getByLabelText(
+        '금액, 제공량, 매월 자동결제, 갱신 중단 및 환불 조건을 확인하고 동의합니다.',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: buttonLabel }))
+    expect(openTossBilling).toHaveBeenCalledWith('w1', plan, false, 'purchase', consentVersion)
+  },
+)
 it('uses the server plan and applies mock checkout before refreshing usage', async () => {
   const user = userEvent.setup(),
     changed = vi.fn()

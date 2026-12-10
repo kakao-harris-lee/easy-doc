@@ -82,8 +82,9 @@ export function SubscriptionCard({
     setError(null)
     setMessage(null)
     try {
-      // 버튼의 `disabled`가 유일한 차단이면 낡은 화면 상태가 동의한 금액과 다른 결제를
-      // 열 수 있다. 결제를 시작하기 직전에 서버 카탈로그로 한 번 더 확인한다.
+      // 카탈로그 버튼의 `disabled`를 거치지 않고 들어온 호출을 막는다. 이 확인은 버튼을
+      // 그린 것과 같은 `view`를 읽으므로 버튼과 함께 낡는다 — 그사이 서버 카탈로그가
+      // 바뀐 경우를 막는 것은 서버의 등록 검증이다.
       if (!action.cancel && serverSellsPlan(view?.plans, action.plan) !== true) {
         setError('선택한 플랜을 지금 결제할 수 없습니다. 플랜과 금액을 다시 확인해 주세요.')
         return
