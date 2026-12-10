@@ -102,7 +102,7 @@ describe('플랜과 사용량', () => {
     expect(createInvoiceRequest).not.toHaveBeenCalled()
   })
 
-  it('production purchase response shows only Start and no preparation heading', async () => {
+  it('production purchase response keeps all three cards and marks what the server sells', async () => {
     vi.mocked(getSubscription).mockResolvedValue({
       mock_enabled: false,
       toss_enabled: true,
@@ -116,8 +116,16 @@ describe('플랜과 사용량', () => {
     render(page())
     expect(await screen.findByText('선택한 플랜 없음')).toBeInTheDocument()
     expect(screen.queryByText('구독 서비스 준비 중')).not.toBeInTheDocument()
-    expect(screen.queryByRole('radio', { name: 'Basic' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('radio', { name: 'Pro' })).not.toBeInTheDocument()
+    const catalog = screen.getByRole('list', { name: '월 플랜 선택' })
+    for (const plan of ['Start', 'Basic', 'Pro']) {
+      expect(within(catalog).getByRole('radio', { name: plan })).toBeInTheDocument()
+    }
+    // 이 서버 응답은 Start 하나만 판다 — 나머지 둘은 「결제 준비 중」이다.
+    expect(within(catalog).getAllByText('월 정기결제')).toHaveLength(1)
+    expect(within(catalog).getAllByText('결제 준비 중')).toHaveLength(2)
+    expect(
+      screen.getByRole('button', { name: 'Start 월 99,000원 정기결제 시작' }),
+    ).toBeInTheDocument()
   })
 
   it('이용량 제한이 꺼지면 음수 잔액을 보여주지 않는다', async () => {
@@ -234,6 +242,10 @@ describe('플랜과 사용량', () => {
   it('작업 공간이 없으면 조회하지 않고 선택을 안내한다', () => {
     render(page({ currentId: null, workspaces: [] }))
     expect(screen.getByText('작업 공간을 선택하면 사용량을 볼 수 있습니다.')).toBeInTheDocument()
+    // 서버 카탈로그를 조회하지 않은 화면이라 판매 여부를 말하지 않는다.
+    expect(screen.getByRole('list', { name: '월 플랜 선택' })).toBeInTheDocument()
+    expect(screen.queryByText('월 정기결제')).not.toBeInTheDocument()
+    expect(screen.queryByText('결제 준비 중')).not.toBeInTheDocument()
     expect(getWorkspaceUsage).not.toHaveBeenCalled()
     expect(getWorkspaceCredits).not.toHaveBeenCalled()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()

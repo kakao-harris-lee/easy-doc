@@ -117,28 +117,38 @@ describe('랜딩 화면', () => {
     expect(screen.getByRole('link', { name: '이용 가이드 보기' })).toHaveAttribute('href', '/guide')
   })
 
-  it('공개 Start 상품 안내가 실제 가격표와 이용 조건을 보여 준다', () => {
+  it('공개 요금 안내가 세 플랜의 실제 가격표와 이용 조건을 보여 준다', () => {
     renderLanding()
 
-    const startPlan = TARGET_PLANS.find((plan) => plan.id === 'start')
-    expect(startPlan).toBeDefined()
-    if (startPlan === undefined) return
-
-    const card = screen.getByRole('region', { name: 'Start 월 정기결제' })
-    expect(card).toHaveTextContent(startPlan.monthlyPriceLabel)
-    expect(card).toHaveTextContent(`월 ${startPlan.monthlyCredits.toLocaleString('ko-KR')}크레딧`)
-    startPlan.features.forEach((feature) => {
-      expect(card).toHaveTextContent(feature.label)
+    const section = screen.getByRole('region', { name: '월 정기결제 플랜' })
+    const cards = within(
+      within(section).getByRole('list', { name: '월 정기결제 플랜 가격' }),
+    ).getAllByRole('listitem')
+    expect(cards).toHaveLength(3)
+    expect(TARGET_PLANS.map((plan) => plan.id)).toEqual(['start', 'basic', 'pro'])
+    TARGET_PLANS.forEach((plan, index) => {
+      const card = cards[index]
+      expect(card).toHaveTextContent(plan.name)
+      expect(card).toHaveTextContent(plan.audience)
+      expect(card).toHaveTextContent(plan.monthlyPriceLabel)
+      expect(card).toHaveTextContent(`월 ${plan.monthlyCredits.toLocaleString('ko-KR')}크레딧`)
+      expect(card).toHaveTextContent(plan.sourceCharacters)
+      expect(card).toHaveTextContent(plan.pageEquivalent)
     })
-    expect(card).toHaveTextContent('결제 승인일부터 한 달')
-    expect(card).toHaveTextContent('매월 자동 결제')
-    expect(card).toHaveTextContent('사용량 화면에서 구독 갱신 중단')
+
+    // 기능은 세 플랜이 같다 — 카드마다 반복하지 않고 공통 목록 한 번만 적는다.
+    TARGET_PLANS[0]?.features.forEach((feature) => {
+      expect(section).toHaveTextContent(feature.label)
+    })
+    expect(section).toHaveTextContent('결제 승인일부터 한 달')
+    expect(section).toHaveTextContent('매월 자동 결제')
+    expect(section).toHaveTextContent('플랜·사용량 화면에서 구독 갱신 중단')
     expect(screen.getByRole('link', { name: COMPANY_INFO.supportEmail })).toHaveAttribute(
       'href',
       `mailto:${COMPANY_INFO.supportEmail}`,
     )
     expect(screen.getByRole('link', { name: '이용약관' })).toHaveAttribute('href', '/terms')
-    expect(screen.getByRole('link', { name: 'Start 구독 안내' })).toHaveAttribute('href', '/usage')
+    expect(screen.getByRole('link', { name: '구독 안내 보기' })).toHaveAttribute('href', '/usage')
   })
 
   it('경쟁 제품 이름이나 과장된 약속을 적지 않는다', () => {

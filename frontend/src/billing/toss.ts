@@ -1,11 +1,11 @@
 import { loadTossPayments } from '@tosspayments/tosspayments-sdk'
-import { beginTossBilling, type TestSubscriptionPlanId } from '../api/subscriptions'
+import { beginTossBilling, type SubscriptionPlanId } from '../api/subscriptions'
 
 export const BILLING_CONTEXT = 'easydoc.billing.context'
 /** Only opaque correlation values go to sessionStorage; never authKey, billingKey or card details. */
 export async function openTossBilling(
   workspace: string,
-  plan: TestSubscriptionPlanId,
+  plan: SubscriptionPlanId,
   fail: boolean,
   purpose: 'purchase' | 'replace_card' = 'purchase',
   consentVersion?: string,

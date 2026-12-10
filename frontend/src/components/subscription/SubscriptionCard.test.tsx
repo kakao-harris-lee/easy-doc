@@ -20,12 +20,19 @@ vi.mock('../../api/subscriptions', () => ({
 // 이용 중(갱신 중단 포함)인 구독에서 플랜 카탈로그가 신규 결제 UI 대신 보여주는 한 줄.
 const SUBSCRIBED_LINE =
   '이미 이용 중인 구독이 있습니다. 구독 상태와 결제 카드는 위 구독 정보에서 확인·변경할 수 있습니다.'
+// 지금 운영 서버는 Start 하나를 판다. 세 플랜을 파는 서버는 `sellingAllPlans`로 쓴다 —
+// 같은 화면이 두 서버 모두와 맞아야 한다.
 const available: SubscriptionOverview = {
   mock_enabled: true,
   plans: [{ id: 'start', name: 'Start', allowance: 50, monthly_price: 99_000 }],
   subscription: null,
   payments: [],
 }
+const sellingAllPlans: SubscriptionOverview['plans'] = [
+  { id: 'start', name: 'Start', allowance: 50, monthly_price: 99_000 },
+  { id: 'basic', name: 'Basic', allowance: 200, monthly_price: 190_000 },
+  { id: 'pro', name: 'Pro', allowance: 1_000, monthly_price: 599_000 },
+]
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(getSubscription).mockResolvedValue(available)
@@ -43,7 +50,17 @@ it('removes the old test catalog and shows the selectable target plans', async (
   expect(within(catalog).getByText(/월 50크레딧/)).toBeInTheDocument()
   expect(within(catalog).getByText(/월 200크레딧/)).toBeInTheDocument()
 })
-it('lets the user select Basic and Pro but does not open their checkout', async () => {
+it('구독 정보를 받기 전에는 판매 여부를 말하지 않는다', () => {
+  vi.mocked(getSubscription).mockReturnValue(new Promise(() => {}))
+  render(<SubscriptionCard workspaceId="w1" />)
+
+  expect(screen.getByRole('status')).toHaveTextContent('구독 정보를 불러오는 중입니다')
+  expect(screen.getByRole('list', { name: '월 플랜 선택' })).toBeInTheDocument()
+  expect(screen.queryByText('월 정기결제')).not.toBeInTheDocument()
+  expect(screen.queryByText('결제 준비 중')).not.toBeInTheDocument()
+})
+
+it('서버가 Start만 팔면 Basic·Pro는 결제 준비 중이고 결제를 시작하지 않는다', async () => {
   const user = userEvent.setup()
   render(<SubscriptionCard workspaceId="w1" />)
   await user.click(await screen.findByRole('radio', { name: 'Basic' }))
@@ -52,6 +69,37 @@ it('lets the user select Basic and Pro but does not open their checkout', async 
   expect(screen.getByRole('button', { name: 'Pro 결제 준비 중' })).toBeDisabled()
   expect(checkoutSubscription).not.toHaveBeenCalled()
 })
+
+// 동의 판은 플랜마다 다른 계약값이다 — 세 판을 각각 고정한다.
+it.each([
+  ['Start', 'start', 'Start 월 99,000원 정기결제 시작', 'start-monthly-v1'],
+  ['Basic', 'basic', 'Basic 월 190,000원 정기결제 시작', 'basic-monthly-v1'],
+  ['Pro', 'pro', 'Pro 월 599,000원 정기결제 시작', 'pro-monthly-v1'],
+])(
+  '세 플랜을 파는 서버에서 %s를 고르면 그 플랜의 동의 판으로 결제를 시작한다',
+  async (radio, plan, buttonLabel, consentVersion) => {
+    vi.mocked(getSubscription).mockResolvedValue({
+      ...available,
+      mock_enabled: false,
+      toss_enabled: true,
+      billing_environment: 'toss_live',
+      purchase_enabled: true,
+      plans: sellingAllPlans,
+    })
+    vi.mocked(openTossBilling).mockResolvedValue()
+    const user = userEvent.setup()
+    render(<SubscriptionCard workspaceId="w1" />)
+
+    await user.click(await screen.findByRole('radio', { name: radio }))
+    await user.click(
+      screen.getByLabelText(
+        '금액, 제공량, 매월 자동결제, 갱신 중단 및 환불 조건을 확인하고 동의합니다.',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: buttonLabel }))
+    expect(openTossBilling).toHaveBeenCalledWith('w1', plan, false, 'purchase', consentVersion)
+  },
+)
 it('uses the server plan and applies mock checkout before refreshing usage', async () => {
   const user = userEvent.setup(),
     changed = vi.fn()
@@ -117,7 +165,7 @@ it('opens Toss billing for an explicitly allowed review workspace', async () => 
   expect(checkoutSubscription).not.toHaveBeenCalled()
 })
 
-it('requires explicit live consent, hides other plans and failure simulation', async () => {
+it('requires explicit live consent and hides failure simulation', async () => {
   vi.mocked(getSubscription).mockResolvedValue({
     ...available,
     mock_enabled: false,
@@ -129,7 +177,6 @@ it('requires explicit live consent, hides other plans and failure simulation', a
   render(<SubscriptionCard workspaceId="w1" />)
   const button = await screen.findByRole('button', { name: 'Start 월 99,000원 정기결제 시작' })
   expect(button).toBeDisabled()
-  expect(screen.queryByRole('radio', { name: 'Basic' })).not.toBeInTheDocument()
   expect(screen.queryByLabelText('결제 실패 테스트')).not.toBeInTheDocument()
   await user.click(
     screen.getByLabelText(
@@ -151,8 +198,11 @@ it.each([true, false])('live availability follows purchase_enabled=%s', async (p
   if (purchase) {
     expect(await screen.findByText('선택한 플랜 없음')).toBeInTheDocument()
     expect(screen.queryByText('구독 서비스 준비 중')).not.toBeInTheDocument()
-    expect(screen.queryByRole('radio', { name: 'Basic' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('radio', { name: 'Pro' })).not.toBeInTheDocument()
+    // 세 카드는 실결제에서도 보인다. 서버가 팔지 않는 플랜만 「결제 준비 중」이다.
+    const catalog = screen.getByRole('list', { name: '월 플랜 선택' })
+    expect(within(catalog).getByRole('radio', { name: 'Basic' })).toBeInTheDocument()
+    expect(within(catalog).getAllByText('결제 준비 중')).toHaveLength(2)
+    expect(within(catalog).getAllByText('월 정기결제')).toHaveLength(1)
   } else {
     expect(await screen.findByText('구독 서비스 준비 중')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /정기결제 시작/ })).not.toBeInTheDocument()
@@ -178,6 +228,30 @@ it('replaces a card without canceling the active subscription first', async () =
   await user.click(await screen.findByRole('button', { name: '결제 카드 변경' }))
   expect(cancelSubscription).not.toHaveBeenCalled()
   expect(openTossBilling).toHaveBeenCalledWith('w1', 'start', false, 'replace_card')
+})
+
+// 서버는 카드 변경에서 구독의 플랜과 같은 id를 요구한다 — Basic 구독자도 카드를 바꿀 수 있어야 한다.
+it('replaces a card with the plan the subscription actually holds', async () => {
+  vi.mocked(getSubscription).mockResolvedValue({
+    ...available,
+    mock_enabled: false,
+    toss_enabled: true,
+    billing_environment: 'toss_live',
+    purchase_enabled: true,
+    plans: sellingAllPlans,
+    subscription: {
+      plan_id: 'basic',
+      allowance: 200,
+      monthly_price: 190_000,
+      status: 'active',
+      cycle_ends_at: '2026-12-11T00:00:00Z',
+    },
+  })
+  const user = userEvent.setup()
+  render(<SubscriptionCard workspaceId="w1" />)
+  await user.click(await screen.findByRole('button', { name: '결제 카드 변경' }))
+  expect(openTossBilling).toHaveBeenCalledWith('w1', 'basic', false, 'replace_card')
+  expect(cancelSubscription).not.toHaveBeenCalled()
 })
 it('blocks new live purchases when manual review is required', async () => {
   vi.mocked(getSubscription).mockResolvedValue({

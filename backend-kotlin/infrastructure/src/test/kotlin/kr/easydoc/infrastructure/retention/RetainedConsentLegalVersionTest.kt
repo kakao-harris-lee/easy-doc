@@ -42,7 +42,7 @@ class RetainedConsentLegalVersionTest {
     }
 
     @Test
-    fun `consent after the November seventeenth revision archives the revised terms`() {
+    fun `consent after the November seventeenth revision archives that revision`() {
         val db = database("retained_consent_after_terms_revision")
         val (user, workspace, session) = owner(db)
         val repository = repository(db, 1)
@@ -55,10 +55,106 @@ class RetainedConsentLegalVersionTest {
         val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
         assertThat(archivedConsent.summary.manualReview).isFalse()
         val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
+        assertThat(payload["terms_version"].asString()).isEqualTo("terms-2026-11-17")
+        assertThat(payload["terms_snapshot"].asString()).isEqualTo(legalResource("legal/terms-2026-11-17.md"))
+        assertThat(payload["terms_snapshot"].asString()).contains("청약철회(전액 환불)", "10원 미만은 버립니다")
+        // 그 판에는 아직 Basic·Pro 조건이 없다 — 이 단정이 두 판을 실제로 가른다.
+        assertThat(payload["terms_snapshot"].asString()).doesNotContain("월 190,000원에 200크레딧")
+    }
+
+    /**
+     * 위 11-17 테스트가 역사 판을 리터럴로 고정하므로, **현재 약관 판**이 실제로 증빙에 담기는지는
+     * 이 건이 본다.
+     *
+     * 약관을 개정하면 여기서 **경계 시각과, 두 판을 구별하는 문구 단정을 함께** 옮겨야 한다 —
+     * 지금 구별자는 제9조 1항의 Basic 가격 문장이므로, 새 판에서는 그 판에만 있는 문구로 바꿔야
+     * 단정이 판을 실제로 가른다.
+     */
+    @Test
+    fun `consent after the December eleventh terms revision archives the revised terms`() {
+        val db = database("retained_consent_after_three_plan_terms")
+        val (user, workspace, session) = owner(db)
+        val repository = repository(db, 1)
+        val fixture = paymentIds(db, workspace, "basic", 1000, 0)
+        val afterRevision = Instant.parse("2026-12-11T00:00:00+09:00")
+        val consent =
+            sessionModel(workspace, session, user).copy(
+                planId = "basic",
+                consentVersion = "basic-monthly-v1",
+                consentAt = afterRevision,
+            )
+
+        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
+
+        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
+        assertThat(archivedConsent.summary.manualReview).isFalse()
+        val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
+        assertThat(payload["consent_version"].asString()).isEqualTo("basic-monthly-v1")
+        // 동의 판이 어느 플랜의 것인지 행 자체로 읽히게 플랜도 함께 남긴다.
+        assertThat(payload["plan_id"].asString()).isEqualTo("basic")
         assertThat(payload["terms_version"].asString()).isEqualTo("terms-${LegalSnapshot.TERMS_VERSION}")
         assertThat(payload["terms_snapshot"].asString())
             .isEqualTo(legalResource("legal/terms-${LegalSnapshot.TERMS_VERSION}.md"))
-        assertThat(payload["terms_snapshot"].asString()).contains("청약철회(전액 환불)", "10원 미만은 버립니다")
+        assertThat(payload["terms_snapshot"].asString()).contains("월 190,000원에 200크레딧", "basic-monthly-v1")
+    }
+
+    /**
+     * Basic 동의를 그 판이 생기기 전 약관 아래에서 받았다면 완전한 증거가 아니다 — 그 시점의
+     * 본문에는 Basic 조건이 없으므로 「무엇에 동의받았는가」를 그 행으로 입증할 수 없다.
+     */
+    @Test
+    fun `a Basic consent taken under the older terms is quarantined without snapshots`() {
+        val db = database("retained_consent_basic_before_terms")
+        val (user, workspace, session) = owner(db)
+        val repository = repository(db, 1)
+        val fixture = paymentIds(db, workspace, "basic", 1000, 0)
+        val beforeRevision = Instant.parse("2026-12-10T23:59:59+09:00")
+        val consent =
+            sessionModel(workspace, session, user).copy(
+                planId = "basic",
+                consentVersion = "basic-monthly-v1",
+                consentAt = beforeRevision,
+            )
+
+        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
+
+        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
+        assertThat(archivedConsent.summary.manualReview).isTrue()
+        assertThat(archivedConsent.payloadJson).contains(
+            "\"consent_version\":\"basic-monthly-v1\"",
+            "\"terms_version\":null",
+            "\"terms_snapshot\":null",
+        )
+    }
+
+    /**
+     * 동의 판이 그 행의 플랜의 것이 아니면 격리한다 — Start 를 산 세션에 Basic 판이 붙어 있으면
+     * 그 결제가 무엇에 동의받은 것인지 행으로 입증할 수 없다.
+     */
+    @Test
+    fun `a consent version that is not the row's plan is quarantined`() {
+        val db = database("retained_consent_plan_mismatch")
+        val (user, workspace, session) = owner(db)
+        val repository = repository(db, 1)
+        val fixture = paymentIds(db, workspace, "start", 1000, 0)
+        val afterRevision = Instant.parse("2026-12-11T00:00:00+09:00")
+        val consent =
+            sessionModel(workspace, session, user).copy(
+                planId = "start",
+                consentVersion = "basic-monthly-v1",
+                consentAt = afterRevision,
+            )
+
+        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
+
+        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
+        assertThat(archivedConsent.summary.manualReview).isTrue()
+        assertThat(archivedConsent.payloadJson).contains(
+            "\"plan_id\":\"start\"",
+            "\"consent_version\":\"basic-monthly-v1\"",
+            "\"terms_version\":null",
+            "\"terms_snapshot\":null",
+        )
     }
 
     @Test

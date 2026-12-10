@@ -291,7 +291,7 @@ describe('모바일 메뉴 ARIA', () => {
   it.each([
     ['새 변환', '/'],
     ['변환 기록', '/history'],
-    ['사용량', '/usage'],
+    ['플랜·사용량', '/usage'],
     ['이용 가이드', '/guide'],
     ['계정 설정', '/account'],
   ])('%s 선택 후 메뉴를 닫는다 (현재 페이지 포함)', async (name, path) => {
@@ -402,6 +402,26 @@ describe('저장하지 않은 수정 가드', () => {
 })
 
 describe('머리말 구성', () => {
+  // `/usage`는 플랜 선택과 사용량을 함께 보여 준다 — 메뉴 이름도 둘을 가리킨다.
+  it('데스크톱과 모바일 메뉴가 사용량 화면을 「플랜·사용량」으로 가리킨다', async () => {
+    const user = userEvent.setup()
+    renderLayout()
+
+    const desktop = screen.getByRole('navigation', { name: '주요 메뉴' })
+    expect(within(desktop).getByRole('link', { name: '플랜·사용량' })).toHaveAttribute(
+      'href',
+      '/usage',
+    )
+    expect(within(desktop).queryByRole('link', { name: '사용량' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '메뉴 열기' }))
+    const mobile = screen.getByRole('navigation', { name: '주요 메뉴 (모바일)' })
+    expect(within(mobile).getByRole('link', { name: '플랜·사용량' })).toHaveAttribute(
+      'href',
+      '/usage',
+    )
+  })
+
   it('데스크톱과 모바일 활성 메뉴는 파란 선택 표면과 굵기를 사용한다', async () => {
     const user = userEvent.setup()
     renderLayout({}, '/history')

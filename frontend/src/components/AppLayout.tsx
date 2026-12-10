@@ -360,7 +360,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 </NavLink>
                 <NavLink to={USAGE_PATH} onClick={guard} className={navLinkClass}>
                   <BarChart3 className="size-4" aria-hidden="true" />
-                  사용량
+                  플랜·사용량
                 </NavLink>
                 <NavLink to={GUIDE_PATH} onClick={guard} className={navLinkClass}>
                   <HelpCircle className="size-4" aria-hidden="true" />
@@ -422,7 +422,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </NavLink>
             <NavLink to={USAGE_PATH} onClick={guard} className={mobileLinkClass}>
               <BarChart3 className="size-5" aria-hidden="true" />
-              사용량
+              플랜·사용량
             </NavLink>
             <NavLink to={GUIDE_PATH} onClick={guard} className={mobileLinkClass}>
               <HelpCircle className="size-5" aria-hidden="true" />

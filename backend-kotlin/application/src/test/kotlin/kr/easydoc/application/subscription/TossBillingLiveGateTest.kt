@@ -55,6 +55,8 @@ class TossBillingLiveGateTest {
         val overview = f.overview()
         assertThat(overview.purchaseEnabled).isTrue()
         assertThat(overview.autoChargeEnabled).isTrue()
+        // 이 픽스처의 시계는 첫 약관 시행 시각이라 그때 팔 수 있는 플랜은 Start 하나다.
+        // 약관 시행에 따라 플랜이 열리는 것은 TossBillingPlanSaleGateTest 가 잰다.
         assertThat(overview.plans.map { it.id }).containsExactly("start")
         assertThat(overview.plans.single().monthlyPrice).isEqualTo(99_000)
         assertThat(overview.plans.single().allowance).isEqualTo(50)
@@ -149,12 +151,12 @@ class TossBillingLiveGateTest {
     }
 
     @Test
-    fun `production keeps existing Start only plan validation`() {
+    fun `production rejects a plan id outside the catalog`() {
         val f = TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE)
         f.store.orders.clear()
         f.store.currentSession = null
         assertThatThrownBy {
-            f.service.begin(f.owner, f.workspace, "basic", consentVersion = "start-monthly-v1")
+            f.service.begin(f.owner, f.workspace, "enterprise", consentVersion = "enterprise-monthly-v1")
         }.isInstanceOf(kr.easydoc.core.exceptions.InvalidInputException::class.java)
             .hasMessage("알 수 없는 구독 플랜입니다")
     }

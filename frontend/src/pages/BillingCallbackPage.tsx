@@ -62,13 +62,13 @@ export function BillingCallbackPage() {
   } | null>(null)
   function describe(result: SubscriptionOverview, session: string, replacement = false) {
     if (result.manual_review)
-      return '결제 결과를 관리자가 확인하고 있습니다. 새 결제를 시작하지 말고 사용량 화면에서 상태를 확인해 주세요.'
+      return '결제 결과를 관리자가 확인하고 있습니다. 새 결제를 시작하지 말고 플랜·사용량 화면에서 상태를 확인해 주세요.'
     if (result.pending) return '결제 결과를 확인 중입니다. 자동으로 다시 확인합니다.'
     if (result.payments.find((p) => p.id === session)?.status === 'failed')
-      return '결제가 거절되었습니다. 사용량 화면에서 상태를 확인해 주세요.'
+      return '결제가 거절되었습니다. 플랜·사용량 화면에서 상태를 확인해 주세요.'
     if (replacement) return '카드가 변경되었습니다. 기존 이용 기간과 크레딧은 유지됩니다.'
     return result.billing_environment === 'toss_live'
-      ? '정기결제가 승인되었습니다. 사용량 화면에서 이용 기간과 크레딧을 확인하세요.'
+      ? '정기결제가 승인되었습니다. 플랜·사용량 화면에서 이용 기간과 크레딧을 확인하세요.'
       : '구독이 적용되었습니다. 실제 금액은 청구되지 않았습니다.'
   }
   const [retry, setRetry] = useState(false)
@@ -100,8 +100,8 @@ export function BillingCallbackPage() {
           callback.code === 'NOT_SUPPORTED_CARD_TYPE'
             ? '지원하지 않는 카드 종류입니다. 다른 카드로 등록해 주세요.'
             : callback.code === 'PAY_PROCESS_CANCELED'
-              ? '카드 등록을 취소했습니다. 사용량 화면에서 다시 시작할 수 있습니다.'
-              : '카드 등록이 취소되었거나 등록 정보가 만료되었습니다. 사용량 화면에서 다시 시작하세요.',
+              ? '카드 등록을 취소했습니다. 플랜·사용량 화면에서 다시 시작할 수 있습니다.'
+              : '카드 등록이 취소되었거나 등록 정보가 만료되었습니다. 플랜·사용량 화면에서 다시 시작하세요.',
         )
         return
       }
@@ -186,7 +186,7 @@ export function BillingCallbackPage() {
         </Button>
       )}
       <Link className="block underline" to="/usage">
-        사용량으로 돌아가기
+        플랜·사용량으로 돌아가기
       </Link>
     </section>
   )

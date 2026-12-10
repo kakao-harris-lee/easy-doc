@@ -28,6 +28,12 @@ class SubscriptionServiceTest {
     private val now = Instant.parse("2026-01-31T03:00:00Z")
     private val store = MemoryStore()
     private var grants = 0
+
+    /** 마지막으로 지급된 유료 제공량. 플랜별 제공량이 실제로 지급되는지 재려면 횟수만으로는 부족하다. */
+    private var paidAllowance: BigDecimal? = null
+
+    /** 게이트웨이에 실제로 청구된 금액. 플랜별 가격으로 청구하는지 재려면 금액을 봐야 한다. */
+    private val charged = mutableListOf<Int>()
     private val credits =
         CreditAccountService(
             object : kr.easydoc.application.credit.CreditAccountRepository by NoopCreditAccountRepository {
@@ -41,6 +47,7 @@ class SubscriptionServiceTest {
                     paymentId: UUID,
                 ): BigDecimal {
                     grants++
+                    paidAllowance = allowance
                     return allowance
                 }
 
@@ -81,7 +88,10 @@ class SubscriptionServiceTest {
                 orderId: UUID,
                 amount: Int,
                 fail: Boolean,
-            ) = !fail && !decline
+            ): Boolean {
+                charged += amount
+                return !fail && !decline
+            }
         },
         enabled,
         Clock.fixed(at, ZoneOffset.UTC),
@@ -104,7 +114,7 @@ class SubscriptionServiceTest {
     fun `successful checkout applies one allowance and retry does not replenish it`() {
         val id = UUID.randomUUID()
         val result = service().checkout(owner, workspace, "start", id, false)
-        assertThat(result.plans).containsExactly(SubscriptionPlan("start", "Start", 50, 99_000))
+        assertThat(result.plans).contains(SubscriptionPlan("start", "Start", 50, 99_000))
         assertThat(result.subscription?.cycleEndsAt).isEqualTo(Instant.parse("2026-02-28T03:00:00Z"))
         service().checkout(owner, workspace, "start", id, false)
         assertThat(grants).isEqualTo(1)
@@ -123,15 +133,60 @@ class SubscriptionServiceTest {
     }
 
     @Test
-    fun `only Start is available for test checkout`() {
+    fun `the three sold plans are available for test checkout and unknown ids are rejected`() {
         assertThat(service().read(owner, workspace).plans)
-            .containsExactly(SubscriptionPlan("start", "Start", 50, 99_000))
+            .containsExactly(
+                SubscriptionPlan("start", "Start", 50, 99_000),
+                SubscriptionPlan("basic", "Basic", 200, 190_000),
+                SubscriptionPlan("pro", "Pro", 1_000, 599_000),
+            )
         assertThatThrownBy {
-            service().checkout(owner, workspace, "basic", UUID.randomUUID(), false)
+            service().checkout(owner, workspace, "enterprise", UUID.randomUUID(), false)
         }.isInstanceOf(InvalidInputException::class.java)
-        assertThatThrownBy {
-            service().checkout(owner, workspace, "pro", UUID.randomUUID(), false)
-        }.isInstanceOf(InvalidInputException::class.java)
+    }
+
+    /** 첫 결제 금액과 지급 크레딧은 고른 플랜의 값이다 — Start 가 아닌 플랜도 그 플랜의 값으로 청구한다. */
+    @Test
+    fun `checkout charges the selected plan price and grants its allowance`() {
+        val basic = service().checkout(owner, workspace, "basic", UUID.randomUUID(), false)
+
+        assertThat(charged).containsExactly(190_000)
+        assertThat(basic.payments.single().amount).isEqualTo(190_000)
+        assertThat(basic.payments.single().planId).isEqualTo("basic")
+        assertThat(store.current?.planId).isEqualTo("basic")
+        assertThat(store.current?.allowance).isEqualTo(200)
+        assertThat(store.current?.monthlyPrice).isEqualTo(190_000)
+        assertThat(paidAllowance).isEqualByComparingTo("200")
+    }
+
+    /** 만료된 Start 구독의 작업 공간이 Basic 을 사면 구독 행이 Basic 값으로 바뀐다. */
+    @Test
+    fun `an expired Start workspace buying Basic rewrites the subscription row with Basic values`() {
+        service().checkout(owner, workspace, "start", UUID.randomUUID(), false)
+        store.current = store.current?.copy(status = "expired")
+
+        service().checkout(owner, workspace, "basic", UUID.randomUUID(), false)
+
+        assertThat(store.current?.planId).isEqualTo("basic")
+        assertThat(store.current?.allowance).isEqualTo(200)
+        assertThat(store.current?.monthlyPrice).isEqualTo(190_000)
+        assertThat(store.current?.status).isEqualTo("active")
+        assertThat(paidAllowance).isEqualByComparingTo("200")
+    }
+
+    /** 갱신은 그 구독 행의 금액으로 청구하고 그 플랜의 제공량을 다시 지급한다. */
+    @Test
+    fun `renewal charges the subscription plan price and regrants its allowance`() {
+        service().checkout(owner, workspace, "basic", UUID.randomUUID(), false)
+        charged.clear()
+
+        service(now.plusSeconds(40L * 86400)).renewDue()
+
+        assertThat(charged).containsExactly(190_000)
+        assertThat(store.payments.last().amount).isEqualTo(190_000)
+        assertThat(store.payments.last().planId).isEqualTo("basic")
+        assertThat(store.current?.status).isEqualTo("active")
+        assertThat(paidAllowance).isEqualByComparingTo("200")
     }
 
     @Test

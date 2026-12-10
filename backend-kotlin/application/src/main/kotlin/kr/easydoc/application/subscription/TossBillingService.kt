@@ -56,6 +56,26 @@ class TossBillingService(
             purchaseEnabled || workspace in allowedWorkspaces
         }
 
+    /**
+     * 지금 이 결제 환경에서 살 수 있는 플랜.
+     *
+     * 실결제에서는 **그 플랜의 조건을 정한 약관이 시행된 뒤부터** 판다 — Basic·Pro 를
+     * `terms-2026-12-11` 보다 먼저 팔면 결제는 승인되는데 그 동의는 보존 쪽에서 스스로 불완전한
+     * 증거로 격리된다. 조회·등록·청구가 이 한 함수를 본다.
+     *
+     * 이 관문이 플래그와 무관하게 막는 것은 Basic·Pro 다. Start 는 2026-11-01 부터 팔 수 있어
+     * 여기에 걸리지 않으므로, 구매 플래그는 여전히 새 약관의 시행 시각 뒤에 켠다 — 화면 약관이
+     * 12-11 판으로 바뀐 뒤 자정 전에 구매를 열면 Start 구매자가 본 판(12-11)과 증빙에 남는
+     * 판(그 시각의 시행 판 11-17)이 갈린다.
+     *
+     * 테스트 결제·stub 에는 걸지 않는다 — E2E 는 실제 시계로 돌고 거기서 돈이 움직이지 않는다.
+     */
+    fun sellablePlans(): List<SubscriptionPlan> = SubscriptionPlanCatalog.all().filter { sellable(it.id) }
+
+    private fun sellable(planId: String): Boolean =
+        environment != PaymentEnvironments.TOSS_LIVE ||
+            PlanConsentVersions.inForceAt(PlanConsentVersions.of(planId), clock.instant())
+
     fun owns(workspace: UUID): Boolean =
         subscriptions.find(workspace)?.let {
             it.provider in setOf(PaymentEnvironments.TOSS_TEST, PaymentEnvironments.TOSS_LIVE)
@@ -88,10 +108,14 @@ class TossBillingService(
                 consentVersion,
                 environment,
                 purchaseAllowed(workspace),
+                planId,
             )
             val ownerUser = users.findById(owner)
             requirePaymentEligible(ownerUser, PaymentAction.CARD_REGISTRATION)
+            // 카탈로그에 없는 id 를 먼저 거절해야 「알 수 없는 구독 플랜입니다」가 그대로 남는다 —
+            // 아래 관문은 그런 id 도 「아직 결제할 수 없다」고 답한다.
             plan(planId)
+            if (purpose == "purchase" && !sellable(planId)) conflict("이 플랜은 아직 결제할 수 없습니다")
             val blocked =
                 if (purpose ==
                     "replace_card"
@@ -565,11 +589,18 @@ class TossBillingService(
         notifyAll(events)
     }
 
+    /**
+     * 이 주문을 외부에 청구해도 되는가.
+     *
+     * 등록은 됐는데 청구 시점에 아직 팔 수 없는 플랜이면 청구하지 않는다 — 거짓이면 불확실 결과로
+     * 돌려 기존의 보류·재시도 흐름을 탄다. 갱신은 이미 팔린 구독의 뒤처리라 [sellablePlans] 관문에
+     * 걸지 않고 자동 청구 플래그만 본다.
+     */
     private fun chargeAllowed(order: BillingOrder): Boolean =
         enabled &&
             when (order.kind) {
                 "renewal" -> autoChargeEnabled
-                "charge" -> purchaseAllowed(order.workspaceId)
+                "charge" -> purchaseAllowed(order.workspaceId) && sellable(order.planId)
                 else -> false
             }
 
@@ -727,14 +758,24 @@ class TossBillingService(
         owner: UUID,
     ) {
         val selected = plan(original.planId)
+        val existing = subscriptions.find(original.workspaceId)
+        // 갱신은 **그 구독 행의 제공량**으로 지급한다 — 카탈로그 값이 뒤에 바뀌어도 기존 구독자는
+        // 자기가 산 조건을 그대로 받는다. 금액도 같은 행에서 온 주문 금액이다. 신규 구매는 지금
+        // 카탈로그의 값이며, 행이 없거나 플랜이 다르면 비교할 조건이 없으므로 카탈로그로 떨어진다.
+        val granted =
+            if (original.kind == "renewal" && existing?.planId == selected.id) {
+                existing.allowance
+            } else {
+                selected.allowance
+            }
         val subscription =
             Subscription(
                 original.workspaceId,
                 owner,
                 selected.id,
-                selected.allowance,
+                granted,
                 original.amount,
-                if (subscriptions.find(original.workspaceId)?.status == "canceling" ||
+                if (existing?.status == "canceling" ||
                     store.session(original.workspaceId)?.state == "cancel_requested"
                 ) {
                     "canceling"
@@ -748,7 +789,7 @@ class TossBillingService(
         credits.setPaidAllowance(
             subscription.workspaceId,
             owner,
-            selected.allowance,
+            subscription.allowance,
             subscription.cycleEndsAt,
             CreditReason.PLAN_MONTHLY,
             "Toss subscription",
