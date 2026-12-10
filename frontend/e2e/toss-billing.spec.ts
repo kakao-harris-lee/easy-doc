@@ -101,7 +101,7 @@ test.describe('Toss test billing', () => {
       timeout: 90_000,
     })
     expect(new URL(page.url()).search).toBe('')
-    await page.getByRole('link', { name: '사용량으로 돌아가기' }).click()
+    await page.getByRole('link', { name: '플랜·사용량으로 돌아가기' }).click()
     await expect(page.getByText('월 99,000원 · 50크레딧', { exact: true })).toBeVisible()
     const token = await storedToken(page)
     const headers = { Authorization: `Bearer ${token}` }

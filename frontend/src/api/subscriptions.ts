@@ -2,8 +2,16 @@ import { requestJson, requestVoid } from './client'
 import type { AdminBillingRequest, AdminBillingView, BillingOperation } from './adminBillingTypes'
 export type { AdminBillingRequest, AdminBillingView, BillingOperation } from './adminBillingTypes'
 
-/** 현재 판매하는 유일한 월 구독 플랜. */
-export type TestSubscriptionPlanId = 'start'
+/** 판매하는 월 구독 플랜. 실제로 결제할 수 있는 플랜은 응답의 `plans`가 정한다. */
+export type SubscriptionPlanId = 'start' | 'basic' | 'pro'
+
+/** 서버 카탈로그 한 줄 — 실제로 청구하는 금액과 지급하는 제공량이다. */
+export interface SubscriptionPlanOffer {
+  id: string
+  name: string
+  allowance: number
+  monthly_price: number
+}
 
 export interface SubscriptionOverview {
   billing_environment?: 'stub' | 'toss_test' | 'toss_live'
@@ -29,7 +37,7 @@ export interface SubscriptionOverview {
     | 'cancel_requested'
     | 'manual_review'
     | null
-  plans: Array<{ id: string; name: string; allowance: number; monthly_price: number }>
+  plans: SubscriptionPlanOffer[]
   subscription: {
     plan_id: string
     allowance: number
@@ -59,7 +67,7 @@ export function getSubscription(workspace: string, signal?: AbortSignal, admin =
 
 export function checkoutSubscription(
   workspace: string,
-  plan: TestSubscriptionPlanId,
+  plan: SubscriptionPlanId,
   order: string,
   fail: boolean,
 ) {
@@ -85,7 +93,7 @@ export interface TossSession {
 }
 export function beginTossBilling(
   workspace: string,
-  plan: TestSubscriptionPlanId,
+  plan: SubscriptionPlanId,
   purpose: 'purchase' | 'replace_card' = 'purchase',
   consentVersion?: string,
 ) {

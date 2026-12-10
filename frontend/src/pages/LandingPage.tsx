@@ -6,7 +6,7 @@ import { DocumentExampleCards } from '../components/DocumentExampleCards'
 import { EXAMPLE_NOTICE, EXAMPLES_PATH } from '../content/documentExamples'
 import { COMPANY_INFO } from '../config/company'
 import { DRAFT_NOTICE, SERVICE_DEFINITION } from '../content/identity'
-import { TARGET_PLANS } from '../content/plans/targetPlans'
+import { COMMON_PLAN_FEATURES, TARGET_PLANS } from '../content/plans/targetPlans'
 import { GUIDE_PATH, SIGNUP_PATH, TERMS_PATH, USAGE_PATH } from '../routes/paths'
 
 const PRIMARY_LINK =
@@ -40,8 +40,6 @@ const FIT_GROUPS: readonly FitGroup[] = [
     items: ['개인정보가 담긴 글', '외부에 공개하지 않는 내부 문서'],
   },
 ]
-
-const START_PLAN = TARGET_PLANS.find((plan) => plan.id === 'start')
 
 /**
  * 로그인 전 첫 화면.
@@ -238,88 +236,95 @@ export function LandingPage() {
         </p>
       </section>
 
-      {START_PLAN !== undefined && (
-        <section
-          aria-labelledby="landing-start-plan-heading"
-          className="rounded-[20px] border border-primary/40 bg-card p-6 md:p-8"
-        >
-          <div className="flex flex-col gap-5 md:flex-row md:items-start md:justify-between">
-            <div>
-              <p className="text-sm font-semibold text-primary">월 정기결제 상품 안내</p>
-              <h2 id="landing-start-plan-heading" className="section-title mt-2">
-                {START_PLAN.name} 월 정기결제
-              </h2>
-              <p className="mt-2 text-sm text-muted-foreground">{START_PLAN.audience}</p>
-            </div>
-            <div className="rounded-[12px] bg-brand-surface px-4 py-3 md:text-right">
-              <p className="text-2xl font-extrabold tabular-nums text-foreground">
-                {START_PLAN.monthlyPriceLabel}
+      <section
+        aria-labelledby="landing-plans-heading"
+        className="rounded-[20px] border border-primary/40 bg-card p-6 md:p-8"
+      >
+        <p className="text-sm font-semibold text-primary">월 정기결제 상품 안내</p>
+        <h2 id="landing-plans-heading" className="section-title mt-2">
+          월 정기결제 플랜
+        </h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          제공량과 가격만 다릅니다. 필요한 분량에 맞춰 고르세요.
+        </p>
+
+        <ul aria-label="월 정기결제 플랜 가격" className="mt-6 grid gap-4 md:grid-cols-3">
+          {TARGET_PLANS.map((plan) => (
+            <li key={plan.id} className="rounded-[12px] border border-border bg-brand-surface p-4">
+              <h3 className="text-[15px] font-semibold text-foreground">{plan.name}</h3>
+              <p className="mt-1 text-sm text-muted-foreground">{plan.audience}</p>
+              <p className="mt-3 text-2xl font-extrabold tabular-nums text-foreground">
+                {plan.monthlyPriceLabel}
                 <span className="ml-1 text-sm font-semibold text-muted-foreground">/월</span>
               </p>
-              <p className="mt-1 text-sm font-semibold text-brand-foreground">
-                월 {START_PLAN.monthlyCredits.toLocaleString('ko-KR')}크레딧 ·{' '}
-                {START_PLAN.pageEquivalent}
+              <p className="mt-2 text-sm font-semibold text-brand-foreground">
+                월 {plan.monthlyCredits.toLocaleString('ko-KR')}크레딧
               </p>
-            </div>
-          </div>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {plan.sourceCharacters}, {plan.pageEquivalent}
+              </p>
+            </li>
+          ))}
+        </ul>
 
-          <div className="mt-6 grid gap-6 md:grid-cols-2">
-            <div>
-              <h3 className="text-[15px] font-semibold text-foreground">제공 기능</h3>
-              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
-                {START_PLAN.features.map((feature) => (
-                  <li key={feature.label} className="flex items-start gap-2">
-                    <span
-                      className="mt-2 size-1.5 shrink-0 rounded-full bg-primary"
-                      aria-hidden="true"
-                    />
-                    <span>{feature.label}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <h3 className="text-[15px] font-semibold text-foreground">이용 조건</h3>
-              <ul className="mt-3 space-y-2 text-sm leading-6 text-muted-foreground">
-                <li>결제 승인일부터 한 달 동안 이용합니다.</li>
-                <li>등록한 카드로 매월 자동 결제합니다.</li>
-                <li>사용량 화면에서 구독 갱신 중단을 선택할 수 있습니다.</li>
-              </ul>
-            </div>
+        <div className="mt-6 grid gap-6 md:grid-cols-2">
+          <div>
+            <h3 className="text-[15px] font-semibold text-foreground">제공 기능 (세 플랜 공통)</h3>
+            <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+              {COMMON_PLAN_FEATURES.map((feature) => (
+                <li key={feature.label} className="flex items-start gap-2">
+                  <span
+                    className="mt-2 size-1.5 shrink-0 rounded-full bg-primary"
+                    aria-hidden="true"
+                  />
+                  <span>{feature.label}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-
-          <div className="mt-6 border-t border-border pt-4 text-sm leading-6 text-muted-foreground">
-            <p>
-              환불 문의:{' '}
-              <a
-                href={`mailto:${COMPANY_INFO.supportEmail}`}
-                className="font-medium text-foreground underline underline-offset-2"
-              >
-                {COMPANY_INFO.supportEmail}
-              </a>
-              <span className="mx-2" aria-hidden="true">
-                ·
-              </span>
-              <Link
-                to={TERMS_PATH}
-                className="font-medium text-foreground underline underline-offset-2"
-              >
-                이용약관
-              </Link>
-              에서 환불 조건을 확인하세요.
-            </p>
-            <p className="mt-1 text-xs">결제 가능 여부와 이용 시작은 사용량 화면에서 확인하세요.</p>
+          <div>
+            <h3 className="text-[15px] font-semibold text-foreground">이용 조건</h3>
+            <ul className="mt-3 space-y-2 text-sm leading-6 text-muted-foreground">
+              <li>결제 승인일부터 한 달 동안 이용합니다.</li>
+              <li>등록한 카드로 매월 자동 결제합니다.</li>
+              <li>플랜·사용량 화면에서 구독 갱신 중단을 선택할 수 있습니다.</li>
+            </ul>
           </div>
+        </div>
 
-          <div className="mt-5 flex flex-col items-start gap-2 sm:flex-row sm:items-center">
-            <Link to={USAGE_PATH} className={PRIMARY_LINK}>
-              Start 구독 안내
-              <ArrowRight className="size-[18px]" aria-hidden="true" />
+        <div className="mt-6 border-t border-border pt-4 text-sm leading-6 text-muted-foreground">
+          <p>
+            환불 문의:{' '}
+            <a
+              href={`mailto:${COMPANY_INFO.supportEmail}`}
+              className="font-medium text-foreground underline underline-offset-2"
+            >
+              {COMPANY_INFO.supportEmail}
+            </a>
+            <span className="mx-2" aria-hidden="true">
+              ·
+            </span>
+            <Link
+              to={TERMS_PATH}
+              className="font-medium text-foreground underline underline-offset-2"
+            >
+              이용약관
             </Link>
-            <p className="text-xs text-muted-foreground">로그인 후 확인할 수 있습니다.</p>
-          </div>
-        </section>
-      )}
+            에서 환불 조건을 확인하세요.
+          </p>
+          <p className="mt-1 text-xs">
+            결제 가능 여부와 이용 시작은 플랜·사용량 화면에서 확인하세요.
+          </p>
+        </div>
+
+        <div className="mt-5 flex flex-col items-start gap-2 sm:flex-row sm:items-center">
+          <Link to={USAGE_PATH} className={PRIMARY_LINK}>
+            구독 안내 보기
+            <ArrowRight className="size-[18px]" aria-hidden="true" />
+          </Link>
+          <p className="text-xs text-muted-foreground">로그인 후 확인할 수 있습니다.</p>
+        </div>
+      </section>
     </article>
   )
 }

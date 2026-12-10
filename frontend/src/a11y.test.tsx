@@ -373,7 +373,7 @@ const SCREENS: readonly {
     settle: () => screen.findByText('재난지원금 안내'),
   },
   {
-    name: '사용량',
+    name: '플랜·사용량',
     open: () => {
       vi.mocked(getWorkspaceUsage).mockResolvedValue(workspaceUsage())
       renderAt('/usage')

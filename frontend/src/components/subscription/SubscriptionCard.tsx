@@ -7,8 +7,9 @@ import {
   checkoutSubscription,
   getSubscription,
   type SubscriptionOverview,
-  type TestSubscriptionPlanId,
+  type SubscriptionPlanId,
 } from '../../api/subscriptions'
+import { MONTHLY_CONSENT_VERSIONS, serverSellsPlan } from '../../billing/plans'
 import { formatCredits } from '../../lib/credits'
 import { Button } from '../ui/Button'
 import { TargetPlanCatalog } from './TargetPlanCatalog'
@@ -70,32 +71,52 @@ export function SubscriptionCard({
     }
   }, [workspaceId, admin, view?.pending, view?.billing_state])
 
-  async function act(cancel: boolean, plan: TestSubscriptionPlanId = 'start', fail = false) {
+  /**
+   * 신규 결제에는 플랜이 반드시 따라온다 — 기본값으로 Start를 쓰면 호출부가 플랜을 빠뜨린
+   * 것과 Start를 고른 것이 구별되지 않는다. 취소는 플랜을 쓰지 않는다.
+   */
+  async function act(
+    action: { cancel: true } | { cancel: false; plan: SubscriptionPlanId; fail: boolean },
+  ) {
     setBusy(true)
     setError(null)
     setMessage(null)
     try {
-      if (!cancel && view?.toss_enabled) {
+      // 버튼의 `disabled`가 유일한 차단이면 낡은 화면 상태가 동의한 금액과 다른 결제를
+      // 열 수 있다. 결제를 시작하기 직전에 서버 카탈로그로 한 번 더 확인한다.
+      if (!action.cancel && serverSellsPlan(view?.plans, action.plan) !== true) {
+        setError('선택한 플랜을 지금 결제할 수 없습니다. 플랜과 금액을 다시 확인해 주세요.')
+        return
+      }
+      if (!action.cancel && view?.toss_enabled) {
         if (view.billing_environment === 'toss_live')
-          await openTossBilling(workspaceId, plan, false, 'purchase', 'start-monthly-v1')
-        else await openTossBilling(workspaceId, plan, fail)
+          await openTossBilling(
+            workspaceId,
+            action.plan,
+            false,
+            'purchase',
+            MONTHLY_CONSENT_VERSIONS[action.plan],
+          )
+        else await openTossBilling(workspaceId, action.plan, action.fail)
         return
       }
       if (
-        !cancel &&
-        (order.current === null || order.current.plan !== plan || order.current.fail !== fail)
+        !action.cancel &&
+        (order.current === null ||
+          order.current.plan !== action.plan ||
+          order.current.fail !== action.fail)
       ) {
-        order.current = { id: crypto.randomUUID(), plan, fail }
+        order.current = { id: crypto.randomUUID(), plan: action.plan, fail: action.fail }
       }
-      const result = cancel
+      const result = action.cancel
         ? await cancelSubscription(workspaceId)
-        : await checkoutSubscription(workspaceId, plan, order.current!.id, fail)
+        : await checkoutSubscription(workspaceId, action.plan, order.current!.id, action.fail)
       setView(result)
       const declined =
-        !cancel &&
+        !action.cancel &&
         result.payments.find((payment) => payment.id === order.current?.id)?.status === 'failed'
       setMessage(
-        cancel
+        action.cancel
           ? '현재 이용 기간이 끝나면 구독이 종료됩니다.'
           : declined
             ? '결제가 거절되었습니다. 이용량은 그대로입니다.'
@@ -119,7 +140,10 @@ export function SubscriptionCard({
     setBusy(true)
     setError(null)
     try {
-      await openTossBilling(workspaceId, 'start', false, 'replace_card')
+      // 서버는 카드 변경에서 구독의 플랜과 같은 id를 요구한다. 플랜 id는 서버가 소유한
+      // 값이라 그대로 돌려보낸다 — 화면이 아는 세 플랜으로 다시 좁히지 않는다.
+      const plan = view.subscription.plan_id as SubscriptionPlanId
+      await openTossBilling(workspaceId, plan, false, 'replace_card')
     } catch (cause) {
       setError(
         cause instanceof ApiError
@@ -248,7 +272,7 @@ export function SubscriptionCard({
                 variant="ghost"
                 className="mt-4"
                 disabled={busy}
-                onClick={() => void act(true)}
+                onClick={() => void act({ cancel: true })}
               >
                 구독 갱신 중단
               </Button>
@@ -258,7 +282,7 @@ export function SubscriptionCard({
                 variant="ghost"
                 className="mt-4"
                 disabled={busy || view.pending}
-                onClick={() => void act(true)}
+                onClick={() => void act({ cancel: true })}
               >
                 카드 등록 취소
               </Button>
@@ -347,11 +371,9 @@ export function SubscriptionCard({
         <TargetPlanCatalog
           workspaceId={workspaceId}
           checkoutEnabled={Boolean(
-            billingAvailable &&
-            view?.purchase_enabled !== false &&
-            !view?.manual_review &&
-            view?.plans.some((availablePlan) => availablePlan.id === 'start'),
+            billingAvailable && view?.purchase_enabled !== false && !view?.manual_review,
           )}
+          serverPlans={view?.plans}
           tossEnabled={Boolean(view?.toss_enabled)}
           live={live}
           pending={Boolean(
@@ -365,7 +387,7 @@ export function SubscriptionCard({
           activePlanId={active ? (current?.plan_id ?? null) : null}
           className="order-3 md:col-span-2"
           onCheckout={(selectedPlan, simulateFailure) => {
-            if (selectedPlan === 'start') void act(false, selectedPlan, simulateFailure)
+            void act({ cancel: false, plan: selectedPlan, fail: simulateFailure })
           }}
         />
       )}
