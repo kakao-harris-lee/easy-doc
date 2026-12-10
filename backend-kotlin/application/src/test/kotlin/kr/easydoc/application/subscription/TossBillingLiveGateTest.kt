@@ -46,7 +46,7 @@ class TossBillingLiveGateTest {
     }
 
     @Test
-    fun `production purchase opens Start overview registration and initial approval for ordinary workspace`() {
+    fun `production purchase opens plan overview registration and initial approval for ordinary workspace`() {
         val f =
             TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE, purchase = true, reviewWorkspace = false)
         f.store.orders.clear()
@@ -55,9 +55,9 @@ class TossBillingLiveGateTest {
         val overview = f.overview()
         assertThat(overview.purchaseEnabled).isTrue()
         assertThat(overview.autoChargeEnabled).isTrue()
-        assertThat(overview.plans.map { it.id }).containsExactly("start")
-        assertThat(overview.plans.single().monthlyPrice).isEqualTo(99_000)
-        assertThat(overview.plans.single().allowance).isEqualTo(50)
+        assertThat(overview.plans.map { it.id }).containsExactly("start", "basic", "pro")
+        assertThat(overview.plans.map { it.monthlyPrice }).containsExactly(99_000, 190_000, 599_000)
+        assertThat(overview.plans.map { it.allowance }).containsExactly(50, 200, 1_000)
 
         val session =
             f.service.begin(
@@ -149,12 +149,12 @@ class TossBillingLiveGateTest {
     }
 
     @Test
-    fun `production keeps existing Start only plan validation`() {
+    fun `production rejects a plan id outside the catalog`() {
         val f = TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE)
         f.store.orders.clear()
         f.store.currentSession = null
         assertThatThrownBy {
-            f.service.begin(f.owner, f.workspace, "basic", consentVersion = "start-monthly-v1")
+            f.service.begin(f.owner, f.workspace, "enterprise", consentVersion = "enterprise-monthly-v1")
         }.isInstanceOf(kr.easydoc.core.exceptions.InvalidInputException::class.java)
             .hasMessage("알 수 없는 구독 플랜입니다")
     }

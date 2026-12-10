@@ -11,18 +11,24 @@ internal fun validateRegistrationRequest(
     consent: String?,
     environment: String,
     purchaseAllowed: Boolean,
+    planId: String,
 ) {
     if (purpose == "purchase" && !purchaseAllowed) throw ConflictException("신규 카드 등록이 중단되어 있습니다")
     if (purpose !in listOf("purchase", "replace_card")) throw InvalidInputException("잘못된 카드 등록 목적입니다")
-    requirePurchaseConsent(purpose, consent, environment)
+    requirePurchaseConsent(purpose, consent, environment, planId)
 }
 
+/**
+ * 실결제 신규 구매의 동의 판은 **요청한 플랜의 것**이어야 한다. 고지 항목이 플랜마다 다르므로
+ * 다른 플랜의 판을 보낸 요청은 지금 보이는 고지에 동의한 증거가 아니다.
+ */
 private fun requirePurchaseConsent(
     purpose: String,
     consent: String?,
     environment: String,
+    planId: String,
 ) {
-    if (environment == "toss_live" && purpose == "purchase" && consent != "start-monthly-v1") {
+    if (environment == "toss_live" && purpose == "purchase" && consent != PlanConsentVersions.of(planId)) {
         throw InvalidInputException("정기결제 조건에 동의해 주세요")
     }
 }
@@ -37,8 +43,11 @@ internal fun validateRegistrationSubscription(
     if (subscription?.status == "active" && purpose != "replace_card") throw ConflictException("이미 이용 중인 구독입니다")
     if (purpose == "replace_card") requireReplaceableSubscription(subscription, planId, environment)
     val samePlan = subscription?.planId == planId && subscription.provider == environment
+    // 여기에 닿는 것은 신규 구매뿐이다 — `replace_card` 의 다른 플랜은 위
+    // `requireReplaceableSubscription` 이 「카드를 변경할 구독이 없습니다」로 먼저 거절한다.
+    // 플랜을 바꾸는 길은 갱신 중단 뒤 이용 기간이 끝나고 새로 결제하는 것 하나다.
     if (subscription?.status == "canceling" && subscription.cycleEndsAt > now && !samePlan) {
-        throw ConflictException("현재 이용 기간에는 같은 플랜의 카드만 변경할 수 있습니다")
+        throw ConflictException("현재 이용 기간이 끝난 뒤 다른 플랜을 결제할 수 있습니다")
     }
 }
 

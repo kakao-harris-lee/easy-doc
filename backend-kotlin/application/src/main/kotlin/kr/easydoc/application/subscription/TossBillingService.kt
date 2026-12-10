@@ -88,6 +88,7 @@ class TossBillingService(
                 consentVersion,
                 environment,
                 purchaseAllowed(workspace),
+                planId,
             )
             val ownerUser = users.findById(owner)
             requirePaymentEligible(ownerUser, PaymentAction.CARD_REGISTRATION)
