@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
+import { TARGET_PLANS } from '../content/plans/targetPlans'
 import { GuidePage } from './GuidePage'
 
 describe('간결한 이용 가이드', () => {
@@ -59,13 +60,19 @@ describe('간결한 이용 가이드', () => {
     expect(screen.getByText(/불러오기는 무료, 변환은 크레딧을 사용합니다/)).toBeVisible()
   })
 
-  it('요금 도움말에 실제 가격과 재변환·갱신 조건을 보존한다', async () => {
+  it('요금 도움말에 세 플랜의 실제 가격과 재변환·갱신 조건을 보존한다', async () => {
     const user = userEvent.setup()
     const { container } = render(<GuidePage />)
     await user.click(screen.getByText('크레딧과 요금'))
     const details = container.querySelector('details[open]')
-    expect(details).toHaveTextContent('Start')
-    expect(details).toHaveTextContent('월 99,000원 · 50크레딧')
+    // 가격·제공량의 원본은 가격표 하나다 — 가이드가 그 값을 그대로 옮긴다.
+    for (const plan of TARGET_PLANS) {
+      expect(details).toHaveTextContent(plan.name)
+      expect(details).toHaveTextContent(plan.monthlyPriceLabel)
+      expect(details).toHaveTextContent(`${plan.monthlyCredits.toLocaleString('ko-KR')}크레딧`)
+      expect(details).toHaveTextContent(plan.sourceCharacters)
+      expect(details).toHaveTextContent(plan.pageEquivalent)
+    }
     expect(details).toHaveTextContent('2026년 11월 1일')
     expect(details).toHaveTextContent('실제 승인일부터 한 달')
     expect(details).toHaveTextContent('다음 결제가 중단')
@@ -78,15 +85,14 @@ describe('간결한 이용 가이드', () => {
     expect(details).toHaveTextContent('확정 후 3영업일 이내에 카드 승인을 취소합니다')
     expect(details).toHaveTextContent('이용약관 제9조')
     expect(details).not.toHaveTextContent('적용 법령, 공개 약관, 결제·이용 내역에 따라')
-    expect(details).toHaveTextContent(
-      'Basic·Pro는 판매하지 않으며 가격·제공량·출시 시점을 약속하지 않습니다.',
-    )
-    expect(details).not.toHaveTextContent('190,000원')
-    expect(details).not.toHaveTextContent('599,000원')
-    expect(details).not.toHaveTextContent('200크레딧')
-    expect(details).not.toHaveTextContent('1,000크레딧')
-    expect(details).not.toHaveTextContent('Basic 결제 준비 중')
-    expect(details).not.toHaveTextContent('Pro 결제 준비 중')
+    // 세 플랜을 모두 판다 — 판매하지 않는다는 문장도, 「결제 준비 중」 표기도 남지 않는다.
+    expect(details).not.toHaveTextContent('판매하지 않으며')
+    expect(details).not.toHaveTextContent('결제 준비 중')
+    // 플랜을 바꾸는 길은 하나다 — 갱신 중단 뒤 다음 이용 기간에 새로 결제한다.
+    expect(details).toHaveTextContent('이용 기간 중에는 플랜을 바꿀 수 없습니다')
+    expect(details).toHaveTextContent('이용 기간이 끝난 뒤 결제')
+    // 메뉴를 가리키는 말은 새 이름을 쓴다.
+    expect(details).toHaveTextContent('플랜·사용량')
     expect(details).toHaveTextContent('문단 재변환도 해당 분량만큼 차감')
     expect(details).toHaveTextContent('월 정기결제')
   })
