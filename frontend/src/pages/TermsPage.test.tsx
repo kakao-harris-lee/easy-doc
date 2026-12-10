@@ -31,9 +31,7 @@ describe('이용약관 화면', () => {
       screen.getByText(/Start는 월 99,000원에 50크레딧, Basic은 월 190,000원에 200크레딧/),
     ).toBeInTheDocument()
     expect(screen.getByText(/Pro는 월 599,000원에 1,000크레딧/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/이용 기간 중에는 다른 플랜으로 바꿀 수 없으며/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/이용 기간 중에는 다른 플랜으로 바꿀 수 없으며/)).toBeInTheDocument()
     expect(
       screen.getByText(/구독 갱신을 중단하고 이용 기간이 끝난 뒤 새 플랜을 결제/),
     ).toBeInTheDocument()
@@ -45,9 +43,7 @@ describe('이용약관 화면', () => {
     // 「고객 지원에서 확인합니다」로 끝나던 자리에 기준이 적혀 있어야 한다(terms-2026-11-17).
     expect(screen.getByText(/결제 승인일로부터 7일 이내/)).toBeInTheDocument()
     // 부분 환불의 분모는 플랜마다 다르다 — 50 을 박아 두지 않는다(terms-2026-12-11).
-    expect(
-      screen.getByText(/사용하지 않은 크레딧 ÷ 그 결제로 지급된 크레딧/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/사용하지 않은 크레딧 ÷ 그 결제로 지급된 크레딧/)).toBeInTheDocument()
     expect(screen.queryByText(/지급 크레딧 50/)).not.toBeInTheDocument()
     expect(screen.getByText(/10원 미만은 버립니다/)).toBeInTheDocument()
     expect(screen.getByText(/3영업일 이내에 결제한 카드의 승인을 취소/)).toBeInTheDocument()
@@ -72,9 +68,7 @@ describe('이용약관 화면', () => {
     expect(screen.getByText(/제15조 제1항의 사전 공고 기간을 두지 않았습니다/)).toBeInTheDocument()
     // 플랜별 동의 판의 적용 시작을 부칙에 남긴다 — Start 의 조건은 바뀌지 않았다.
     expect(screen.getByText(/이 약관의 Basic·Pro 유료 조건과/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/동의 문구는 2026년 12월 11일부터 적용합니다/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/동의 문구는 2026년 12월 11일부터 적용합니다/)).toBeInTheDocument()
     expect(
       screen.getByText(/Start의 가격·제공량·환불 조건은 바뀌지 않았습니다/),
     ).toBeInTheDocument()
