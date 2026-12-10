@@ -5,7 +5,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * 유료 Start 약관·개인정보처리방침 스냅샷 버전과 그 시행 시각의 한 정의.
+ * 유료 약관(Start·Basic·Pro)·개인정보처리방침 스냅샷 버전과 그 시행 시각의 한 정의.
  *
  * [TERMS_VERSIONS] 는 게시한 약관 판을 시행 순서대로 적은 이력이고, 각 항목은
  * `infrastructure` 가 동의 기록에 담는 `legal/terms-<버전>.md` 리소스 이름이다. 약관도 방침처럼
@@ -26,7 +26,7 @@ import java.time.ZoneId
  */
 object LegalSnapshot {
     /** 게시한 약관 버전을 게시 순서대로 적은 이력. 각 항목은 그날 자정부터 시행한다. */
-    val TERMS_VERSIONS: List<String> = listOf("2026-11-01", "2026-11-17")
+    val TERMS_VERSIONS: List<String> = listOf("2026-11-01", "2026-11-17", "2026-12-11")
 
     /** `legal/terms-<TERMS_VERSION>.md` 의 현재 버전. 약관 개정은 유료 시행 시각을 옮기지 않는다. */
     val TERMS_VERSION: String = TERMS_VERSIONS.last()
