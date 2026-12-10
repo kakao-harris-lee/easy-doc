@@ -6,14 +6,18 @@ import { Button } from '../ui/Button'
 import { formatCredits } from '../../lib/credits'
 import { COMPANY_INFO } from '../../config/company'
 
-// 결제대행 심사 기준으로 판매 중인 상품은 Start 하나다 — 고지 항목도 같은 가격표를 읽는다.
-const START_PLAN = TARGET_PLANS.find((plan) => plan.id === 'start')!
+// Start·Basic·Pro 세 플랜을 모두 판다. 카드는 결제 환경과 무관하게 세 개를 보이고, 실제로
+// 결제할 수 있는 플랜은 서버 응답 `plans`(= `sellablePlanIds`)가 정한다 — 그래서 이 화면은
+// 세 플랜을 파는 서버와 Start 하나만 파는 서버 모두와 맞는다. 고지 항목도 고른 플랜의
+// 가격표를 읽는다.
 
 // 환불 신청 창구는 회사 정보 구성값 한 곳에서 읽는다. 전화번호는 미확정이면 `null`이라 빼고 적는다.
 const REFUND_CONTACT =
   COMPANY_INFO.phoneNumber === null
     ? COMPANY_INFO.supportEmail
     : `${COMPANY_INFO.supportEmail} 또는 ${COMPANY_INFO.phoneNumber}`
+
+const FIRST_PLAN = TARGET_PLANS[0]!
 
 interface TargetPlanCatalogProps {
   workspaceId: string | null
@@ -23,6 +27,8 @@ interface TargetPlanCatalogProps {
   pending?: boolean
   busy?: boolean
   activePlanId?: string | null
+  /** 서버가 파는 플랜 id 목록(`GET …/subscription`의 `plans`). 없는 플랜은 「결제 준비 중」이다. */
+  sellablePlanIds?: readonly string[]
   className?: string
   onCheckout?: (planId: TargetPlan['id'], simulateFailure: boolean) => void
 }
@@ -35,32 +41,32 @@ export function TargetPlanCatalog({
   pending = false,
   busy = false,
   activePlanId = null,
+  sellablePlanIds = [],
   className = '',
   onCheckout,
 }: TargetPlanCatalogProps) {
-  const [selectedPlanId, setSelectedPlanId] = useState<TargetPlan['id']>('start')
+  const [selectedPlanId, setSelectedPlanId] = useState<TargetPlan['id']>(FIRST_PLAN.id)
   const [consent, setConsent] = useState(false)
   // 이용 중인 구독(갱신 중단 포함)이 있으면 신규 결제 동의·버튼은 혼동만 주므로 감춘다.
   const subscribed = activePlanId !== null
-  const selectedPlanName =
-    TARGET_PLANS.find((plan) => plan.id === selectedPlanId)?.name ?? selectedPlanId
+  const selectedPlan = TARGET_PLANS.find((plan) => plan.id === selectedPlanId) ?? FIRST_PLAN
   // 구독 상태가 바뀌면 동의를 거둔다 — 환불·만료로 다시 결제할 때 체크된 상태로 돌아오지 않게 한다.
   const [consentedPlanId, setConsentedPlanId] = useState(activePlanId)
   if (consentedPlanId !== activePlanId) {
     setConsentedPlanId(activePlanId)
     setConsent(false)
   }
-  const startCanCheckout =
-    selectedPlanId === 'start' &&
+  const sellable = sellablePlanIds.includes(selectedPlan.id)
+  const canCheckout =
+    sellable &&
     workspaceId !== null &&
     checkoutEnabled &&
     !subscribed &&
     !pending &&
     (!(live || tossEnabled) || consent)
-  const buttonLabel =
-    selectedPlanId === 'start'
-      ? `${START_PLAN.name} 월 ${START_PLAN.monthlyPriceLabel} 정기결제 시작`
-      : `${selectedPlanName} 결제 준비 중`
+  const buttonLabel = sellable
+    ? `${selectedPlan.name} 월 ${selectedPlan.monthlyPriceLabel} 정기결제 시작`
+    : `${selectedPlan.name} 결제 준비 중`
 
   return (
     <section
@@ -71,7 +77,7 @@ export function TargetPlanCatalog({
         플랜을 선택해 월 제공량과 결제 금액을 확인하세요.
       </p>
       <ul aria-label="월 플랜 선택" className="mt-4 grid gap-3 sm:grid-cols-3">
-        {TARGET_PLANS.filter((plan) => !live || plan.id === 'start').map((plan) => {
+        {TARGET_PLANS.map((plan) => {
           const selected = selectedPlanId === plan.id
           const active = activePlanId === plan.id
           return (
@@ -89,18 +95,26 @@ export function TargetPlanCatalog({
                   checked={selected}
                   disabled={busy || pending}
                   aria-label={plan.name}
-                  onChange={() => setSelectedPlanId(plan.id)}
+                  onChange={() => {
+                    setSelectedPlanId(plan.id)
+                    // 동의는 지금 보이는 플랜의 고지에 대한 것이어야 한다.
+                    setConsent(false)
+                  }}
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2 font-medium">
                     {plan.name}
-                    {plan.id === 'start' && <Badge tone="success">월 정기결제</Badge>}
-                    {plan.id !== 'start' && <Badge tone="neutral">결제 준비 중</Badge>}
+                    {sellablePlanIds.includes(plan.id) ? (
+                      <Badge tone="success">월 정기결제</Badge>
+                    ) : (
+                      <Badge tone="neutral">결제 준비 중</Badge>
+                    )}
                     {active && <Badge tone="info">이용 중</Badge>}
                   </span>
                   <span className="mt-1 block text-xs text-muted-foreground">{plan.audience}</span>
                   <span className="mt-2 block">
-                    월 {formatCredits(plan.monthlyCredits)}크레딧 · {plan.pageEquivalent}
+                    월 {formatCredits(plan.monthlyCredits)}크레딧 · {plan.sourceCharacters},{' '}
+                    {plan.pageEquivalent}
                   </span>
                   <span className="mt-2 block text-base font-semibold">
                     {plan.monthlyPriceLabel}
@@ -118,22 +132,23 @@ export function TargetPlanCatalog({
       </ul>
       <div className="mt-4 border-t border-border pt-4">
         <div className="space-y-2 text-sm">
-          <section aria-label="Start 월 정기결제 안내">
+          <section aria-label={`${selectedPlan.name} 월 정기결제 안내`}>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
               <dt className="font-semibold">상품명</dt>
-              <dd>{START_PLAN.name} 월 정기결제</dd>
+              <dd>{selectedPlan.name} 월 정기결제</dd>
               <dt className="font-semibold">제공 내용</dt>
               <dd>
-                매월 {formatCredits(START_PLAN.monthlyCredits)}크레딧 ({START_PLAN.pageEquivalent})
+                매월 {formatCredits(selectedPlan.monthlyCredits)}크레딧 (
+                {selectedPlan.sourceCharacters}, {selectedPlan.pageEquivalent})
               </dd>
               <dt className="font-semibold">결제 금액</dt>
-              <dd>월 {START_PLAN.monthlyPriceLabel} (VAT 포함)</dd>
+              <dd>월 {selectedPlan.monthlyPriceLabel} (VAT 포함)</dd>
               <dt className="font-semibold">제공 기간</dt>
               <dd>1개월 (결제 승인일부터), 매월 자동결제</dd>
               <dt className="font-semibold">해지 방법</dt>
               <dd>
-                구독 중에는 사용량 화면에 나타나는 「구독 갱신 중단」 버튼으로 다음 결제를 멈출 수
-                있고, 이미 결제한 기간은 끝까지 이용할 수 있습니다.
+                구독 중에는 플랜·사용량 화면에 나타나는 「구독 갱신 중단」 버튼으로 다음 결제를 멈출
+                수 있고, 이미 결제한 기간은 끝까지 이용할 수 있습니다.
               </dd>
               <dt className="font-semibold">환불</dt>
               <dd>
@@ -145,6 +160,10 @@ export function TargetPlanCatalog({
               </dd>
             </dl>
           </section>
+          <p>
+            이용 기간 중에는 플랜을 바꿀 수 없습니다. 다른 플랜은 구독 갱신을 중단하고 이용 기간이
+            끝난 뒤 결제할 수 있습니다.
+          </p>
           {live && <p>유료 서비스 적용일: 2026년 11월 1일</p>}
           {checkoutEnabled && !subscribed && (live || tossEnabled) && (
             <label className="flex items-start gap-2">
@@ -176,8 +195,8 @@ export function TargetPlanCatalog({
         ) : checkoutEnabled ? (
           <Button
             className="mt-3"
-            disabled={!startCanCheckout || busy}
-            onClick={() => onCheckout?.(selectedPlanId, false)}
+            disabled={!canCheckout || busy}
+            onClick={() => onCheckout?.(selectedPlan.id, false)}
           >
             {busy ? '처리 중…' : buttonLabel}
           </Button>

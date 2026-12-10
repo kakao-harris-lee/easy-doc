@@ -7,8 +7,9 @@ import {
   checkoutSubscription,
   getSubscription,
   type SubscriptionOverview,
-  type TestSubscriptionPlanId,
+  type SubscriptionPlanId,
 } from '../../api/subscriptions'
+import { monthlyConsentVersion } from '../../content/plans/targetPlans'
 import { formatCredits } from '../../lib/credits'
 import { Button } from '../ui/Button'
 import { TargetPlanCatalog } from './TargetPlanCatalog'
@@ -70,14 +71,14 @@ export function SubscriptionCard({
     }
   }, [workspaceId, admin, view?.pending, view?.billing_state])
 
-  async function act(cancel: boolean, plan: TestSubscriptionPlanId = 'start', fail = false) {
+  async function act(cancel: boolean, plan: SubscriptionPlanId = 'start', fail = false) {
     setBusy(true)
     setError(null)
     setMessage(null)
     try {
       if (!cancel && view?.toss_enabled) {
         if (view.billing_environment === 'toss_live')
-          await openTossBilling(workspaceId, plan, false, 'purchase', 'start-monthly-v1')
+          await openTossBilling(workspaceId, plan, false, 'purchase', monthlyConsentVersion(plan))
         else await openTossBilling(workspaceId, plan, fail)
         return
       }
@@ -119,7 +120,10 @@ export function SubscriptionCard({
     setBusy(true)
     setError(null)
     try {
-      await openTossBilling(workspaceId, 'start', false, 'replace_card')
+      // 서버는 카드 변경에서 구독의 플랜과 같은 id를 요구한다. 플랜 id는 서버가 소유한
+      // 값이라 그대로 돌려보낸다 — 화면이 아는 세 플랜으로 다시 좁히지 않는다.
+      const plan = view.subscription.plan_id as SubscriptionPlanId
+      await openTossBilling(workspaceId, plan, false, 'replace_card')
     } catch (cause) {
       setError(
         cause instanceof ApiError
@@ -347,11 +351,9 @@ export function SubscriptionCard({
         <TargetPlanCatalog
           workspaceId={workspaceId}
           checkoutEnabled={Boolean(
-            billingAvailable &&
-            view?.purchase_enabled !== false &&
-            !view?.manual_review &&
-            view?.plans.some((availablePlan) => availablePlan.id === 'start'),
+            billingAvailable && view?.purchase_enabled !== false && !view?.manual_review,
           )}
+          sellablePlanIds={view?.plans.map((availablePlan) => availablePlan.id) ?? []}
           tossEnabled={Boolean(view?.toss_enabled)}
           live={live}
           pending={Boolean(
@@ -365,7 +367,7 @@ export function SubscriptionCard({
           activePlanId={active ? (current?.plan_id ?? null) : null}
           className="order-3 md:col-span-2"
           onCheckout={(selectedPlan, simulateFailure) => {
-            if (selectedPlan === 'start') void act(false, selectedPlan, simulateFailure)
+            void act(false, selectedPlan, simulateFailure)
           }}
         />
       )}
