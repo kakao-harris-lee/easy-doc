@@ -46,12 +46,12 @@ class LegalSnapshotTest {
 
     @Test
     fun `개인정보처리방침 버전은 공개한 방침 파일 이름과 같다`() {
-        assertThat(LegalSnapshot.PRIVACY_VERSION).isEqualTo("2026-11-10")
+        assertThat(LegalSnapshot.PRIVACY_VERSION).isEqualTo("2026-12-11")
     }
 
     @Test
     fun `방침 버전 이력은 게시 순서대로이고 현재 버전이 마지막이다`() {
-        assertThat(LegalSnapshot.PRIVACY_VERSIONS).containsExactly("2026-11-01", "2026-11-10")
+        assertThat(LegalSnapshot.PRIVACY_VERSIONS).containsExactly("2026-11-01", "2026-11-10", "2026-12-11")
         assertThat(LegalSnapshot.PRIVACY_VERSIONS.last()).isEqualTo(LegalSnapshot.PRIVACY_VERSION)
         assertThat(LegalSnapshot.PRIVACY_VERSIONS).isSorted()
     }
@@ -62,6 +62,8 @@ class LegalSnapshotTest {
         assertThat(LegalSnapshot.privacyVersionAt(Instant.parse("2026-11-05T12:00:00+09:00"))).isEqualTo("2026-11-01")
         assertThat(LegalSnapshot.privacyVersionAt(Instant.parse("2026-11-10T00:00:00+09:00"))).isEqualTo("2026-11-10")
         assertThat(LegalSnapshot.privacyVersionAt(Instant.parse("2026-11-09T23:59:59+09:00"))).isEqualTo("2026-11-01")
+        assertThat(LegalSnapshot.privacyVersionAt(Instant.parse("2026-12-10T23:59:59+09:00"))).isEqualTo("2026-11-10")
+        assertThat(LegalSnapshot.privacyVersionAt(Instant.parse("2026-12-11T00:00:00+09:00"))).isEqualTo("2026-12-11")
     }
 
     @Test

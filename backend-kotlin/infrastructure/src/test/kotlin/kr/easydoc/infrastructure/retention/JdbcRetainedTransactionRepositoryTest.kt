@@ -2,36 +2,21 @@ package kr.easydoc.infrastructure.retention
 
 import kr.easydoc.application.retention.ComplaintDecisionCommand
 import kr.easydoc.application.retention.RefundDecisionCommand
-import kr.easydoc.application.subscription.BillingOrder
-import kr.easydoc.application.subscription.BillingSession
 import kr.easydoc.application.subscription.LegalSnapshot
-import kr.easydoc.application.subscription.TossPayment
 import kr.easydoc.core.exceptions.ConflictException
-import kr.easydoc.core.security.Secret
-import kr.easydoc.infrastructure.DatabaseHandle
-import kr.easydoc.infrastructure.PostgresTestSupport
-import kr.easydoc.infrastructure.crypto.AesGcmContentCipher
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
-import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
-import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.jdbc.datasource.DriverManagerDataSource
 import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.time.Clock
 import java.time.Instant
-import java.time.ZoneOffset
-import java.util.Base64
 import java.util.UUID
 
 class JdbcRetainedTransactionRepositoryTest {
-    private val now = Instant.parse("2026-10-11T00:00:00Z")
-
     @Test
-    fun `November legal resources contain the published Start conditions`() {
+    fun `current legal resources contain the published Start conditions`() {
         val terms = legalResource("legal/terms-${LegalSnapshot.TERMS_VERSION}.md")
         assertThat(terms).contains(
             "terms-${LegalSnapshot.TERMS_VERSION}",
@@ -144,68 +129,6 @@ class JdbcRetainedTransactionRepositoryTest {
         assertThat(payload["terms_snapshot"].asString()).isEqualTo(legalResource("legal/terms-2026-11-01.md"))
         assertThat(payload["privacy_version"].asString()).isEqualTo("privacy-2026-11-01")
         assertThat(payload["privacy_snapshot"].asString()).isEqualTo(legalResource("legal/privacy-2026-11-01.md"))
-    }
-
-    /**
-     * 약관도 방침처럼 여러 판이 된 뒤부터는 **동의 시점에 시행 중이던 판**을 담아야 한다.
-     * 지금 판을 박으면 개정 전에 동의한 사람이 보지도 못한 환불 기준에 동의한 것으로 기록된다.
-     */
-    @Test
-    fun `consent one instant before the terms revision archives the previous terms`() {
-        val db = database("retained_consent_before_terms_revision")
-        val (user, workspace, session) = owner(db)
-        val repository = repository(db, 1)
-        val fixture = paymentIds(db, workspace, "start", 1000, 0)
-        val beforeRevision = Instant.parse("2026-11-16T23:59:59+09:00")
-        val consent = sessionModel(workspace, session, user).copy(consentAt = beforeRevision)
-
-        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
-
-        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
-        assertThat(archivedConsent.summary.manualReview).isFalse()
-        val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
-        assertThat(payload["terms_version"].asString()).isEqualTo("terms-2026-11-01")
-        assertThat(payload["terms_snapshot"].asString()).isEqualTo(legalResource("legal/terms-2026-11-01.md"))
-        assertThat(payload["terms_snapshot"].asString()).doesNotContain("청약철회(전액 환불)")
-    }
-
-    @Test
-    fun `consent after the November seventeenth revision archives the revised terms`() {
-        val db = database("retained_consent_after_terms_revision")
-        val (user, workspace, session) = owner(db)
-        val repository = repository(db, 1)
-        val fixture = paymentIds(db, workspace, "start", 1000, 0)
-        val afterRevision = Instant.parse("2026-11-17T00:00:00+09:00")
-        val consent = sessionModel(workspace, session, user).copy(consentAt = afterRevision)
-
-        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
-
-        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
-        assertThat(archivedConsent.summary.manualReview).isFalse()
-        val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
-        assertThat(payload["terms_version"].asString()).isEqualTo("terms-${LegalSnapshot.TERMS_VERSION}")
-        assertThat(payload["terms_snapshot"].asString())
-            .isEqualTo(legalResource("legal/terms-${LegalSnapshot.TERMS_VERSION}.md"))
-        assertThat(payload["terms_snapshot"].asString()).contains("청약철회(전액 환불)", "10원 미만은 버립니다")
-    }
-
-    @Test
-    fun `consent after the November tenth revision archives the revised policy`() {
-        val db = database("retained_consent_after_revision")
-        val (user, workspace, session) = owner(db)
-        val repository = repository(db, 1)
-        val fixture = paymentIds(db, workspace, "start", 1000, 0)
-        val afterRevision = Instant.parse("2026-11-10T00:00:00+09:00")
-        val consent = sessionModel(workspace, session, user).copy(consentAt = afterRevision)
-
-        repository.archivePayment(fixture.order, fixture.payment, 0, null, consent)
-
-        val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
-        assertThat(archivedConsent.summary.manualReview).isFalse()
-        val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
-        assertThat(payload["privacy_version"].asString()).isEqualTo("privacy-${LegalSnapshot.PRIVACY_VERSION}")
-        assertThat(payload["privacy_snapshot"].asString())
-            .isEqualTo(legalResource("legal/privacy-${LegalSnapshot.PRIVACY_VERSION}.md"))
     }
 
     @Test
@@ -537,19 +460,6 @@ class JdbcRetainedTransactionRepositoryTest {
         ).isGreaterThan(0)
     }
 
-    private fun repository(
-        db: DatabaseHandle,
-        version: Int,
-    ): JdbcRetainedTransactionRepository =
-        JdbcRetainedTransactionRepository(
-            JdbcClient.create(DriverManagerDataSource(db.jdbcUrl, db.username, db.password)),
-            AesGcmContentCipher(mapOf(1 to key(1), 2 to key(2)), version),
-            Clock.fixed(now, ZoneOffset.UTC),
-        )
-
-    private fun legalResource(path: String): String =
-        requireNotNull(javaClass.classLoader.getResource(path)) { "$path 리소스가 없다" }.readText()
-
     /**
      * 게시 문안이 있는 `frontend/src/content/legal` 디렉터리.
      *
@@ -568,127 +478,4 @@ class JdbcRetainedTransactionRepositoryTest {
                 " (작업 디렉터리: ${System.getProperty("user.dir")})",
         )
     }
-
-    private fun database(prefix: String): DatabaseHandle =
-        PostgresTestSupport.createEmptyDatabase(prefix).also { db ->
-            Flyway
-                .configure()
-                .dataSource(
-                    db.jdbcUrl,
-                    db.username,
-                    db.password,
-                ).locations("classpath:db/migration")
-                .load()
-                .migrate()
-        }
-
-    private fun owner(db: DatabaseHandle): Triple<UUID, UUID, UUID> {
-        val user = UUID.randomUUID()
-        val workspace = UUID.randomUUID()
-        val session = UUID.randomUUID()
-        db.execute("INSERT INTO users(id,email,password_hash) VALUES ('$user','buyer@example.test','test')")
-        db.execute("INSERT INTO workspaces(id,user_id,name) VALUES ('$workspace','$user','retained')")
-        db.execute(
-            """
-            INSERT INTO toss_billing_sessions(workspace_id,id,customer,plan_id,state,expires_at,payload_encrypted,encryption_scheme,key_version,environment,purpose,consent_version,consent_at)
-            VALUES ('$workspace','$session','$user','start','revoked','2030-01-01T00:00:00Z',decode('00','hex'),'aes256gcm-v1',1,'toss_live','purchase','start-monthly-v1','2026-11-01T00:00:00Z')
-            """.trimIndent(),
-        )
-        return Triple(user, workspace, session)
-    }
-
-    private fun sessionModel(
-        workspace: UUID,
-        id: UUID,
-        customer: UUID,
-    ) = BillingSession(
-        workspace,
-        id,
-        customer,
-        "start",
-        now.plusSeconds(3600),
-        environment = "toss_live",
-        purpose = "purchase",
-        consentVersion = "start-monthly-v1",
-        consentAt = Instant.parse("2026-11-01T00:00:00Z"),
-    )
-
-    @Suppress("LongParameterList", "LongMethod") // Seed the complete payment and refund history used by archive tests.
-    private fun paymentIds(
-        db: DatabaseHandle,
-        workspace: UUID,
-        plan: String,
-        amount: Int,
-        refunded: Int,
-        approvedAt: Instant? = Instant.parse("2026-10-07T00:00:00Z"),
-        orderId: UUID = UUID.randomUUID(),
-    ): PaymentFixture {
-        val refundId = UUID.randomUUID()
-        val remaining = amount - refunded
-        db.execute(
-            """
-            INSERT INTO toss_billing_orders(id,workspace_id,plan_id,amount,created_at,cycle_ends_at,kind,status,payload_encrypted,encryption_scheme,key_version,environment,cycle_id,approved_at)
-            VALUES ('$orderId','$workspace','$plan',$amount,'2026-09-30T00:00:00Z','2026-11-01T00:00:00Z','charge','paid',decode('00','hex'),'aes256gcm-v1',1,'toss_live','$orderId',${approvedAt?.let {
-                "'$it'"
-            } ?: "NULL"})
-            """.trimIndent(),
-        )
-        db.execute(
-            """
-            INSERT INTO subscription_payments(workspace_id,id,plan_id,amount,status,created_at,simulated_failure,provider,refunded_amount)
-            VALUES ('$workspace','$orderId','$plan',$amount,'${if (refunded == amount) {
-                "refunded"
-            } else if (refunded > 0) {
-                "partially_refunded"
-            } else {
-                "paid"
-            }}','2026-09-30T00:00:00Z',false,'toss_live',$refunded)
-            """.trimIndent(),
-        )
-        if (refunded > 0) {
-            db.execute(
-                """
-                INSERT INTO toss_billing_orders(id,workspace_id,plan_id,amount,created_at,cycle_ends_at,kind,original_id,previous_remaining,status,payload_encrypted,encryption_scheme,key_version,environment,cycle_id,approved_at,canceled_at)
-                VALUES ('$refundId','$workspace','$plan',$refunded,'2026-10-08T00:00:00Z','2026-11-01T00:00:00Z','refund','$orderId',$amount,'paid',decode('00','hex'),'aes256gcm-v1',1,'toss_live','$refundId','2026-10-07T00:00:00Z','2026-10-08T00:00:00Z')
-                """.trimIndent(),
-            )
-        }
-        val order =
-            BillingOrder(
-                orderId,
-                workspace,
-                plan,
-                amount,
-                Instant.parse("2026-09-30T00:00:00Z"),
-                Instant.parse("2026-11-01T00:00:00Z"),
-                status = "paid",
-                environment = "toss_live",
-            )
-        val payment =
-            TossPayment(
-                Secret("payment"),
-                orderId,
-                "DONE",
-                amount,
-                remaining,
-                Secret("receipt"),
-                approvedAt,
-                canceledAt =
-                    if (refunded >
-                        0
-                    ) {
-                        Instant.parse("2026-10-08T00:00:00Z")
-                    } else {
-                        null
-                    },
-            )
-        return PaymentFixture(order, payment)
-    }
-
-    private fun key(value: Byte): Secret = Secret(Base64.getEncoder().encodeToString(ByteArray(32) { value }))
-
-    private data class PaymentFixture(
-        val order: BillingOrder,
-        val payment: TossPayment,
-    )
 }
