@@ -5,6 +5,14 @@ export type { AdminBillingRequest, AdminBillingView, BillingOperation } from './
 /** 판매하는 월 구독 플랜. 실제로 결제할 수 있는 플랜은 응답의 `plans`가 정한다. */
 export type SubscriptionPlanId = 'start' | 'basic' | 'pro'
 
+/** 서버 카탈로그 한 줄 — 실제로 청구하는 금액과 지급하는 제공량이다. */
+export interface SubscriptionPlanOffer {
+  id: string
+  name: string
+  allowance: number
+  monthly_price: number
+}
+
 export interface SubscriptionOverview {
   billing_environment?: 'stub' | 'toss_test' | 'toss_live'
   purchase_enabled?: boolean
@@ -29,7 +37,7 @@ export interface SubscriptionOverview {
     | 'cancel_requested'
     | 'manual_review'
     | null
-  plans: Array<{ id: string; name: string; allowance: number; monthly_price: number }>
+  plans: SubscriptionPlanOffer[]
   subscription: {
     plan_id: string
     allowance: number

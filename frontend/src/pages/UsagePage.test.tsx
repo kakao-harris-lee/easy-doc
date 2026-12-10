@@ -242,6 +242,10 @@ describe('플랜과 사용량', () => {
   it('작업 공간이 없으면 조회하지 않고 선택을 안내한다', () => {
     render(page({ currentId: null, workspaces: [] }))
     expect(screen.getByText('작업 공간을 선택하면 사용량을 볼 수 있습니다.')).toBeInTheDocument()
+    // 서버 카탈로그를 조회하지 않은 화면이라 판매 여부를 말하지 않는다.
+    expect(screen.getByRole('list', { name: '월 플랜 선택' })).toBeInTheDocument()
+    expect(screen.queryByText('월 정기결제')).not.toBeInTheDocument()
+    expect(screen.queryByText('결제 준비 중')).not.toBeInTheDocument()
     expect(getWorkspaceUsage).not.toHaveBeenCalled()
     expect(getWorkspaceCredits).not.toHaveBeenCalled()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()

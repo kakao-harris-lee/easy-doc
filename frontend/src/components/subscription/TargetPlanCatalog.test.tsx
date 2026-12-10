@@ -4,9 +4,18 @@ import { expect, it, vi } from 'vitest'
 
 import { TargetPlanCatalog } from './TargetPlanCatalog'
 import { COMPANY_INFO } from '../../config/company'
-import type { SubscriptionPlanId } from '../../api/subscriptions'
+import { TARGET_PLANS } from '../../content/plans/targetPlans'
+import type { SubscriptionPlanId, SubscriptionPlanOffer } from '../../api/subscriptions'
 
 const ALL_PLANS: SubscriptionPlanId[] = ['start', 'basic', 'pro']
+
+// 서버 카탈로그 응답. 고지 금액은 가격표에서, 실제 청구는 이 값에서 나오므로 둘이 같아야 한다.
+const ALL_OFFERS: SubscriptionPlanOffer[] = [
+  { id: 'start', name: 'Start', allowance: 50, monthly_price: 99_000 },
+  { id: 'basic', name: 'Basic', allowance: 200, monthly_price: 190_000 },
+  { id: 'pro', name: 'Pro', allowance: 1_000, monthly_price: 599_000 },
+]
+const START_ONLY: SubscriptionPlanOffer[] = [ALL_OFFERS[0]!]
 
 // 결제대행 심사는 상품명·제공 내용·금액·제공 기간·자동갱신·해지·환불을 한 화면에서 읽을 수 있어야 한다.
 // 고지 항목은 고른 플랜을 따르므로 플랜마다 상품명·제공 내용·결제 금액이 다르다.
@@ -91,6 +100,65 @@ it('실제 월 플랜 가격과 제공량을 표시한다', () => {
     ).toEqual(['텍스트 변환', '쉬운 말 사전 추천', 'DOCX, HWPX, TEXT 내려받기'])
   }
   expect(screen.getByText(/재변환도 대상 원문 분량만큼 이용량에 포함/)).toBeInTheDocument()
+  // 서버 목록을 모르는 화면이다 — 「판다」도 「안 판다」도 말하지 않는다.
+  expect(screen.queryByText('월 정기결제')).not.toBeInTheDocument()
+  expect(screen.queryByText('결제 준비 중')).not.toBeInTheDocument()
+})
+
+it('서버 카탈로그 픽스처와 가격표가 같은 금액·제공량을 말한다', () => {
+  expect(
+    TARGET_PLANS.map((plan) => ({
+      id: plan.id,
+      allowance: plan.monthlyCredits,
+      monthly_price: plan.monthlyPriceWon,
+    })),
+  ).toEqual(
+    ALL_OFFERS.map((offer) => ({
+      id: offer.id,
+      allowance: offer.allowance,
+      monthly_price: offer.monthly_price,
+    })),
+  )
+})
+
+it('서버 금액이나 제공량이 가격표와 다르면 그 플랜은 결제 준비 중이다', async () => {
+  const user = userEvent.setup()
+  const checkout = vi.fn()
+  render(
+    <TargetPlanCatalog
+      workspaceId="w1"
+      live
+      checkoutEnabled
+      tossEnabled
+      serverPlans={[
+        ALL_OFFERS[0]!,
+        { id: 'basic', name: 'Basic', allowance: 200, monthly_price: 180_000 },
+        { id: 'pro', name: 'Pro', allowance: 900, monthly_price: 599_000 },
+      ]}
+      onCheckout={checkout}
+    />,
+  )
+
+  const catalog = screen.getByRole('list', { name: '월 플랜 선택' })
+  expect(within(catalog).getAllByText('월 정기결제')).toHaveLength(1)
+  expect(within(catalog).getAllByText('결제 준비 중')).toHaveLength(2)
+
+  // 고지 금액(가격표)과 다른 금액이 청구되는 길은 닫는다 — 동의도 받지 않는다.
+  await user.click(screen.getByRole('radio', { name: 'Basic' }))
+  expect(screen.getByRole('button', { name: 'Basic 결제 준비 중' })).toBeDisabled()
+  expect(screen.queryByLabelText(/금액, 제공량, 매월 자동결제/)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('radio', { name: 'Pro' }))
+  expect(screen.getByRole('button', { name: 'Pro 결제 준비 중' })).toBeDisabled()
+  expect(checkout).not.toHaveBeenCalled()
+})
+
+it('서버 목록을 모르면 배지를 그리지 않고 결제도 열지 않는다', () => {
+  render(<TargetPlanCatalog workspaceId="w1" live checkoutEnabled tossEnabled />)
+
+  expect(screen.queryByText('월 정기결제')).not.toBeInTheDocument()
+  expect(screen.queryByText('결제 준비 중')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /정기결제 시작/ })).toBeDisabled()
+  expect(screen.queryByLabelText(/금액, 제공량, 매월 자동결제/)).not.toBeInTheDocument()
 })
 
 it('실결제 환경에서도 세 플랜 카드를 모두 보여준다', () => {
@@ -100,7 +168,7 @@ it('실결제 환경에서도 세 플랜 카드를 모두 보여준다', () => {
       live
       checkoutEnabled
       tossEnabled
-      sellablePlanIds={ALL_PLANS}
+      serverPlans={ALL_OFFERS}
     />,
   )
   for (const name of ['Start', 'Basic', 'Pro']) {
@@ -122,7 +190,7 @@ it.each(ALL_PLANS)(
         live
         checkoutEnabled
         tossEnabled
-        sellablePlanIds={ALL_PLANS}
+        serverPlans={ALL_OFFERS}
       />,
     )
 
@@ -160,7 +228,7 @@ it('고른 플랜의 이름·가격으로 결제 버튼 문구를 적고 그 플
       live
       checkoutEnabled
       tossEnabled
-      sellablePlanIds={ALL_PLANS}
+      serverPlans={ALL_OFFERS}
       onCheckout={checkout}
     />,
   )
@@ -180,7 +248,7 @@ it('플랜 선택을 바꾸면 동의 체크를 푼다', async () => {
       live
       checkoutEnabled
       tossEnabled
-      sellablePlanIds={ALL_PLANS}
+      serverPlans={ALL_OFFERS}
       onCheckout={checkout}
     />,
   )
@@ -203,7 +271,7 @@ it('서버가 팔지 않는 플랜은 결제 준비 중이고 버튼이 막힌�
       live
       checkoutEnabled
       tossEnabled
-      sellablePlanIds={['start']}
+      serverPlans={START_ONLY}
       onCheckout={checkout}
     />,
   )
@@ -219,18 +287,44 @@ it('서버가 팔지 않는 플랜은 결제 준비 중이고 버튼이 막힌�
   expect(checkout).not.toHaveBeenCalled()
 })
 
-it('shows the fixed paid effective date beside live consent', () => {
+it('팔지 않는 플랜을 고르면 결제 동의를 받지 않는다', async () => {
+  const user = userEvent.setup()
   render(
     <TargetPlanCatalog
       workspaceId="w1"
       live
       checkoutEnabled
       tossEnabled
-      sellablePlanIds={ALL_PLANS}
+      serverPlans={START_ONLY}
+    />,
+  )
+
+  expect(screen.getByLabelText(/금액, 제공량, 매월 자동결제/)).toBeInTheDocument()
+  await user.click(screen.getByRole('radio', { name: 'Basic' }))
+  expect(screen.queryByLabelText(/금액, 제공량, 매월 자동결제/)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('radio', { name: 'Start' }))
+  expect(screen.getByLabelText(/금액, 제공량, 매월 자동결제/)).toBeInTheDocument()
+})
+
+// 약관 부칙은 Start 조건을 2026-11-01, Basic·Pro 조건을 2026-12-11부터 적용한다.
+it('유료 서비스 적용일은 고른 플랜의 것을 보여준다', async () => {
+  const user = userEvent.setup()
+  render(
+    <TargetPlanCatalog
+      workspaceId="w1"
+      live
+      checkoutEnabled
+      tossEnabled
+      serverPlans={ALL_OFFERS}
     />,
   )
   expect(screen.getByText('유료 서비스 적용일: 2026년 11월 1일')).toBeInTheDocument()
   expect(screen.getByLabelText(/금액, 제공량, 매월 자동결제/)).toBeInTheDocument()
+
+  await user.click(screen.getByRole('radio', { name: 'Basic' }))
+  expect(screen.getByText('유료 서비스 적용일: 2026년 12월 11일')).toBeInTheDocument()
+  await user.click(screen.getByRole('radio', { name: 'Pro' }))
+  expect(screen.getByText('유료 서비스 적용일: 2026년 12월 11일')).toBeInTheDocument()
 })
 
 // 이용 중인 구독이 있으면 신규 결제 동의·버튼은 혼동을 줄 뿐이라 감춘다.
@@ -250,7 +344,7 @@ it.each(SUBSCRIBED_CASES)(
         workspaceId="w1"
         checkoutEnabled
         tossEnabled
-        sellablePlanIds={ALL_PLANS}
+        serverPlans={ALL_OFFERS}
         activePlanId="basic"
         {...props}
       />,
@@ -278,7 +372,7 @@ it('구독이 없으면 동의 체크박스와 결제 버튼을 그대로 보여
       workspaceId="w1"
       checkoutEnabled
       tossEnabled
-      sellablePlanIds={ALL_PLANS}
+      serverPlans={ALL_OFFERS}
       activePlanId={null}
     />,
   )
@@ -296,7 +390,7 @@ it('구독이 생겼다 사라지면 동의 체크박스가 체크된 상태로 
     workspaceId: 'w1',
     checkoutEnabled: true,
     tossEnabled: true,
-    sellablePlanIds: ALL_PLANS,
+    serverPlans: ALL_OFFERS,
   }
   const { rerender } = render(<TargetPlanCatalog {...props} activePlanId={null} />)
 

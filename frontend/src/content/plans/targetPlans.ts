@@ -18,17 +18,19 @@ export interface TargetPlan {
   pageEquivalent: string
   monthlyPriceWon: number
   monthlyPriceLabel: string
-  features: TargetPlanFeature[]
+  /** 이 플랜의 유료 조건이 시행된 날. 약관 부칙과 같은 값이다. */
+  paidServiceStart: string
+  features: readonly TargetPlanFeature[]
 }
 
 /** 세 플랜의 기능은 같다 — 제공량과 가격만 다르다. */
-export const COMMON_PLAN_FEATURES: TargetPlanFeature[] = [
+export const COMMON_PLAN_FEATURES: readonly TargetPlanFeature[] = [
   { label: '텍스트 변환' },
   { label: '쉬운 말 사전 추천' },
   { label: 'DOCX, HWPX, TEXT 내려받기' },
 ]
 
-export const TARGET_PLANS: TargetPlan[] = [
+export const TARGET_PLANS: readonly TargetPlan[] = [
   {
     id: 'start',
     name: 'Start',
@@ -38,6 +40,7 @@ export const TARGET_PLANS: TargetPlan[] = [
     pageEquivalent: '약 25페이지 상당',
     monthlyPriceWon: 99_000,
     monthlyPriceLabel: '99,000원',
+    paidServiceStart: '2026년 11월 1일',
     features: COMMON_PLAN_FEATURES,
   },
   {
@@ -49,6 +52,7 @@ export const TARGET_PLANS: TargetPlan[] = [
     pageEquivalent: '약 100페이지 상당',
     monthlyPriceWon: 190_000,
     monthlyPriceLabel: '190,000원',
+    paidServiceStart: '2026년 12월 11일',
     features: COMMON_PLAN_FEATURES,
   },
   {
@@ -60,14 +64,7 @@ export const TARGET_PLANS: TargetPlan[] = [
     pageEquivalent: '약 500페이지 상당',
     monthlyPriceWon: 599_000,
     monthlyPriceLabel: '599,000원',
+    paidServiceStart: '2026년 12월 11일',
     features: COMMON_PLAN_FEATURES,
   },
 ]
-
-/**
- * 결제 화면 고지의 판. 고지 항목(상품명·제공 내용·결제 금액)이 플랜마다 다르므로 판도
- * 플랜별이다. 서버는 실결제 신규 구매에서 요청한 플랜의 판만 받는다.
- */
-export function monthlyConsentVersion(planId: SubscriptionPlanId): string {
-  return `${planId}-monthly-v1`
-}

@@ -50,6 +50,16 @@ it('removes the old test catalog and shows the selectable target plans', async (
   expect(within(catalog).getByText(/월 50크레딧/)).toBeInTheDocument()
   expect(within(catalog).getByText(/월 200크레딧/)).toBeInTheDocument()
 })
+it('구독 정보를 받기 전에는 판매 여부를 말하지 않는다', () => {
+  vi.mocked(getSubscription).mockReturnValue(new Promise(() => {}))
+  render(<SubscriptionCard workspaceId="w1" />)
+
+  expect(screen.getByRole('status')).toHaveTextContent('구독 정보를 불러오는 중입니다')
+  expect(screen.getByRole('list', { name: '월 플랜 선택' })).toBeInTheDocument()
+  expect(screen.queryByText('월 정기결제')).not.toBeInTheDocument()
+  expect(screen.queryByText('결제 준비 중')).not.toBeInTheDocument()
+})
+
 it('서버가 Start만 팔면 Basic·Pro는 결제 준비 중이고 결제를 시작하지 않는다', async () => {
   const user = userEvent.setup()
   render(<SubscriptionCard workspaceId="w1" />)

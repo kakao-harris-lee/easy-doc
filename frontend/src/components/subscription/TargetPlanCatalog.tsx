@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import type { SubscriptionPlanOffer } from '../../api/subscriptions'
+import { serverSellsPlan } from '../../billing/plans'
 import { TARGET_PLANS, type TargetPlan } from '../../content/plans/targetPlans'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -7,9 +9,10 @@ import { formatCredits } from '../../lib/credits'
 import { COMPANY_INFO } from '../../config/company'
 
 // Start·Basic·Pro 세 플랜을 모두 판다. 카드는 결제 환경과 무관하게 세 개를 보이고, 실제로
-// 결제할 수 있는 플랜은 서버 응답 `plans`(= `sellablePlanIds`)가 정한다 — 그래서 이 화면은
-// 세 플랜을 파는 서버와 Start 하나만 파는 서버 모두와 맞는다. 고지 항목도 고른 플랜의
-// 가격표를 읽는다.
+// 결제할 수 있는 플랜은 서버 카탈로그(`serverPlans`)가 가격표와 같은 금액·제공량으로 파는
+// 플랜뿐이다 — 그래서 이 화면은 세 플랜을 파는 서버와 Start 하나만 파는 서버 모두와 맞는다.
+// 서버 카탈로그를 아직 모르면 배지를 달지 않는다: 「모른다」와 「안 판다」는 다른 말이다.
+// 고지 항목과 적용일도 고른 플랜의 가격표를 읽는다.
 
 // 환불 신청 창구는 회사 정보 구성값 한 곳에서 읽는다. 전화번호는 미확정이면 `null`이라 빼고 적는다.
 const REFUND_CONTACT =
@@ -27,8 +30,11 @@ interface TargetPlanCatalogProps {
   pending?: boolean
   busy?: boolean
   activePlanId?: string | null
-  /** 서버가 파는 플랜 id 목록(`GET …/subscription`의 `plans`). 없는 플랜은 「결제 준비 중」이다. */
-  sellablePlanIds?: readonly string[]
+  /**
+   * 서버 카탈로그(`GET …/subscription`의 `plans`). 목록에 없거나 금액·제공량이 가격표와
+   * 다른 플랜은 「결제 준비 중」이다. 아직 조회하지 않았으면 넘기지 않는다(`undefined`).
+   */
+  serverPlans?: readonly SubscriptionPlanOffer[]
   className?: string
   onCheckout?: (planId: TargetPlan['id'], simulateFailure: boolean) => void
 }
@@ -41,7 +47,7 @@ export function TargetPlanCatalog({
   pending = false,
   busy = false,
   activePlanId = null,
-  sellablePlanIds = [],
+  serverPlans,
   className = '',
   onCheckout,
 }: TargetPlanCatalogProps) {
@@ -56,17 +62,19 @@ export function TargetPlanCatalog({
     setConsentedPlanId(activePlanId)
     setConsent(false)
   }
-  const sellable = sellablePlanIds.includes(selectedPlan.id)
+  // `null`은 서버 카탈로그를 아직 모른다는 뜻이다 — 결제는 열지 않고 배지도 달지 않는다.
+  const sellable = serverSellsPlan(serverPlans, selectedPlan.id)
   const canCheckout =
-    sellable &&
+    sellable === true &&
     workspaceId !== null &&
     checkoutEnabled &&
     !subscribed &&
     !pending &&
     (!(live || tossEnabled) || consent)
-  const buttonLabel = sellable
-    ? `${selectedPlan.name} 월 ${selectedPlan.monthlyPriceLabel} 정기결제 시작`
-    : `${selectedPlan.name} 결제 준비 중`
+  const buttonLabel =
+    sellable === false
+      ? `${selectedPlan.name} 결제 준비 중`
+      : `${selectedPlan.name} 월 ${selectedPlan.monthlyPriceLabel} 정기결제 시작`
 
   return (
     <section
@@ -104,9 +112,10 @@ export function TargetPlanCatalog({
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2 font-medium">
                     {plan.name}
-                    {sellablePlanIds.includes(plan.id) ? (
+                    {serverSellsPlan(serverPlans, plan.id) === true && (
                       <Badge tone="success">월 정기결제</Badge>
-                    ) : (
+                    )}
+                    {serverSellsPlan(serverPlans, plan.id) === false && (
                       <Badge tone="neutral">결제 준비 중</Badge>
                     )}
                     {active && <Badge tone="info">이용 중</Badge>}
@@ -164,8 +173,8 @@ export function TargetPlanCatalog({
             이용 기간 중에는 플랜을 바꿀 수 없습니다. 다른 플랜은 구독 갱신을 중단하고 이용 기간이
             끝난 뒤 결제할 수 있습니다.
           </p>
-          {live && <p>유료 서비스 적용일: 2026년 11월 1일</p>}
-          {checkoutEnabled && !subscribed && (live || tossEnabled) && (
+          {live && <p>유료 서비스 적용일: {selectedPlan.paidServiceStart}</p>}
+          {checkoutEnabled && !subscribed && sellable === true && (live || tossEnabled) && (
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
