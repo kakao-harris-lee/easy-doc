@@ -32,7 +32,7 @@ object LegalSnapshot {
     val TERMS_VERSION: String = TERMS_VERSIONS.last()
 
     /** 게시한 개인정보처리방침 버전을 게시 순서대로 적은 이력. 각 항목은 그날 자정부터 시행한다. */
-    val PRIVACY_VERSIONS: List<String> = listOf("2026-11-01", "2026-11-10")
+    val PRIVACY_VERSIONS: List<String> = listOf("2026-11-01", "2026-11-10", "2026-12-11")
 
     /** `legal/privacy-<PRIVACY_VERSION>.md` 의 현재 버전. 방침 개정은 유료 시행일을 옮기지 않는다. */
     val PRIVACY_VERSION: String = PRIVACY_VERSIONS.last()

@@ -203,9 +203,9 @@ class JdbcRetainedTransactionRepositoryTest {
         val archivedConsent = repository.find(UUID.nameUUIDFromBytes("consent:$session".toByteArray()))!!
         assertThat(archivedConsent.summary.manualReview).isFalse()
         val payload = ObjectMapper().readTree(archivedConsent.payloadJson)
-        assertThat(payload["privacy_version"].asString()).isEqualTo("privacy-${LegalSnapshot.PRIVACY_VERSION}")
+        assertThat(payload["privacy_version"].asString()).isEqualTo("privacy-2026-11-10")
         assertThat(payload["privacy_snapshot"].asString())
-            .isEqualTo(legalResource("legal/privacy-${LegalSnapshot.PRIVACY_VERSION}.md"))
+            .isEqualTo(legalResource("legal/privacy-2026-11-10.md"))
     }
 
     @Test
