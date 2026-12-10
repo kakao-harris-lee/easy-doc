@@ -126,6 +126,64 @@ class TossBillingPlanSelectionTest {
         assertThat(f.current?.planId).isEqualTo("basic")
         assertThat(f.current?.allowance).isEqualTo(200)
         assertThat(f.current?.monthlyPrice).isEqualTo(190_000)
+        assertThat(f.paidAllowance).isEqualByComparingTo("200")
+    }
+
+    /**
+     * 갱신은 **그 구독 행의 조건**으로 지급한다. 카탈로그의 제공량이 뒤에 바뀌어도 기존 구독자는
+     * 자기가 산 조건을 그대로 받아야 한다 — 가격 문서는 Pro 제공량을 30일 운영 뒤 다시 정하기로
+     * 했으므로 실제로 일어날 일이다. 금액도 같은 행에서 온다.
+     */
+    @Test
+    fun `renewal grants the allowance stored on the subscription row not the catalog`() {
+        val f = live()
+        f.current =
+            Subscription(
+                f.workspace,
+                f.owner,
+                "basic",
+                180,
+                190_000,
+                "active",
+                f.now.minusSeconds(1),
+                PaymentEnvironments.TOSS_LIVE,
+            )
+
+        f.service.runDue()
+        val renewal =
+            f.store.orders.values
+                .single()
+        assertThat(renewal.amount).isEqualTo(190_000)
+        f.gateway.payment = approved(renewal.id, 190_000, f.now)
+        f.service.process(renewal.id)
+
+        assertThat(f.paidAllowance).isEqualByComparingTo("180")
+        assertThat(f.current?.allowance).isEqualTo(180)
+        assertThat(f.current?.planId).isEqualTo("basic")
+    }
+
+    /** 신규 구매는 카탈로그 값이다 — 옛 조건으로 끝난 구독이 남아 있어도 다시 사면 지금 조건이다. */
+    @Test
+    fun `buying the same plan again after the period ended grants the catalog allowance`() {
+        val f = live()
+        f.current =
+            Subscription(
+                f.workspace,
+                f.owner,
+                "basic",
+                180,
+                190_000,
+                "expired",
+                f.now,
+                PaymentEnvironments.TOSS_LIVE,
+            )
+        val order = basicOrder(f)
+        f.gateway.payment = approved(order.id, 190_000, f.now)
+
+        f.service.process(order.id)
+
+        assertThat(f.paidAllowance).isEqualByComparingTo("200")
+        assertThat(f.current?.allowance).isEqualTo(200)
     }
 
     /** 플랜을 바꾸는 길은 하나다 — 갱신을 중단하고 이용 기간이 끝난 뒤 새로 결제한다. */

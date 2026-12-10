@@ -753,14 +753,24 @@ class TossBillingService(
         owner: UUID,
     ) {
         val selected = plan(original.planId)
+        val existing = subscriptions.find(original.workspaceId)
+        // 갱신은 **그 구독 행의 제공량**으로 지급한다 — 카탈로그 값이 뒤에 바뀌어도 기존 구독자는
+        // 자기가 산 조건을 그대로 받는다. 금액도 같은 행에서 온 주문 금액이다. 신규 구매는 지금
+        // 카탈로그의 값이며, 행이 없거나 플랜이 다르면 비교할 조건이 없으므로 카탈로그로 떨어진다.
+        val granted =
+            if (original.kind == "renewal" && existing?.planId == selected.id) {
+                existing.allowance
+            } else {
+                selected.allowance
+            }
         val subscription =
             Subscription(
                 original.workspaceId,
                 owner,
                 selected.id,
-                selected.allowance,
+                granted,
                 original.amount,
-                if (subscriptions.find(original.workspaceId)?.status == "canceling" ||
+                if (existing?.status == "canceling" ||
                     store.session(original.workspaceId)?.state == "cancel_requested"
                 ) {
                     "canceling"
@@ -774,7 +784,7 @@ class TossBillingService(
         credits.setPaidAllowance(
             subscription.workspaceId,
             owner,
-            selected.allowance,
+            subscription.allowance,
             subscription.cycleEndsAt,
             CreditReason.PLAN_MONTHLY,
             "Toss subscription",

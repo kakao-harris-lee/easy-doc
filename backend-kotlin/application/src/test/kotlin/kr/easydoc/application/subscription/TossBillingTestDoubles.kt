@@ -81,9 +81,25 @@ internal class TossBillingFixture(
 
             override fun due(now: Instant): List<Subscription> = listOfNotNull(current)
         }
+
+    /** 마지막으로 지급된 유료 제공량. 갱신이 구독 행의 제공량을 쓰는지 재려면 횟수가 아니라 값을 봐야 한다. */
+    var paidAllowance: java.math.BigDecimal? = null
     private val accounts =
         object : CreditAccountRepository by NoopCreditAccountRepository {
             override fun ownerOf(workspaceId: UUID): UUID = owner
+
+            override fun setPaidAllowance(
+                workspaceId: UUID,
+                ownerUserId: UUID,
+                allowance: java.math.BigDecimal,
+                cycleEndsAt: Instant,
+                reason: kr.easydoc.core.credit.CreditReason,
+                note: String?,
+                paymentId: UUID,
+            ): java.math.BigDecimal {
+                paidAllowance = allowance
+                return allowance
+            }
         }
     val credits = CreditAccountService(accounts, enforced = false)
     val users =
