@@ -7,10 +7,12 @@ import kr.easydoc.application.credit.CreditAccountService
 import kr.easydoc.application.credit.NoopCreditAccountRepository
 import kr.easydoc.application.notification.OperatorNotifications
 import kr.easydoc.application.notification.RecordingOperatorNotifications
+import kr.easydoc.core.credit.CreditReason
 import kr.easydoc.core.security.Secret
 import kr.easydoc.core.user.PasswordHash
 import kr.easydoc.core.user.StoredUser
 import kr.easydoc.core.user.User
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -83,7 +85,7 @@ internal class TossBillingFixture(
         }
 
     /** 마지막으로 지급된 유료 제공량. 갱신이 구독 행의 제공량을 쓰는지 재려면 횟수가 아니라 값을 봐야 한다. */
-    var paidAllowance: java.math.BigDecimal? = null
+    var paidAllowance: BigDecimal? = null
     private val accounts =
         object : CreditAccountRepository by NoopCreditAccountRepository {
             override fun ownerOf(workspaceId: UUID): UUID = owner
@@ -91,12 +93,12 @@ internal class TossBillingFixture(
             override fun setPaidAllowance(
                 workspaceId: UUID,
                 ownerUserId: UUID,
-                allowance: java.math.BigDecimal,
+                allowance: BigDecimal,
                 cycleEndsAt: Instant,
-                reason: kr.easydoc.core.credit.CreditReason,
+                reason: CreditReason,
                 note: String?,
                 paymentId: UUID,
-            ): java.math.BigDecimal {
+            ): BigDecimal {
                 paidAllowance = allowance
                 return allowance
             }
