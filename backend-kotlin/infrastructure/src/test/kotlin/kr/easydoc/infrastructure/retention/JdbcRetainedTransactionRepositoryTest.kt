@@ -16,15 +16,28 @@ import java.util.UUID
 
 class JdbcRetainedTransactionRepositoryTest {
     @Test
-    fun `current legal resources contain the published Start conditions`() {
+    fun `current legal resources contain the published conditions of all three plans`() {
         val terms = legalResource("legal/terms-${LegalSnapshot.TERMS_VERSION}.md")
         assertThat(terms).contains(
             "terms-${LegalSnapshot.TERMS_VERSION}",
             "검토일: ${LegalSnapshot.TERMS_VERSION}",
-            "시행일: 2026년 11월 17일",
+            "시행일: 2026년 12월 11일",
             "2026년 11월 1일",
         )
-        assertThat(terms).contains("월 99,000원", "50크레딧", "start-monthly-v1")
+        // 세 플랜의 가격·제공량과 플랜별 동의 판이 모두 공개된 문안에 있어야 한다.
+        assertThat(terms).contains(
+            "월 99,000원에 50크레딧",
+            "월 190,000원에 200크레딧",
+            "월 599,000원에 1,000크레딧",
+            "start-monthly-v1",
+            "basic-monthly-v1",
+            "pro-monthly-v1",
+        )
+        // 플랜을 바꾸는 길은 하나뿐이라는 것이 문안에 적혀 있어야 한다.
+        assertThat(terms).contains(
+            "이용 기간 중에는 다른 플랜으로 바꿀 수 없으며",
+            "연간 계약, 일할 계산, 이용 기간 중 플랜 변경은 제공하지 않습니다",
+        )
         // 개정의 알맹이 — 「고객 지원이 판단한다」가 아니라 기준이 문서에 적혀 있어야 한다.
         assertThat(terms).contains(
             "해지(갱신 중단)",
@@ -34,8 +47,11 @@ class JdbcRetainedTransactionRepositoryTest {
             "10원 미만은 버립니다",
             "3영업일 이내",
             "환불 시점에 남아 있는 크레딧은 회수하고 구독은 해지됩니다",
-            "이 약관(terms-2026-11-17)은 2026년 11월 17일부터 시행합니다",
+            "이 약관(terms-2026-12-11)은 2026년 12월 11일부터 시행합니다",
         )
+        // 부분 환불은 플랜마다 다른 「그 결제로 지급된 크레딧」으로 나눈다 — 50 을 박아 두지 않는다.
+        assertThat(terms).contains("사용하지 않은 크레딧 ÷ 그 결제로 지급된 크레딧")
+        assertThat(terms).doesNotContain("지급 크레딧 50")
 
         val privacy = legalResource("legal/privacy-${LegalSnapshot.PRIVACY_VERSION}.md")
         assertThat(privacy).contains(
@@ -107,6 +123,35 @@ class JdbcRetainedTransactionRepositoryTest {
         assertThat(complete(at = null)).isFalse()
         assertThat(complete(at = LegalSnapshot.EFFECTIVE_AT.minusSeconds(1))).isFalse()
         assertThat(complete(at = LegalSnapshot.EFFECTIVE_AT)).isTrue()
+    }
+
+    /**
+     * 동의 판이 플랜마다 생긴 뒤의 규칙 — 그 판을 **처음 정한 약관보다 앞선** 동의는 완전한
+     * 증거가 아니다. `basic-monthly-v1` 을 정한 것은 `terms-2026-12-11` 이므로 그 전의 Basic
+     * 동의는 아직 Basic 조건이 적혀 있지 않은 본문을 가리킨다.
+     *
+     * Start 의 기존 판정은 하나도 바뀌지 않는다 — 첫 약관이 그 판을 정했으므로 유료 시행 시각
+     * 이후의 모든 Start 동의가 그대로 완전한 증거다.
+     */
+    @Test
+    fun `a plan consent version before the terms that defined it is quarantined`() {
+        val basicEffective = Instant.parse("2026-12-11T00:00:00+09:00")
+
+        fun complete(
+            consentVersion: String?,
+            at: Instant,
+        ) = consentEvidenceIsComplete(true, consentVersion, at, "약관 본문", "방침 본문")
+
+        listOf("basic-monthly-v1", "pro-monthly-v1").forEach { version ->
+            assertThat(complete(version, basicEffective)).describedAs(version).isTrue()
+            assertThat(complete(version, basicEffective.minusSeconds(1))).describedAs(version).isFalse()
+            assertThat(complete(version, LegalSnapshot.EFFECTIVE_AT)).describedAs(version).isFalse()
+        }
+
+        assertThat(complete("start-monthly-v1", LegalSnapshot.EFFECTIVE_AT)).isTrue()
+        assertThat(complete("start-monthly-v1", basicEffective.minusSeconds(1))).isTrue()
+        assertThat(complete("start-monthly-v1", basicEffective)).isTrue()
+        assertThat(complete("enterprise-monthly-v1", basicEffective)).isFalse()
     }
 
     @Test

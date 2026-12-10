@@ -15,6 +15,7 @@ import kr.easydoc.application.subscription.BillingOrder
 import kr.easydoc.application.subscription.BillingSession
 import kr.easydoc.application.subscription.LegalSnapshot
 import kr.easydoc.application.subscription.PaymentEnvironments
+import kr.easydoc.application.subscription.PlanConsentVersions
 import kr.easydoc.application.subscription.TossPayment
 import kr.easydoc.core.crypto.EncryptedContent
 import kr.easydoc.core.crypto.EncryptedField
@@ -584,11 +585,11 @@ class JdbcRetainedTransactionRepository(
             return
         }
         val occurredAt = session.consentAt
-        // start-monthly-v1 is the only version for which the current published snapshot is
-        // explicitly supplied by successful checkout. Historical backfills retain only the
-        // version/time and stay quarantined until evidence is reviewed.
-        // 동의 버전은 결제 화면 **체크박스 문구**의 판이고 약관 버전은 문서의 판이다 — 약관을
-        // 고쳐도 동의받은 문구가 그대로면 start-monthly-v1 을 올리지 않는다.
+        // Only a successful checkout supplies the published snapshot explicitly. Historical
+        // backfills retain only the version/time and stay quarantined until evidence is reviewed.
+        // 동의 버전은 결제 화면 **고지와 체크박스 문구**의 판이고 약관 버전은 문서의 판이다 —
+        // 약관을 고쳐도 동의받은 문구가 그대로면 플랜의 동의 판을 올리지 않는다. 다만 그 판을
+        // 처음 정한 약관보다 앞선 동의는 완전한 증거가 아니다(`consentVersionWasInForce`).
         // 약관·방침 스냅샷은 모두 동의 **시점에 시행 중이던** 판이다. 지금 판을 박으면 과거의
         // 동의가 보지도 못한 약관·방침에 동의한 것처럼 기록된다. 본문을 먼저 읽어 두고 그 결과까지
         // 조건에 넣는다 — 판은 골랐는데 리소스가 빠지면 null 을 완전한 증거처럼 남기는 대신 격리한다.
@@ -1062,17 +1063,15 @@ class JdbcRetainedTransactionRepository(
     }
 }
 
-/** 결제 화면 동의 체크박스 문구의 현재 판. 문구가 바뀔 때만 올린다 — 약관 개정은 이것을 올리지 않는다. */
-internal const val CURRENT_CONSENT_VERSION = "start-monthly-v1"
-
 /**
  * 동의 증거를 「완전한 증거」로 보존해도 되는가. 아니면 수동 검토로 격리한다.
  *
  * 다섯 조건이 모두 서야 한다 — 성공한 결제가 공급한 동의여야 하고([snapshotEligible]), 동의 문구가
- * 지금 게시된 판이어야 하며([consentVersion]), 동의 시각이 있고 유료 시행 시각 이후여야 하고,
- * 그 시점의 약관·방침 본문을 실제로 읽어 왔어야 한다. 버전은 골랐는데 리소스가 빠진 경우까지
- * 조건에 넣는 이유는, 빈 본문을 완전한 증거처럼 남기면 나중에 「무엇에 동의받았는가」를 그 행으로
- * 입증할 수 없기 때문이다. 격리는 증거를 지어내지 않고 사람이 보게 남기는 쪽이다.
+ * 게시된 판이고 그 판이 동의 시각에 이미 시행 중이었어야 하며([consentVersionWasInForce]), 동의
+ * 시각이 있고 유료 시행 시각 이후여야 하고, 그 시점의 약관·방침 본문을 실제로 읽어 왔어야 한다.
+ * 버전은 골랐는데 리소스가 빠진 경우까지 조건에 넣는 이유는, 빈 본문을 완전한 증거처럼 남기면
+ * 나중에 「무엇에 동의받았는가」를 그 행으로 입증할 수 없기 때문이다. 격리는 증거를 지어내지 않고
+ * 사람이 보게 남기는 쪽이다.
  */
 internal fun consentEvidenceIsComplete(
     snapshotEligible: Boolean,
@@ -1082,8 +1081,27 @@ internal fun consentEvidenceIsComplete(
     privacySnapshot: String?,
 ): Boolean =
     snapshotEligible &&
-        consentVersion == CURRENT_CONSENT_VERSION &&
         consentAt != null &&
         !consentAt.isBefore(LegalSnapshot.EFFECTIVE_AT) &&
+        consentVersionWasInForce(consentVersion, consentAt) &&
         termsSnapshot != null &&
         privacySnapshot != null
+
+/**
+ * 동의 시각에 시행 중이던 약관이 그 동의 판을 **이미 정한** 판이거나 그 뒤의 판인가.
+ *
+ * 판을 플랜마다 두면서 「게시된 판이면 완전한 증거」로는 모자라게 됐다 — `basic-monthly-v1` 은
+ * 2026-12-11 약관이 처음 정했으므로, 그 전의 약관 아래에서 받은 Basic 동의는 아직 그 조건이
+ * 적혀 있지 않은 본문을 가리킨다. 그런 행은 증거를 지어내지 않고 격리한다. 두 판의 순서는
+ * [LegalSnapshot.TERMS_VERSIONS] 의 시행 순서로 재므로, 이력에 없는 판은 비교할 수 없어 거짓이다.
+ */
+private fun consentVersionWasInForce(
+    consentVersion: String?,
+    consentAt: Instant,
+): Boolean {
+    val defining = consentVersion?.let(PlanConsentVersions::definedBy) ?: return false
+    val inForce = LegalSnapshot.termsVersionAt(consentAt) ?: return false
+    val definingOrder = LegalSnapshot.TERMS_VERSIONS.indexOf(defining)
+    val inForceOrder = LegalSnapshot.TERMS_VERSIONS.indexOf(inForce)
+    return definingOrder >= 0 && inForceOrder >= definingOrder
+}
