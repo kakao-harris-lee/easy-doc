@@ -41,7 +41,7 @@ openapi: 3.1.0
 
 info:
   title: Easy-Read AI API
-  version: "2.54.0"
+  version: "2.55.0"
   x-baselined-at: "2026-08-12"       # 초판 기준선을 뜬 날 (동결일이 아니다)
   x-rebased-at: "2026-08-12"         # 계약의 성격을 "개선 대상"으로 다시 정의한 날
   x-source-runtime: "Python 3.12 / FastAPI (app/main.py) — 과거 참고 구현이었고 2026-08-24 저장소에서 제거됨(git 태그 pre-python-removal-20260824). 기준선 출처였을 뿐 정답이 아니었다"
@@ -7787,9 +7787,9 @@ components:
       additionalProperties: false
       required: [plan_id]
       properties:
-        plan_id: { type: string, enum: [start] }
+        plan_id: { type: string, enum: [start, basic, pro] }
         purpose: { type: string, enum: [purchase, replace_card], default: purchase }
-        consent_version: { type: [string, 'null'], description: '실결제 신규 구매 시 start-monthly-v1 동의 필요' }
+        consent_version: { type: [string, 'null'], description: "실결제 신규 구매 시 요청한 플랜의 동의 판('<plan_id>-monthly-v1') 필요" }
     TossCompleteRequest:
       type: object
       additionalProperties: false
@@ -7908,7 +7908,7 @@ components:
       additionalProperties: false
       required: [plan_id, order_id]
       properties:
-        plan_id: { type: string, enum: [start] }
+        plan_id: { type: string, enum: [start, basic, pro] }
         order_id: { type: string, format: uuid }
         simulate_failure: { type: [boolean, 'null'], default: false }
     SubscriptionPlan:
@@ -7918,7 +7918,7 @@ components:
         id: { type: string }
         name: { type: string }
         allowance: { type: number, multipleOf: 0.1 }
-        monthly_price: { type: integer, description: Start 월 결제 금액(원). 테스트 모드에서는 실제 청구되지 않는다. }
+        monthly_price: { type: integer, description: 그 플랜의 월 결제 금액(원). 테스트 모드에서는 실제 청구되지 않는다. }
     SubscriptionState:
       type: object
       required: [plan_id, allowance, monthly_price, status, cycle_ends_at]
@@ -11756,6 +11756,19 @@ components:
 # 변경 이력
 # =============================================================================
 x-changelog:
+  - version: "2.55.0"
+    date: "2026-12-10"
+    revision: "SELL-ALL-THREE-PLANS"
+    author: claude
+    change: |
+      plan_id 를 세 플랜(start·basic·pro)으로 넓힌다. 실결제 신규 구매의 consent_version 은
+      요청한 플랜의 동의 판('<plan_id>-monthly-v1')이어야 한다.
+    ground: "G2: docs/plans/2026-12-10-open-all-plans.md 및 운영자 결정(2026-12-10)."
+    compatibility: |
+      enum 을 넓히는 추가형 변경이다. 기존 start 요청은 그대로 유효하고, 서버가 파는 플랜의
+      정본은 SubscriptionPlanCatalog 다(V52 가 workspace_subscriptions 의 CHECK 를 함께 넓힌다).
+      실결제 신규 구매에서 다른 플랜의 동의 판을 보내면 400 으로 거절된다.
+      SubscriptionReachTest, TossBillingPlanSelectionTest 및 프런트 결제 화면 테스트 대상이다.
   - version: "2.54.0"
     date: "2026-10-11"
     revision: "LIVE-RELEASE-READINESS"
