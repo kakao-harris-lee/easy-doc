@@ -22,6 +22,7 @@ class V52SellBasicAndProPlansMigrationTest {
     @Test
     fun `workspace subscriptions accept every catalog plan and reject anything else`() {
         val database = PostgresTestSupport.createEmptyDatabase("v52_plan_id_check")
+        migrate(database)
         val workspace = seedWorkspace(database)
 
         SubscriptionPlanCatalog.all().forEach { plan ->
@@ -60,13 +61,16 @@ class V52SellBasicAndProPlansMigrationTest {
         )
     }
 
-    private fun seedWorkspace(database: DatabaseHandle): UUID {
+    private fun migrate(database: DatabaseHandle) {
         Flyway
             .configure()
             .dataSource(database.jdbcUrl, database.username, database.password)
             .locations("classpath:db/migration")
             .load()
             .migrate()
+    }
+
+    private fun seedWorkspace(database: DatabaseHandle): UUID {
         val user = UUID.randomUUID()
         val workspace = UUID.randomUUID()
         database.execute("INSERT INTO users(id,email,password_hash) VALUES ('$user','v52@example.test','test')")

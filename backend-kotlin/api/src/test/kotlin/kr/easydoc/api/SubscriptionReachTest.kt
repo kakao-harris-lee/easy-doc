@@ -1,5 +1,7 @@
 package kr.easydoc.api
 
+import kr.easydoc.api.support.ContractSpec
+import kr.easydoc.application.subscription.SubscriptionPlanCatalog
 import kr.easydoc.infrastructure.DatabaseHandle
 import kr.easydoc.infrastructure.PostgresTestSupport
 import org.assertj.core.api.Assertions.assertThat
@@ -102,13 +104,15 @@ class SubscriptionReachTest {
     @Test
     fun `every sold plan is reachable through test checkout and unknown ids stay rejected`() {
         assertThat(
-            kr.easydoc.api.support.ContractSpec
-                .strings("components", "schemas", "SubscriptionCheckoutRequest", "properties", "plan_id", "enum"),
-        ).containsExactlyElementsOf(
-            kr.easydoc.application.subscription.SubscriptionPlanCatalog
-                .all()
-                .map { it.id },
-        )
+            ContractSpec.strings(
+                "components",
+                "schemas",
+                "SubscriptionCheckoutRequest",
+                "properties",
+                "plan_id",
+                "enum",
+            ),
+        ).containsExactlyElementsOf(SubscriptionPlanCatalog.all().map { it.id })
 
         listOf("basic" to 200, "pro" to 1000).forEach { (plan, allowance) ->
             val token = account()
@@ -177,7 +181,7 @@ class SubscriptionReachTest {
     @Test
     fun `checkout without phone verification is blocked with a contract-declared 403`() {
         assertThat(
-            kr.easydoc.api.support.ContractSpec.responseStatuses(
+            ContractSpec.responseStatuses(
                 "/workspaces/{workspace_id}/subscription/checkout",
                 "post",
             ),
