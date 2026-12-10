@@ -174,7 +174,7 @@ class TossBillingPlanSelectionTest {
     /** `past_due` 는 카드가 아직 연결돼 있어 신규 구매가 아니라 카드 변경으로 풀어야 한다. */
     @Test
     fun `a past due subscription points at card replacement rather than a new purchase`() {
-        val f = TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE)
+        val f = TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE, now = ALL_PLANS_IN_FORCE)
         f.store.orders.clear()
         f.current =
             Subscription(
@@ -197,7 +197,7 @@ class TossBillingPlanSelectionTest {
     /** 카드 변경은 이용 중인 그 플랜의 것만 가능하다 — 다른 플랜의 카드 변경은 바꿀 구독이 없다. */
     @Test
     fun `card replacement for another plan has no subscription to replace`() {
-        val f = TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE)
+        val f = TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE, now = ALL_PLANS_IN_FORCE)
         f.store.orders.clear()
         f.current =
             Subscription(
@@ -217,9 +217,15 @@ class TossBillingPlanSelectionTest {
             .hasMessage("카드를 변경할 구독이 없습니다")
     }
 
-    /** 구매 전 상태 — 주문도 세션도 없는 실결제 작업 공간. */
+    /**
+     * 구매 전 상태 — 주문도 세션도 없는 실결제 작업 공간.
+     *
+     * 시계는 세 플랜의 조건이 모두 시행 중인 시각이다. 약관 시행 전에는 그 플랜을 팔 수 없고,
+     * 그 관문 자체는 [TossBillingPlanSaleGateTest] 가 잰다 — 여기서는 팔 수 있는 상태의 플랜
+     * 선택 규칙만 본다.
+     */
     private fun live(): TossBillingFixture =
-        TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE).also {
+        TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE, now = ALL_PLANS_IN_FORCE).also {
             it.store.orders.clear()
             it.store.currentSession = null
         }
@@ -243,4 +249,9 @@ class TossBillingPlanSelectionTest {
         amount: Int,
         at: Instant,
     ): TossPayment = TossPayment(Secret("payment"), order, "DONE", amount, amount, Secret("receipt"), at)
+
+    private companion object {
+        /** Basic·Pro 의 조건을 정한 `terms-2026-12-11` 의 시행 시각. */
+        val ALL_PLANS_IN_FORCE: Instant = Instant.parse("2026-12-11T00:00:00+09:00")
+    }
 }

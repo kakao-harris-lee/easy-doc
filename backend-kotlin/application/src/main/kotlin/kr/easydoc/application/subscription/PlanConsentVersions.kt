@@ -1,5 +1,7 @@
 package kr.easydoc.application.subscription
 
+import java.time.Instant
+
 /**
  * 결제 화면 동의 판 — 체크박스 문구와 그 위 고지 항목의 판.
  *
@@ -24,9 +26,32 @@ object PlanConsentVersions {
             "pro-monthly-v1" to "2026-12-11",
         )
 
-    /** [planId] 의 동의 판. 카탈로그에 없는 id 의 판은 약관이 정한 적이 없어 [definedBy] 가 `null` 이다. */
+    /** [planId] 의 동의 판. 카탈로그에 없는 id 의 판은 약관이 정한 적이 없어 [inForceAt] 가 거짓이다. */
     fun of(planId: String): String = "$planId-monthly-v1"
+
+    /**
+     * [at] 에 시행 중이던 약관이 [consentVersion] 을 **이미 정한** 판이거나 그 뒤의 판인가.
+     *
+     * 두 곳이 이 한 함수를 본다 — 보존 증빙은 그 시각의 약관 본문으로 「무엇에 동의받았는가」를
+     * 입증할 수 있을 때만 완전한 증거로 보고, 실결제 구매 관문은 그 플랜의 조건을 정한 약관이
+     * 시행된 뒤에만 그 플랜을 판다. 판정이 두 벌로 갈라지면 아직 조건이 게시되지 않은 플랜을
+     * 팔아 놓고 그 동의를 시스템이 스스로 격리하는 상태가 된다.
+     *
+     * 순서는 [LegalSnapshot.TERMS_VERSIONS] 의 시행 순서로 재므로 문자열 비교에 의존하지 않는다 —
+     * 이력에 없는 판은 비교할 수 없어 거짓이다(첫 약관 시행 전의 동의가 그 자리에 떨어진다).
+     */
+    fun inForceAt(
+        consentVersion: String?,
+        at: Instant,
+    ): Boolean {
+        val defining = termsOrder(consentVersion?.let(::definedBy))
+        val inForce = termsOrder(LegalSnapshot.termsVersionAt(at))
+        return defining >= 0 && inForce >= defining
+    }
 
     /** [consentVersion] 을 처음 정한 약관 버전. 게시한 약관이 정한 적 없는 판이면 `null`. */
     fun definedBy(consentVersion: String): String? = definedByTerms[consentVersion]
+
+    /** [version] 이 약관 이력에서 몇 번째 판인가. 이력에 없거나 `null` 이면 -1 — 비교할 수 없다. */
+    private fun termsOrder(version: String?): Int = LegalSnapshot.TERMS_VERSIONS.indexOfFirst { it == version }
 }

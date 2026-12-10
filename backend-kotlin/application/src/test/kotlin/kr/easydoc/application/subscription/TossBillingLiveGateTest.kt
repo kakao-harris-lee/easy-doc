@@ -46,7 +46,7 @@ class TossBillingLiveGateTest {
     }
 
     @Test
-    fun `production purchase opens plan overview registration and initial approval for ordinary workspace`() {
+    fun `production purchase opens Start overview registration and initial approval for ordinary workspace`() {
         val f =
             TossBillingFixture(environment = PaymentEnvironments.TOSS_LIVE, purchase = true, reviewWorkspace = false)
         f.store.orders.clear()
@@ -55,9 +55,11 @@ class TossBillingLiveGateTest {
         val overview = f.overview()
         assertThat(overview.purchaseEnabled).isTrue()
         assertThat(overview.autoChargeEnabled).isTrue()
-        assertThat(overview.plans.map { it.id }).containsExactly("start", "basic", "pro")
-        assertThat(overview.plans.map { it.monthlyPrice }).containsExactly(99_000, 190_000, 599_000)
-        assertThat(overview.plans.map { it.allowance }).containsExactly(50, 200, 1_000)
+        // 이 픽스처의 시계는 첫 약관 시행 시각이라 그때 팔 수 있는 플랜은 Start 하나다.
+        // 약관 시행에 따라 플랜이 열리는 것은 TossBillingPlanSaleGateTest 가 잰다.
+        assertThat(overview.plans.map { it.id }).containsExactly("start")
+        assertThat(overview.plans.single().monthlyPrice).isEqualTo(99_000)
+        assertThat(overview.plans.single().allowance).isEqualTo(50)
 
         val session =
             f.service.begin(

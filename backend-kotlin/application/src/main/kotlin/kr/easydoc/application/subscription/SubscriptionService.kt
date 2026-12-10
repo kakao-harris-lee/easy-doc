@@ -273,7 +273,9 @@ class SubscriptionService(
     private fun overview(workspaceId: UUID) =
         SubscriptionOverview(
             enabled,
-            SubscriptionPlanCatalog.all(),
+            // 지금 이 결제 환경에서 살 수 있는 플랜만 알린다 — 토스 연동이 없는 mock 결제는
+            // 약관 시행과 무관하므로 카탈로그 전체다.
+            toss?.sellablePlans() ?: SubscriptionPlanCatalog.all(),
             store.find(workspaceId),
             store.payments(workspaceId),
             toss?.enabled == true,
