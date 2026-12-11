@@ -220,6 +220,25 @@ it.each([
   await expectReturnedToUsage(notice)
 })
 
+// 이동 전 한 장면도 결과 확인 화면을 그리면 안 된다 — 이미 실패한 등록을 두고 「확인하고
+// 있습니다」라고 읽어 주거나, 다시 확인 버튼·돌아가기 링크가 깜빡인다. 경로 전환 없이
+// 페이지만 세워 두고 재면 그 한 장면이 그대로 남아 눈에 보인다.
+it('failure 콜백은 결과 확인 화면을 한순간도 보여주지 않는다', () => {
+  history.replaceState(null, '', '/billing/callback?failure=card_rejected')
+  render(
+    <StrictMode>
+      <MemoryRouter initialEntries={['/billing/callback']}>
+        <BillingCallbackPage />
+      </MemoryRouter>
+    </StrictMode>,
+  )
+
+  expect(screen.queryByText(/확인하고 있습니다/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: '카드 등록 및 결제 확인' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: '플랜·사용량으로 돌아가기' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '결과 다시 확인' })).not.toBeInTheDocument()
+})
+
 it('실패 콜백은 세션 저장소의 legacy 맥락을 쓰지도 지우지도 않는다', async () => {
   sessionStorage.setItem(BILLING_CONTEXT, 'must-not-be-used')
   setupFailedCallback('failure=card_rejected')
