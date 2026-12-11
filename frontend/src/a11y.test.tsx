@@ -381,6 +381,18 @@ const SCREENS: readonly {
     settle: () => screen.findByText('2크레딧 사용'),
   },
   {
+    // 카드 등록이 실패해 결제 콜백이 돌려보낸 자리 — 안내가 초점을 가져가는 화면도 함께 잰다.
+    name: '플랜·사용량 (카드 등록 실패 안내)',
+    open: () => {
+      vi.mocked(getWorkspaceUsage).mockResolvedValue(workspaceUsage())
+      renderAt({
+        pathname: '/usage',
+        state: { notice: '카드 등록이 완료되지 않았습니다. 다시 시도해 주세요.' },
+      })
+    },
+    settle: () => screen.findByRole('alert'),
+  },
+  {
     name: '찾을 수 없는 화면',
     open: () => renderAt('/없는-주소'),
     settle: () => screen.findByRole('heading', { name: '찾을 수 없는 화면입니다' }),

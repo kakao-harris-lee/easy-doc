@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { AlertTriangle } from 'lucide-react'
 
 import { ApiError } from '../api/client'
 import { getWorkspaceCredits } from '../api/credits'
@@ -10,7 +11,7 @@ import { SubscriptionCard } from '../components/subscription/SubscriptionCard'
 import { TargetPlanCatalog } from '../components/subscription/TargetPlanCatalog'
 import { PageHeader } from '../components/PageHeader'
 import { Button } from '../components/ui/Button'
-import { HISTORY_PATH } from '../routes/paths'
+import { HISTORY_PATH, USAGE_PATH, type UsageNoticeState } from '../routes/paths'
 import { useWorkspace } from '../workspace/context'
 
 const CARD_CLASS = 'rounded-xl border border-border bg-card p-5'
@@ -151,6 +152,22 @@ export function UsagePage() {
   const currentName = workspaces.find((workspace) => workspace.id === currentId)?.name
   const [reload, setReload] = useState(0)
   const [subscriptionReload, setSubscriptionReload] = useState(0)
+  // 카드 등록이 끝나지 못해 결제 콜백이 돌려보냈다면 그 이유를 싣고 온다. 렌더 중 한 번만
+  // 읽는다(`UploadPage`의 homeNotice와 같은 패턴) — 아래에서 state를 비우므로 새로고침이나
+  // 뒤로 가기로 되살아나지 않는다.
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [notice] = useState<string | null>(
+    () => (location.state as UsageNoticeState | null)?.notice ?? null,
+  )
+  const noticeRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (notice === null) return
+    // 돌아온 자리에서 바로 읽히도록 초점을 옮긴다. jsdom에는 scrollIntoView가 없다.
+    noticeRef.current?.focus()
+    noticeRef.current?.scrollIntoView?.({ block: 'center' })
+    navigate(USAGE_PATH, { replace: true, state: null })
+  }, [notice, navigate])
 
   return (
     <section aria-labelledby="usage-heading" className="mx-auto max-w-5xl">
@@ -160,6 +177,18 @@ export function UsagePage() {
         description="월 플랜을 선택하고 현재 이용 기간의 사용량과 남은 이용량을 확인합니다."
         titleId="usage-heading"
       />
+      {notice !== null && (
+        // 어느 카드가 그려지든(작업 공간 선택 여부와 무관하게) 보이도록 화면 수준에 둔다.
+        <p
+          ref={noticeRef}
+          tabIndex={-1}
+          role="alert"
+          className="mb-4 flex items-start gap-2 rounded-[10px] border border-warning/25 bg-warning-surface px-4 py-3 font-semibold text-warning"
+        >
+          <AlertTriangle className="size-5 shrink-0" aria-hidden="true" />
+          {notice}
+        </p>
+      )}
       <div className="grid gap-4 md:grid-cols-2">
         {currentId !== null && (
           <SubscriptionCard

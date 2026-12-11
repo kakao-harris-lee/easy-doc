@@ -8,6 +8,7 @@ import { ApiError } from '../api/client'
 import { getWorkspaceCredits } from '../api/credits'
 import { createInvoiceRequest, listInvoiceRequests } from '../api/invoices'
 import { getWorkspaceUsage } from '../api/usage'
+import type { UsageNoticeState } from '../routes/paths'
 import { workspaceContext, workspaceCredits, workspaceUsage } from '../test/factories'
 import { WorkspaceContext, type WorkspaceContextValue } from '../workspace/context'
 import { UsagePage } from './UsagePage'
@@ -17,15 +18,23 @@ vi.mock('../api/credits', () => ({ getWorkspaceCredits: vi.fn() }))
 vi.mock('../api/usage', () => ({ getWorkspaceUsage: vi.fn() }))
 vi.mock('../api/invoices', () => ({ createInvoiceRequest: vi.fn(), listInvoiceRequests: vi.fn() }))
 
-function page(workspace: Partial<WorkspaceContextValue> = {}) {
+function page(workspace: Partial<WorkspaceContextValue> = {}, notice?: string) {
+  const entry =
+    notice === undefined
+      ? '/usage'
+      : { pathname: '/usage', state: { notice } satisfies UsageNoticeState }
   return (
     <WorkspaceContext.Provider value={workspaceContext(workspace)}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
         <UsagePage />
       </MemoryRouter>
     </WorkspaceContext.Provider>
   )
 }
+
+// 결제 콜백이 실어 보낸 한 번짜리 안내.
+const CARD_REJECTED =
+  '카드사에서 카드 등록을 거절했습니다. 카드번호, 유효기간, 생년월일(법인카드는 사업자등록번호)을 확인하고 다시 시도하거나 다른 카드를 사용해 주세요.'
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -44,6 +53,38 @@ beforeEach(() => {
     }),
   )
   vi.mocked(getWorkspaceUsage).mockResolvedValue(workspaceUsage())
+})
+
+describe('카드 등록 실패 안내', () => {
+  it('결제 콜백이 실어 보낸 이유를 플랜 영역 바로 위에서 알린다', async () => {
+    render(page({}, CARD_REJECTED))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(CARD_REJECTED)
+    // 돌아온 자리에서 바로 읽히도록 초점을 준다(키보드·스크린 리더).
+    expect(alert).toHaveAttribute('tabindex', '-1')
+    expect(alert).toHaveFocus()
+    // 안내는 플랜·구독 영역보다 앞선다.
+    const subscription = screen.getByRole('region', { name: '월 구독 플랜' })
+    expect(alert.compareDocumentPosition(subscription)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it('작업 공간을 고르지 않았어도 같은 안내를 보여준다', async () => {
+    render(page({ currentId: null, workspaces: [] }, CARD_REJECTED))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(CARD_REJECTED)
+    expect(screen.getByText('작업 공간을 선택하면 사용량을 볼 수 있습니다.')).toBeInTheDocument()
+  })
+
+  it('안내 없이 다시 열면 남지 않는다', async () => {
+    const { unmount } = render(page({}, CARD_REJECTED))
+    expect(await screen.findByRole('alert')).toHaveTextContent(CARD_REJECTED)
+    unmount()
+
+    render(page())
+    await screen.findByText('구독 서비스 준비 중')
+    expect(screen.queryByText(CARD_REJECTED)).not.toBeInTheDocument()
+  })
 })
 
 describe('플랜과 사용량', () => {

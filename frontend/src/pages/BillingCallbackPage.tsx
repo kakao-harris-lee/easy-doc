@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   completeTossBilling,
   getSubscription,
@@ -7,8 +7,10 @@ import {
   type SubscriptionOverview,
 } from '../api/subscriptions'
 import { ApiError } from '../api/client'
+import { readBillingCallbackNotice } from '../billing/callbackNotice'
 import { BILLING_CONTEXT } from '../billing/toss'
 import { Button } from '../components/ui/Button'
+import { USAGE_PATH, type UsageNoticeState } from '../routes/paths'
 
 interface LegacyBillingContext {
   workspace: string
@@ -38,6 +40,7 @@ function readLegacyBillingContext(): LegacyBillingContext | null {
 export function BillingCallbackPage() {
   type Callback =
     | { kind: 'resume'; resumeId: string }
+    | { kind: 'failed'; notice: string }
     | { kind: 'legacy'; auth: string | null; customer: string | null; code: string | null }
 
   // Keep the one-use legacy credential only in memory. The new callback has no credential;
@@ -48,10 +51,15 @@ export function BillingCallbackPage() {
     if (resumeId !== null && resumeId !== '') {
       return { kind: 'resume', resumeId } satisfies Callback
     }
+    // 카드 등록이 끝나지 못한 채 돌아왔다. 서버에 물을 것이 없는 갈래라 이 화면은
+    // 아무것도 조회하지 않고 결제 화면으로 이유만 들려 보낸다.
+    const notice = readBillingCallbackNotice(query)
+    if (notice !== null) return { kind: 'failed', notice } satisfies Callback
     const auth = query.get('authKey')
     const customer = query.get('customerKey')
     return { kind: 'legacy', auth, customer, code: query.get('code') } satisfies Callback
   })
+  const navigate = useNavigate()
   const started = useRef(false)
   const [busy, setBusy] = useState(true)
   const [message, setMessage] = useState('카드 등록과 결제 결과를 확인하고 있습니다…')
@@ -142,6 +150,15 @@ export function BillingCallbackPage() {
     }
   }
   useEffect(() => {
+    // 실패한 등록은 막다른 화면 대신 결제 화면으로 돌려보낸다. `replace`라 뒤로 가기가
+    // 콜백 주소로 되돌아가지 않고, 안내는 주소가 아니라 라우터 state로만 건넨다 —
+    // 새로고침하거나 나중에 다시 들어오면 남지 않아야 하는 한 번짜리 문구다.
+    // StrictMode가 효과를 두 번 돌려도 같은 자리로 한 번 더 replace할 뿐이다.
+    if (callback.kind === 'failed') {
+      const state: UsageNoticeState = { notice: callback.notice }
+      navigate(USAGE_PATH, { replace: true, state })
+      return
+    }
     // Legacy authKey/customerKey values must leave the URL before the user can interact.
     // A new resume id is kept until its first successful server call so an expired session
     // can return through RequireAuth and retry without browser storage.
