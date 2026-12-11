@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.Nulls
+import jakarta.servlet.http.HttpServletRequest
 import kr.easydoc.api.auth.AuthenticatedUser
 import kr.easydoc.application.subscription.SubscriptionService
 import kr.easydoc.application.subscription.TossBillingCallbackService
@@ -22,7 +23,6 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
-import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.JsonNode
@@ -36,7 +36,7 @@ class TossController(
     private val callbacks: TossBillingCallbackService,
     @param:Value("\${easydoc.app.public-base-url:http://localhost:5173}") private val publicBaseUrl: String,
 ) {
-    private val callbackLimiter = TossBillingCallbackRateLimiter()
+    private val redirects = TossBillingCallbackRedirects(callbacks, publicBaseUrl)
 
     @PostMapping("/workspaces/{workspace_id}/subscription/billing", consumes = ["application/json"])
     fun begin(
@@ -88,22 +88,18 @@ class TossController(
     /**
      * Public Toss return target. The provider result is staged server-side; the provider is
      * deliberately never called from this browser-facing endpoint.
+     *
+     * **이 자리는 사람의 브라우저가 최상위 이동으로 닿는다 — 어떤 갈래에서도 JSON 을 돌려주지
+     * 않는다.** 어디로 보낼지는 [TossBillingCallbackRedirects] 가 정한다. 그 규칙과 이유는
+     * 그 클래스에 적혀 있다.
      */
     @GetMapping("/payments/toss/billing/callback")
-    fun callback(
-        @RequestParam("state") state: String,
-        @RequestParam("authKey", required = false) authKey: String?,
-        @RequestParam("customerKey", required = false) customerKey: UUID?,
-        @RequestParam("code", required = false) code: String?,
-    ): ResponseEntity<Void> {
-        callbackLimiter.check(state)
-        val resume = callbacks.capture(state, authKey, customerKey?.toString(), code)
-        return ResponseEntity
+    fun callback(request: HttpServletRequest): ResponseEntity<Void> =
+        ResponseEntity
             .status(HttpStatus.SEE_OTHER)
-            .header(HttpHeaders.LOCATION, resumeUrl(resume))
+            .header(HttpHeaders.LOCATION, redirects.targetFor(request))
             .header("Referrer-Policy", "no-referrer")
             .build()
-    }
 
     @PostMapping("/payments/toss/billing/resume", consumes = ["application/json"])
     fun resume(
@@ -154,8 +150,6 @@ class TossController(
     // 콜백 경로와 기준 URL 조립은 `TossCallbackUrl` 한 곳에만 적는다. 기동 검증
     // (SubscriptionConfiguration)은 그 조립이 공개 출처에 남도록 기준 URL 쪽을 본다.
     private fun callbackUrl(state: String): String = "${TossCallbackUrl.from(publicBaseUrl)}?state=$state"
-
-    private fun resumeUrl(resume: String): String = "${publicBaseUrl.trimEnd('/')}/billing/callback?resume=$resume"
 }
 
 data class TossBeginRequest

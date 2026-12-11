@@ -121,6 +121,10 @@ class ValueSlotInvariantReachTest {
                     slips += "${slot.label} $label → ${response.statusCode()} ${response.body().take(120)}"
                     return@forEach
                 }
+                if (slot.path == BROWSER_REDIRECT_PATH) {
+                    assertBrowserRedirectRejection(response, slot, label, encoded)
+                    return@forEach
+                }
                 assertDeclaredStatus(response, slot.path, method, slot.name, label)
                 assertValidationArray(response, QUERY_LOCATION, slot.name)
             }
@@ -392,6 +396,46 @@ class ValueSlotInvariantReachTest {
             ).contains(response.statusCode().toString())
     }
 
+    /**
+     * 브라우저가 **최상위 이동**으로 닿는 자리의 거절은 JSON 배열이 아니라 **이동**이다.
+     *
+     * 이 불변식이 재는 것은 「해석되지 않는 값이 기본값·미지정으로 흡수되지 않는가」이고, 그
+     * 거절을 스키마 층 배열로 돌려주는 것은 그 증명의 **보통 형태**이지 요구 자체가 아니다.
+     * 제공자 복귀 지점은 사람이 그 응답을 직접 보므로 JSON 을 돌려줄 수 없다(2026-12-10
+     * 실결제에서 그 JSON 이 운영자 화면에 날것으로 보였다). 그래서 이 자리에서는 같은 증명을
+     * 다른 모양으로 받는다 — 303, 닫힌 `error=` 값, 빈 본문, 그리고 **보낸 값이 어디에도
+     * 되돌아오지 않을 것**.
+     *
+     * 면제가 아니라 대체 단언이다. 흡수(2xx)는 위에서 이미 걸러졌고, 여기서도 그 값이 조용히
+     * 받아들여지면 `error=` 가 아닌 Location 이 나와 실패한다.
+     */
+    private fun assertBrowserRedirectRejection(
+        response: HttpResponse<String>,
+        slot: ContractValueSlot,
+        label: String,
+        encoded: String,
+    ) {
+        assertThat(response.statusCode())
+            .withFailMessage("%s %s 의 거절이 303 이 아니다 — 사람이 보는 자리라 JSON 을 돌려줄 수 없다", slot.label, label)
+            .isEqualTo(SEE_OTHER)
+        val location = response.headers().firstValue("Location").orElse("")
+        assertThat(location.substringBefore('?'))
+            .withFailMessage("%s %s 가 화면 경로가 아닌 곳으로 보낸다: %s", slot.label, label, location)
+            .endsWith(BROWSER_REDIRECT_TARGET)
+        // 질의를 **통째로** 대조한다 — 닫힌 값 하나뿐이어야 하므로 덧붙은 자리도 실패다.
+        assertThat(location.substringAfter('?', ""))
+            .withFailMessage("%s %s 의 Location 질의가 닫힌 error 값 하나가 아니다: %s", slot.label, label, location)
+            .isIn("error=expired", "error=invalid", "error=unavailable")
+        assertThat(response.body())
+            .withFailMessage("%s %s 가 본문을 실었다 — 이동뿐이어야 한다", slot.label, label)
+            .isEmpty()
+        if (encoded.isNotEmpty()) {
+            assertThat(location)
+                .withFailMessage("%s %s 가 보낸 값을 Location 에 되돌려 실었다: %s", slot.label, label, location)
+                .doesNotContain(encoded)
+        }
+    }
+
     /** 거절 본문이 스키마 층 모양(배열)이고 그 자리를 지목하는가. */
     private fun assertValidationArray(
         response: HttpResponse<String>,
@@ -640,6 +684,19 @@ class ValueSlotInvariantReachTest {
         private const val VALID_PASSWORD = "correct horse battery"
 
         private const val UNAUTHORIZED = 401
+        private const val SEE_OTHER = 303
+
+        /**
+         * 사람의 브라우저가 최상위 이동으로 닿는 **유일한** 자리. 거절도 이동이다.
+         *
+         * 경로 하나에 못으로 박아 둔다 — 「303 이면 통과」 같은 일반 갈래로 넓히면 다른
+         * 오퍼레이션이 이 불변식을 조용히 빠져나갈 수 있다. 새 경로를 여기 더하려면 그 경로도
+         * 사람이 응답을 직접 보는 자리임을 먼저 보여야 한다.
+         */
+        private const val BROWSER_REDIRECT_PATH = "/payments/toss/billing/callback"
+
+        /** 그 자리가 보내야 하는 화면 경로. */
+        private const val BROWSER_REDIRECT_TARGET = "/billing/callback"
 
         private val SUCCESS_RANGE = 200..299
 

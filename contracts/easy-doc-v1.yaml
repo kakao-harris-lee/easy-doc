@@ -41,7 +41,7 @@ openapi: 3.1.0
 
 info:
   title: Easy-Read AI API
-  version: "2.55.0"
+  version: "2.56.0"
   x-baselined-at: "2026-08-12"       # 초판 기준선을 뜬 날 (동결일이 아니다)
   x-rebased-at: "2026-08-12"         # 계약의 성격을 "개선 대상"으로 다시 정의한 날
   x-source-runtime: "Python 3.12 / FastAPI (app/main.py) — 과거 참고 구현이었고 2026-08-24 저장소에서 제거됨(git 태그 pre-python-removal-20260824). 기준선 출처였을 뿐 정답이 아니었다"
@@ -2059,21 +2059,32 @@ paths:
       tags: [subscriptions]
       security: []
       summary: 카드 등록 인증값을 짧게 암호화 보관
-      description: 결제 시작 시 발급한 토큰에 결속된 세션만 처리한다. 공개 요청에서는 카드 발급이나 청구를 실행하지 않는다. 원본 인증값은 응답·로그에 포함하지 않는다.
+      description: |
+        결제 시작 시 발급한 토큰에 결속된 세션만 처리한다. 공개 요청에서는 카드 발급이나 청구를 실행하지 않는다.
+        원본 인증값은 응답·로그에 포함하지 않는다.
+
+        **사용자의 브라우저가 최상위 이동으로 닿는 자리라 어떤 갈래에서도 JSON 을 돌려주지 않는다.**
+        성공·제공자 실패·거절이 모두 303 이며, 거절 사유는 본문이 아니라 Location 의 닫힌 값으로 전달된다.
+        그래서 이 오퍼레이션은 404·409·422·429 를 내보내지 않는다. 쿼리 파라미터는 모두 선택이며,
+        없거나 비었거나 형식이 맞지 않아도 그 자체가 오류 응답이 되지 않고 error= 안내로 이동한다.
       parameters:
-        - { name: state, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - { name: state, in: query, schema: { type: string, minLength: 1, maxLength: 128 }, description: 결제 시작 시 발급한 토큰. 없거나 모르는 값이면 error=expired 로 이동한다. }
         - { name: authKey, in: query, schema: { type: string, minLength: 1, maxLength: 300 } }
         - { name: customerKey, in: query, schema: { type: string, format: uuid } }
-        - { name: code, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: code, in: query, schema: { type: string }, description: 제공자의 실패 코드. 목록은 닫혀 있지 않아 모르는 값도 받으며, 분류만 failure= 로 전달한다. }
+        - { name: message, in: query, schema: { type: string }, description: 제공자의 실패 메시지. 받되 읽지 않는다 — 저장·기록하지 않고 응답에도 싣지 않는다. }
       responses:
         '303':
-          description: 비밀값이 없는 복구 화면 또는 허용된 실패 안내로 이동
+          description: |
+            화면 경로로 이동. Location 의 질의는 resume·failure·error 중 **정확히 하나**이며 모두 닫힌 값이다.
+            제공자가 보낸 code·message·state·customerKey 는 Location 에 싣지 않는다.
+
+            - `resume=<불투명 토큰>` — 성공 결과를 보관했다. 로그인 뒤 resumeTossBilling 으로 이어받는다.
+            - `failure=canceled|card_rejected|card_unsupported|failed` — 제공자가 카드 등록 실패를 알렸다. 아무것도 보관하지 않는다.
+            - `error=expired|invalid|unavailable` — 이 콜백을 받아들이지 못했다. expired 는 모르거나 만료된 state,
+              invalid 는 읽을 수 없는 결과 형식, unavailable 은 요청 제한과 예상하지 못한 오류다.
           headers:
             Location: { schema: { type: string }, description: 같은 공개 출처의 /billing/callback 경로 }
-        '404': { description: 세션 또는 토큰이 없거나 일치하지 않음 }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
-        '429': { description: 요청 제한 }
   /payments/toss/billing/resume:
     post:
       operationId: resumeTossBilling
@@ -11759,6 +11770,27 @@ components:
 # 변경 이력
 # =============================================================================
 x-changelog:
+  - version: "2.56.0"
+    date: "2026-12-11"
+    revision: "CALLBACK-ALWAYS-REDIRECTS"
+    author: claude
+    change: |
+      captureTossBillingCallback 이 어떤 갈래에서도 JSON 을 돌려주지 않는다. 성공·제공자 실패·거절이
+      모두 303 이고, 사유는 Location 의 닫힌 값(resume·failure·error)으로 간다. 404·409·422·429 를
+      더 이상 내보내지 않으며, code 의 maxLength 를 뺀다(제공자 코드 목록은 닫혀 있지 않다).
+      message 를 「받되 읽지 않는」 파라미터로 선언하고, state 를 선택으로 낮춘다.
+    ground: |
+      G3: 2026-12-10 실결제 사고 — 유효기간 오류로 토스가 code=REJECT_CARD_COMPANY 를 돌려보내자
+      허용 목록 밖이라는 이유로 {"detail":"카드 등록 실패 코드가 올바르지 않습니다"} 가 브라우저에
+      날것으로 보였다. 이 경로는 사람이 응답을 직접 보는 유일한 자리다.
+    compatibility: |
+      파괴적 변경이다 — 사라지는 상태 코드(404·409·422·429)를 읽던 소비자는 303 의 Location 을 읽어야
+      한다. 오늘 이 경로를 읽는 것은 브라우저뿐이고 React 는 이동 뒤의 /billing/callback 화면에서
+      질의를 읽는다. 제공자 실패는 이제 아무것도 보관하지 않으므로, 같은 state 로 뒤늦게 온 성공
+      콜백이 정상적으로 보관된다(이전에는 옛 실패를 돌려받아 로그인 뒤 409 로 끝났다).
+      이 릴리스 이전에 실패가 박힌 채 보관된 행의 복구 요청은 종전대로 409 다.
+      TossBillingCallbackRedirectReachTest, ValueSlotInvariantReachTest, TossReachTest 및 프런트
+      결제 복귀 화면 테스트 대상이다.
   - version: "2.55.0"
     date: "2026-12-10"
     revision: "SELL-ALL-THREE-PLANS"
