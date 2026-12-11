@@ -137,12 +137,32 @@ class TossBillingCallbackRedirectReachTest {
         // 고객 식별자가 UUID 가 아니다 — 프레임워크의 타입 거절(JSON)을 타지 않는다.
         assertThat(location(callback("state=${begun.state}&authKey=synthetic-auth&customerKey=not-a-uuid")))
             .isEqualTo(errorTarget("invalid"))
-        // 성공인데 쓸 수 있는 자격증명이 없다.
+        // 성공인데 쓸 수 있는 자격증명이 없다 — 어느 쪽이 빠져도 읽을 수 없는 결과다.
         assertThat(location(callback("state=${begun.state}&customerKey=${begun.customer}")))
+            .isEqualTo(errorTarget("invalid"))
+        assertThat(location(callback("state=${begun.state}&authKey=synthetic-auth")))
             .isEqualTo(errorTarget("invalid"))
         val overlong = "x".repeat(AUTH_OVERLONG)
         assertThat(location(callback("state=${begun.state}&authKey=$overlong&customerKey=${begun.customer}")))
             .isEqualTo(errorTarget("invalid"))
+    }
+
+    /**
+     * 성공이 먼저 보관된 뒤 같은 `state` 로 실패가 오면 **보관된 결과가 이긴다**.
+     *
+     * 제공자나 브라우저가 늦게 보낸 재시도가 이미 끝난 등록을 실패로 덮지 않게 하는 자리다 —
+     * 이쪽도 아무것도 쓰지 않고, 처음 발급한 복구 토큰을 그대로 돌려준다.
+     */
+    @Test
+    fun `a success then a failure on the same state keeps the staged result`() {
+        val begun = beginSession()
+        val staged =
+            location(callback("state=${begun.state}&authKey=synthetic-auth&customerKey=${begun.customer}"))
+        assertThat(staged).startsWith("$CALLBACK_PUBLIC_BASE_URL/billing/callback?resume=")
+
+        val afterFailure = location(callback("state=${begun.state}&code=REJECT_CARD_COMPANY"))
+
+        assertThat(afterFailure).isEqualTo(staged)
     }
 
     @Test

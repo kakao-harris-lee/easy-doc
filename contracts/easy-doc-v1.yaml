@@ -2068,7 +2068,7 @@ paths:
         그래서 이 오퍼레이션은 404·409·422·429 를 내보내지 않는다. 쿼리 파라미터는 모두 선택이며,
         없거나 비었거나 형식이 맞지 않아도 그 자체가 오류 응답이 되지 않고 error= 안내로 이동한다.
       parameters:
-        - { name: state, in: query, schema: { type: string, minLength: 1, maxLength: 128 }, description: 결제 시작 시 발급한 토큰. 없거나 모르는 값이면 error=expired 로 이동한다. }
+        - { name: state, in: query, schema: { type: string }, description: 결제 시작 시 발급한 토큰. 없거나 모르는 값이면 error=expired 로 이동한다. 어떤 모양도 오류 응답이 되지 않는다. }
         - { name: authKey, in: query, schema: { type: string, minLength: 1, maxLength: 300 } }
         - { name: customerKey, in: query, schema: { type: string, format: uuid } }
         - { name: code, in: query, schema: { type: string }, description: 제공자의 실패 코드. 목록은 닫혀 있지 않아 모르는 값도 받으며, 분류만 failure= 로 전달한다. }
@@ -11785,8 +11785,15 @@ x-changelog:
       날것으로 보였다. 이 경로는 사람이 응답을 직접 보는 유일한 자리다.
     compatibility: |
       파괴적 변경이다 — 사라지는 상태 코드(404·409·422·429)를 읽던 소비자는 303 의 Location 을 읽어야
-      한다. 오늘 이 경로를 읽는 것은 브라우저뿐이고 React 는 이동 뒤의 /billing/callback 화면에서
-      질의를 읽는다. 제공자 실패는 이제 아무것도 보관하지 않으므로, 같은 state 로 뒤늦게 온 성공
+      한다. 그럼에도 minor bump 를 고른 선례는 2.20.0 이다: 그 항목도 스스로 "파괴적 변경이다" 라고
+      적은 뒤, 계약을 부르는 클라이언트가 같은 저장소의 frontend/ 하나뿐이고 별도 배포되는 SDK 나
+      외부 통합이 없다는 이유로 major 가 아니라 minor 를 골랐다. 여기도 같다 — 이 경로를 읽는 것은
+      브라우저뿐이고 React 는 이동 뒤의 /billing/callback 화면에서 질의를 읽는다.
+      (1.3.0 도 502·503 선언을 줄이며 minor bump 를 썼지만 그것을 비파괴로 판정한 문장은 없고
+      compatibility 항목 자체가 없다. 2.3.0 의 "파괴적 변경이 아니다" 는 상태 집합을 좁힌 것이 아니라
+      만료 자원을 404 로 닫은 것이라 이 자리와 다르다. 사라지는 네 상태는 x-retired-responses 에
+      적지 않는다 — 그 절은 공용 응답 컴포넌트의 폐기를 기록하는 자리이고, Conflict·ValidationFailed
+      컴포넌트는 다른 오퍼레이션에서 그대로 쓰인다.) 제공자 실패는 이제 아무것도 보관하지 않으므로, 같은 state 로 뒤늦게 온 성공
       콜백이 정상적으로 보관된다(이전에는 옛 실패를 돌려받아 로그인 뒤 409 로 끝났다).
       이 릴리스 이전에 실패가 박힌 채 보관된 행의 복구 요청은 종전대로 409 다.
       TossBillingCallbackRedirectReachTest, ValueSlotInvariantReachTest, TossReachTest 및 프런트

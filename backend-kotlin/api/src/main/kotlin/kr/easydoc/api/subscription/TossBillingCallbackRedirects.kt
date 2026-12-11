@@ -21,6 +21,10 @@ import org.slf4j.LoggerFactory
  * 질의는 `resume`·`failure`·`error` 중 **정확히 하나**이고 모두 닫힌 값이다. 제공자가 준
  * `code`·`message`·`state`·`customerKey` 는 어디에도 되돌려 싣지 않는다.
  *
+ * 「언제나 303」은 **애플리케이션 층의 보장**이다. 그 앞단은 이 보장 밖에 있다 — nginx 의
+ * `limit_req` 가 돌려주는 429 페이지, 서블릿 컨테이너가 디스패처에 닿기 전에 끊는 400(잘못된
+ * 질의 인코딩)·405 같은 것은 여기까지 오지 않는다. 그 자리들의 모양은 엣지 설정이 정한다.
+ *
  * 컨트롤러에서 떼어 둔 이유는 바뀌는 이유가 다르기 때문이다 — 나머지 결제 오퍼레이션은 JSON
  * 계약을 따르고, 이 자리만 사람이 보는 화면으로 끝난다.
  */
@@ -77,8 +81,10 @@ class TossBillingCallbackRedirects(
         } catch (domain: EasyDocException) {
             // 이 갈래는 응답이 303 이라 GlobalExceptionHandler 에 닿지 않는다. 서버 쪽 흔적은
             // handleUnmapped 와 같은 모양으로 남긴다 — **두 갈래를 서로 다른 줄로** 찍어
-            // 「매핑을 빠뜨렸다」와 「예상 못 한 예외가 났다」가 운영 로그에서 갈리게 한다.
-            log.error("카드 등록 콜백의 매핑되지 않은 도메인 예외: {}", domain::class.java.simpleName)
+            // 「우리가 옮기지 못했다」와 「예상 못 한 예외가 났다」가 운영 로그에서 갈리게 한다.
+            // 「매핑되지 않은」이라고 적지 않는다 — 전역 핸들러가 매핑하는 예외(ConflictException
+            // 등)도 이 경계에서는 옮길 자리가 없어 여기로 떨어지기 때문이다.
+            log.error("카드 등록 콜백이 옮기지 못한 도메인 예외: {}", domain::class.java.simpleName)
             errorTarget(TossBillingCallbackError.UNAVAILABLE)
         } catch (unexpected: RuntimeException) {
             // 인자에는 타입만 넣는다. 쿼리 값(state·authKey·customerKey·code·message)과 예외
