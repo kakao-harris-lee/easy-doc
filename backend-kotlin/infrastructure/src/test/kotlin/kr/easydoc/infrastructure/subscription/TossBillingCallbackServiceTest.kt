@@ -4,8 +4,10 @@ import kr.easydoc.application.auth.TransactionRunner
 import kr.easydoc.application.credit.CreditAccountRepository
 import kr.easydoc.application.subscription.BillingSession
 import kr.easydoc.application.subscription.TossBillingCallbackArtifact
+import kr.easydoc.application.subscription.TossBillingCallbackFailure
 import kr.easydoc.application.subscription.TossBillingCallbackService
 import kr.easydoc.application.subscription.TossBillingCallbackStore
+import kr.easydoc.application.subscription.TossBillingCaptureOutcome
 import kr.easydoc.application.subscription.TossBillingService
 import kr.easydoc.core.exceptions.ConflictException
 import kr.easydoc.core.exceptions.NotFoundException
@@ -60,9 +62,9 @@ class TossBillingCallbackServiceTest {
         val service = service(now, store, transactions, toss, accounts)
 
         val state = service.register(session)
-        val resume = service.capture(state, "auth-value", customer.toString(), null)
+        val staged = service.capture(state, "auth-value", customer.toString(), null)
 
-        val result = service.resume(owner, resume)
+        val result = service.resume(owner, staged.resumeToken())
 
         assertThat(result.workspaceId).isEqualTo(workspace)
         assertThat(store.row?.completedAt).isEqualTo(now)
@@ -174,6 +176,83 @@ class TossBillingCallbackServiceTest {
         assertThat(store.row?.processingUntil).isEqualTo(now.plusSeconds(300))
         assertThat(store.row?.completedAt).isNull()
     }
+
+    /**
+     * 실패 통지는 행을 건드리지 않는다. 예전에는 실패를 복구 토큰과 함께 저장했고, 그래서 같은
+     * `state` 로 뒤늦게 온 성공 콜백이 옛 실패가 박힌 행을 그대로 돌려받아 로그인 뒤 409 로
+     * 끝났다 — 등록에 성공했는데도 화면은 실패라고 말하는 자리였다.
+     */
+    @Test
+    fun `a provider failure stores nothing and a later success on the same state still stages`() {
+        val now = Instant.parse("2026-10-11T00:00:00Z")
+        val workspace = UUID.randomUUID()
+        val customer = UUID.randomUUID()
+        val session =
+            BillingSession(
+                workspaceId = workspace,
+                id = UUID.randomUUID(),
+                customer = customer,
+                planId = "start",
+                expiresAt = now.plusSeconds(900),
+            )
+        val store = RecordingCallbackStore()
+        val toss = Mockito.mock(TossBillingService::class.java)
+        val service =
+            service(
+                now,
+                store,
+                DepthTrackingTransactionRunner(),
+                toss,
+                Mockito.mock(CreditAccountRepository::class.java),
+            )
+        val state = service.register(session)
+        val registered = requireNotNull(store.row)
+
+        val failed = service.capture(state, null, customer.toString(), "REJECT_CARD_COMPANY")
+
+        assertThat(failed)
+            .isEqualTo(TossBillingCaptureOutcome.Failed(TossBillingCallbackFailure.CARD_REJECTED))
+        assertThat(store.row).isEqualTo(registered)
+        assertThat(store.row?.payload?.resumeToken).isNull()
+        assertThat(store.row?.payload?.failureCode).isNull()
+
+        val staged = service.capture(state, "auth-value", customer.toString(), null)
+
+        assertThat(staged).isInstanceOf(TossBillingCaptureOutcome.Staged::class.java)
+        assertThat(store.row?.payload?.failureCode).isNull()
+        assertThat(store.row?.payload?.authKey).isEqualTo(Secret("auth-value"))
+    }
+
+    /** 이 릴리스 전에 실패가 박힌 채 보관된 행은 종전대로 복구 요청에서 409 로 끝난다. */
+    @Test
+    fun `a legacy row that stored a failure code still refuses its resume`() {
+        val now = Instant.parse("2026-10-11T00:00:00Z")
+        val owner = UUID.randomUUID()
+        val workspace = UUID.randomUUID()
+        val store = RecordingCallbackStore()
+        val accounts = Mockito.mock(CreditAccountRepository::class.java)
+        val toss = Mockito.mock(TossBillingService::class.java)
+        `when`(accounts.ownerOf(workspace)).thenReturn(owner)
+        val service = service(now, store, DepthTrackingTransactionRunner(), toss, accounts)
+        store.row =
+            artifact(
+                workspace = workspace,
+                now = now,
+                authExpiresAt = null,
+                payload =
+                    kr.easydoc.application.subscription.TossBillingCallbackPayload(
+                        resumeToken = "resume",
+                        failureCode = "PAY_PROCESS_CANCELED",
+                    ),
+            )
+
+        assertThatThrownBy { service.resume(owner, "A".repeat(43)) }
+            .isInstanceOf(ConflictException::class.java)
+            .hasMessage("카드 등록을 취소했습니다. 다시 시도하세요")
+        verifyNoInteractions(toss)
+    }
+
+    private fun TossBillingCaptureOutcome.resumeToken(): String = (this as TossBillingCaptureOutcome.Staged).resumeToken
 
     private class DepthTrackingTransactionRunner : TransactionRunner {
         var depth = 0

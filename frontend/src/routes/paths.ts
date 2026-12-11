@@ -72,3 +72,11 @@ export interface HomeNoticeState {
 export interface SourceTextState {
   sourceText?: string
 }
+
+/**
+ * 카드 등록이 끝나지 못했을 때 결제 콜백이 플랜·사용량 화면으로 실어 보내는 한 번짜리
+ * 안내(`HomeNoticeState`와 같은 방식). 주소에 남기지 않으므로 새로고침·재방문에는 없다.
+ */
+export interface UsageNoticeState {
+  notice?: string
+}

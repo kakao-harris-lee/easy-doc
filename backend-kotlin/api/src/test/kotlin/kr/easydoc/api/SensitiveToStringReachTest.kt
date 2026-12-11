@@ -191,8 +191,9 @@ class SensitiveToStringReachTest {
          * ER-18 generation job/asset ports, views, configuration and HTTP DTOs (+31).
          * GeneratedIllustrationUpdateRequest added for review edits and soft discard (+1).
          * Abbreviated-year dual reading for quoted section numbers (#203) (+1).
+         * Toss callback capture outcome — staged resume bearer and failure category (+2).
          */
-        const val EXPECTED_SOURCE_DECLARATIONS = 537
+        const val EXPECTED_SOURCE_DECLARATIONS = 539
 
         /** 민감 판정이 반드시 닿아야 하는 타입 — 바닥이다. */
         val KNOWN_SENSITIVE_TYPES =
