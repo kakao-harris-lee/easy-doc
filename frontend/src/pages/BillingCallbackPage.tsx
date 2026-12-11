@@ -193,6 +193,10 @@ export function BillingCallbackPage() {
       window.clearInterval(timer)
     }
   }, [pollContext, callback.kind])
+  // 실패 콜백은 결과를 확인하지 않고 곧바로 결제 화면으로 넘어간다. 그 한 장면에 결과
+  // 확인 화면을 그리면 이미 실패한 등록을 두고 「확인하고 있습니다」라고 읽어 주게 된다 —
+  // 할 말은 넘어간 화면의 안내가 하므로 여기서는 아무것도 그리지 않는다.
+  if (callback.kind === 'failed') return null
   return (
     <section className="mx-auto max-w-xl space-y-4 p-6">
       <h1 className="text-xl font-semibold">카드 등록 및 결제 확인</h1>
