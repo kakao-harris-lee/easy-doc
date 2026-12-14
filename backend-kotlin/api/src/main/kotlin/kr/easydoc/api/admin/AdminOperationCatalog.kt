@@ -45,6 +45,7 @@ object AdminOperationCatalog {
             Route("PATCH", "/admin/announcements/{id}") to "updateAdminAnnouncement",
             Route("GET", "/admin/feedback") to "listAdminFeedback",
             Route("GET", "/admin/workspaces/{workspace_id}/subscription") to "getAdminWorkspaceSubscription",
+            Route("GET", "/admin/workspaces/{workspace_id}/payments/{id}/refund-preview") to "previewTossRefund",
             Route("POST", "/admin/workspaces/{workspace_id}/payments/{id}/refund") to "refundTossPayment",
             Route("GET", "/admin/workspaces/{workspace_id}/billing") to "getAdminBilling",
             Route("POST", "/admin/workspaces/{workspace_id}/billing/orders/{id}/sync") to "syncAdminBillingOrder",

@@ -6,6 +6,7 @@ import {
   getAdminBilling,
   getAdminBillingRequest,
   getSubscription,
+  previewTossRefund,
   refundTossPayment,
 } from '../../api/subscriptions'
 import { ApiError } from '../../api/client'
@@ -32,6 +33,7 @@ vi.mock('../../api/subscriptions', () => ({
   getAdminBillingRequest: vi.fn(),
   adminBillingAction: vi.fn(),
   getSubscription: vi.fn(),
+  previewTossRefund: vi.fn(),
   refundTossPayment: vi.fn(),
 }))
 
@@ -431,7 +433,7 @@ describe('월별 관리자 작업공간', () => {
     })
     const user = await open()
     expect(screen.getByText('실제 결제 5,000원 · 환불 1,000원 · 차액 4,000원')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '현재 크레딧 확인', hidden: true })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '환불 예상 내역 확인', hidden: true })).toBeDisabled()
     await user.click(
       within(screen.getByRole('navigation', { name: '결제 내역 페이지' })).getByRole('button', {
         name: '다음',
@@ -445,7 +447,7 @@ describe('월별 관리자 작업공간', () => {
       ),
     )
   })
-  it('부분 환불 후 새 잔여 금액으로 환불 입력을 초기화한다', async () => {
+  it('서버 산정값으로 부분 환불하고 미연결 회수 내역을 표시한다', async () => {
     const payment = {
       id: 'event-1',
       payment_id: 'payment-1',
@@ -471,16 +473,48 @@ describe('월별 관리자 작업공간', () => {
           detailReads === 1
             ? payment
             : { ...payment, status: 'partially_refunded', refunded_amount_krw: 500 },
+          ...(detailReads > 1
+            ? [
+                {
+                  ...payment,
+                  id: 'refund-event',
+                  kind: 'refund' as const,
+                  amount_krw: 500,
+                  status: 'partially_refunded',
+                  refunded_amount_krw: 500,
+                },
+                {
+                  ...payment,
+                  id: 'linked-refund-event',
+                  kind: 'refund' as const,
+                  amount_krw: 100,
+                  status: 'partially_refunded',
+                  credit_transaction_id: 'recovery-transaction',
+                },
+              ]
+            : []),
         ],
-        total: 1,
+        total: detailReads > 1 ? 3 : 1,
       })
+    })
+    vi.mocked(previewTossRefund).mockResolvedValue({
+      payment_id: 'payment-1',
+      original_amount: 2000,
+      granted_credits: 50,
+      used_credits: 37.5,
+      recovery_credits: 12.5,
+      amount: 500,
+      stop_renewal: true,
+      expected_revision: 4,
+      allowed: true,
+      blocked_reason: null,
     })
     vi.mocked(refundTossPayment).mockResolvedValue({
       operation_id: 'op',
       workspace_id: 'w1',
       payment_id: 'payment-1',
       amount: 500,
-      recovery_credits: 0,
+      recovery_credits: 12.5,
       stop_renewal: true,
       reason: '고객 요청',
       status: 'completed',
@@ -489,20 +523,25 @@ describe('월별 관리자 작업공간', () => {
     })
     const user = await open()
     await user.click(screen.getByText('테스트 환불', { selector: 'summary' }))
-    await user.click(screen.getByRole('button', { name: '현재 크레딧 확인' }))
+    await user.click(screen.getByRole('button', { name: '환불 예상 내역 확인' }))
     await user.type(await screen.findByLabelText('처리 사유'), '고객 요청')
     await user.click(screen.getByLabelText('환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.'))
-    const amount = screen.getByLabelText('환불 금액 (원)')
-    await user.clear(amount)
-    await user.type(amount, '500')
+    expect(screen.getByText('500원')).toBeInTheDocument()
+    expect(screen.getByText('12.5크레딧')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '테스트 환불 실행' }))
     await waitFor(() => expect(detailReads).toBeGreaterThan(1))
+    expect(await screen.findByText('크레딧 회수 확인 필요')).toBeVisible()
+    expect(screen.getByRole('row', { name: /linked-refund-event/ })).toHaveTextContent(
+      '크레딧 recovery-transaction',
+    )
     expect(refundTossPayment).toHaveBeenCalledWith(
       'w1',
       'payment-1',
       expect.objectContaining({
         operation_id: expect.any(String),
         amount: 500,
+        recovery_credits: 12.5,
+        stop_renewal: true,
         expected_revision: 4,
       }),
     )

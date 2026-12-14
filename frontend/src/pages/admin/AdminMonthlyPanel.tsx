@@ -542,7 +542,11 @@ export function AdminMonthlyPanel({
                         <br />
                         거래 {item.id}
                         <br />
-                        크레딧 {item.credit_transaction_id ?? '연결 없음'}
+                        {item.kind === 'refund' && !item.credit_transaction_id ? (
+                          <span className="text-muted-foreground">크레딧 회수 확인 필요</span>
+                        ) : (
+                          <>크레딧 {item.credit_transaction_id ?? '연결 없음'}</>
+                        )}
                       </td>
                       <td>
                         {item.kind === 'payment' &&

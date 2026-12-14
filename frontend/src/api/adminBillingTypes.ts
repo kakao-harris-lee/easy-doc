@@ -1,4 +1,17 @@
 /** Financial administration wire models shared with browser tests. */
+export interface AdminRefundPreview {
+  payment_id: string
+  original_amount: number
+  granted_credits: number
+  used_credits: number
+  recovery_credits: number
+  amount: number
+  stop_renewal: boolean
+  expected_revision: number
+  allowed: boolean
+  blocked_reason: string | null
+}
+
 export interface BillingOperation {
   operation_id: string
   workspace_id: string

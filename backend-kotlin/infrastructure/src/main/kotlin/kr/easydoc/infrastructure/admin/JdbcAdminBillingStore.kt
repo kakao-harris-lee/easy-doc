@@ -6,6 +6,7 @@ import kr.easydoc.application.admin.AdminBillingOrder
 import kr.easydoc.application.admin.AdminBillingStore
 import kr.easydoc.application.admin.AdminRefundCommand
 import kr.easydoc.application.admin.AdminRefundOperation
+import kr.easydoc.application.admin.RefundCycle
 import kr.easydoc.core.exceptions.ConflictException
 import kr.easydoc.core.exceptions.NotFoundException
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -32,9 +33,17 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
             .single()
         jdbc
             .sql(
-                "SELECT id FROM workspaces WHERE id=:workspace FOR UPDATE",
+                "SELECT id FROM workspaces WHERE id=:workspace FOR NO KEY UPDATE",
             ).param("workspace", workspace)
             .query(UUID::class.java)
+            .single()
+    }
+
+    override fun lockRefundOperation(id: UUID) {
+        jdbc
+            .sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
+            .param("key", "refund:$id")
+            .query { _, _ -> true }
             .single()
     }
 
@@ -46,7 +55,37 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
             .optional()
             .orElse(null)
 
-    override fun reserve(command: AdminRefundCommand) {
+    override fun refundCycle(
+        workspace: UUID,
+        payment: UUID,
+    ): RefundCycle {
+        // Use the next statement's snapshot once any concurrent credit mutation has committed.
+        jdbc
+            .sql("SELECT revision FROM workspace_credit_accounts WHERE workspace_id=:workspace FOR UPDATE")
+            .param("workspace", workspace)
+            .query(Long::class.javaObjectType)
+            .optional()
+            .orElseThrow { NotFoundException("크레딧 계정을 찾을 수 없습니다") }
+        return jdbc
+            .sql(REFUND_CYCLE_SQL)
+            .param("workspace", workspace)
+            .param("payment", payment)
+            .query { rs, _ ->
+                RefundCycle(
+                    rs.getBigDecimal("balance"),
+                    rs.getBigDecimal("reserved"),
+                    rs.getLong("revision"),
+                    rs.getBigDecimal("granted_credits"),
+                    rs.getBigDecimal("used_credits"),
+                    rs.getBoolean("attribution_certain"),
+                )
+            }.single()
+    }
+
+    override fun reserve(
+        command: AdminRefundCommand,
+        policyChecked: Boolean,
+    ) {
         val state =
             jdbc
                 .sql(
@@ -67,8 +106,8 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
             .sql(
                 """
                 INSERT INTO admin_billing_operations(operation_id,workspace_id,payment_id,actor_user_id,amount,
-                    recovery_credits,stop_renewal,reason,expected_revision,before_state)
-                SELECT :id,:workspace,:payment,:actor,:amount,:credits,:stop,:reason,:revision,to_jsonb(a)
+                    recovery_credits,stop_renewal,reason,expected_revision,before_state,policy_checked)
+                SELECT :id,:workspace,:payment,:actor,:amount,:credits,:stop,:reason,:revision,to_jsonb(a),:checked
                 FROM workspace_credit_accounts a WHERE workspace_id=:workspace
                 """.trimIndent(),
             ).param("id", command.operationId)
@@ -84,6 +123,7 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
                 command.stopRenewal,
             ).param("reason", command.reason)
             .param("revision", command.expectedRevision)
+            .param("checked", policyChecked)
             .update()
         if (command.recoveryCredits.signum() > 0) {
             changeCredits(command, BigDecimal.ZERO, command.recoveryCredits, "reserve")
@@ -95,14 +135,17 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
         succeeded: Boolean,
     ) {
         val command = operation.command
+        val eventId = if (succeeded && operation.policyChecked) refundEventId(command) else null
         if (command.recoveryCredits.signum() > 0) {
             changeCredits(
                 command,
                 if (succeeded) -command.recoveryCredits else BigDecimal.ZERO,
                 -command.recoveryCredits,
                 if (succeeded) "adjust" else "release",
+                eventId,
             )
         }
+        if (eventId != null) closeRefundedCycle(command, eventId)
         if (succeeded && command.stopRenewal) {
             jdbc
                 .sql(
@@ -128,11 +171,43 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
             .update()
     }
 
+    private fun refundEventId(command: AdminRefundCommand): UUID =
+        jdbc
+            .sql(
+                """
+                SELECT id FROM subscription_payment_events
+                WHERE workspace_id=:workspace AND payment_id=:payment AND kind='refund'
+                    AND operation_key=:key AND amount_krw=:amount
+                """.trimIndent(),
+            ).param("workspace", command.workspaceId)
+            .param("payment", command.paymentId)
+            // Policy-checked operations apply only to orders without prior refunds.
+            .param("key", "${command.workspaceId}:${command.paymentId}:refund:${command.amount}")
+            .param("amount", command.amount)
+            .query(UUID::class.java)
+            .optional()
+            .orElseThrow { ConflictException("카드 취소 기록과 크레딧 회수를 대조해야 합니다") }
+
+    private fun closeRefundedCycle(
+        command: AdminRefundCommand,
+        eventId: UUID,
+    ) {
+        jdbc
+            .sql(
+                "UPDATE workspace_credit_accounts SET refund_closed_payment_id=:payment," +
+                    "refund_closed_event_id=:event WHERE workspace_id=:workspace",
+            ).param("payment", command.paymentId)
+            .param("event", eventId)
+            .param("workspace", command.workspaceId)
+            .update()
+    }
+
     private fun changeCredits(
         command: AdminRefundCommand,
         balance: BigDecimal,
         reserved: BigDecimal,
         kind: String,
+        eventId: UUID? = null,
     ) {
         jdbc
             .sql(
@@ -147,8 +222,8 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
             .sql(
                 """
                 INSERT INTO credit_transactions(id,workspace_id,owner_user_id,kind,balance_delta,reserved_delta,
-                    reason,note,actor_user_id,payment_id)
-                SELECT :id,:workspace,user_id,:kind,:balance,:reserved,'manual',:note,:actor,:payment
+                    reason,note,actor_user_id,payment_id,refund_event_id)
+                SELECT :id,:workspace,user_id,:kind,:balance,:reserved,'manual',:note,:actor,:payment,:event
                 FROM workspaces WHERE id=:workspace
                 """.trimIndent(),
             ).param("id", UUID.randomUUID())
@@ -159,14 +234,26 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
             .param("note", command.reason)
             .param("actor", command.actorUserId.takeUnless { it == UUID(0, 0) })
             .param("payment", command.paymentId)
+            .param("event", eventId, java.sql.Types.OTHER)
             .update()
     }
 
     override fun pending(): List<UUID> =
         jdbc
             .sql(
-                "SELECT operation_id FROM admin_billing_operations " +
-                    "WHERE status='pending' ORDER BY created_at LIMIT 100",
+                """
+                SELECT a.operation_id FROM admin_billing_operations a
+                JOIN toss_billing_orders o ON o.id=a.operation_id AND o.workspace_id=a.workspace_id
+                WHERE a.status='pending' AND (
+                    o.status='failed' OR (o.status='paid' AND a.policy_checked) OR (
+                        o.status IN ('pending','processing') AND o.next_attempt_at<=now()
+                            AND (o.lease_until IS NULL OR o.lease_until<=now())
+                    )
+                )
+                ORDER BY CASE WHEN o.status IN ('paid','failed') THEN 0 ELSE 1 END,
+                    o.next_attempt_at,a.created_at,a.operation_id
+                LIMIT 100
+                """.trimIndent(),
             ).query(UUID::class.java)
             .list()
             .filterNotNull()
@@ -184,9 +271,12 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
         jdbc
             .sql(
                 """
-                SELECT *,status IN ('pending','processing','manual_review') AND
-                    created_at <= now()-interval '1 hour' AS needs_review
-                FROM toss_billing_orders WHERE workspace_id=:workspace ORDER BY created_at DESC LIMIT 100
+                SELECT o.*,(o.status IN ('pending','processing','manual_review') AND
+                    o.created_at <= now()-interval '1 hour') OR EXISTS (
+                        SELECT 1 FROM admin_billing_operations a WHERE a.operation_id=o.id AND a.workspace_id=:workspace
+                            AND a.status='pending' AND NOT a.policy_checked
+                    ) AS needs_review
+                FROM toss_billing_orders o WHERE o.workspace_id=:workspace ORDER BY o.created_at DESC LIMIT 100
                 """.trimIndent(),
             ).param("workspace", workspace)
             .query { rs, _ ->
@@ -338,5 +428,42 @@ class JdbcAdminBillingStore(private val jdbc: JdbcClient) : AdminBillingStore {
             rs.getString("status"),
             rs.getObject("created_at", OffsetDateTime::class.java).toInstant(),
             rs.getObject("updated_at", OffsetDateTime::class.java).toInstant(),
+            rs.getBoolean("policy_checked"),
         )
+
+    private companion object {
+        val REFUND_CYCLE_SQL =
+            """
+            WITH account AS (
+                SELECT * FROM workspace_credit_accounts WHERE workspace_id=:workspace
+            ), paid_grant AS (
+                SELECT c.id,c.granted_amount FROM credit_transactions c CROSS JOIN account a
+                WHERE c.workspace_id=:workspace AND c.payment_id=:payment AND c.kind='cycle_set' AND c.reason='plan_monthly'
+                    AND c.cycle_started_at_after=a.cycle_started_at AND c.cycle_ends_at_after=a.cycle_ends_at
+            ), ledger AS (
+                SELECT
+                    coalesce(sum(-c.balance_delta) FILTER (
+                        WHERE c.created_at>=a.cycle_started_at AND c.kind='consume'),0) AS used_credits,
+                    coalesce(sum(c.reserved_delta) FILTER (WHERE c.created_at<a.cycle_started_at),0) AS prior_reserved,
+                    count(*) FILTER (
+                        WHERE c.created_at>=a.cycle_started_at AND c.kind<>'consume'
+                            AND (c.balance_delta<>0 OR c.kind IN ('cycle_set','cycle_reset'))
+                            AND NOT EXISTS (SELECT 1 FROM paid_grant g WHERE g.id=c.id)
+                    ) AS other_balance_changes
+                FROM credit_transactions c CROSS JOIN account a WHERE c.workspace_id=:workspace
+            )
+            SELECT a.balance,a.reserved,a.revision,ledger.used_credits,
+                coalesce((SELECT max(g.granted_amount) FROM paid_grant g),0) AS granted_credits,
+                (SELECT count(*)=1 AND max(g.granted_amount)=a.allowance AND max(g.granted_amount)>0 FROM paid_grant g)
+                AND ledger.prior_reserved=0 AND ledger.other_balance_changes=0
+                AND a.refund_closed_payment_id IS NULL AND a.cycle_ends_at>clock_timestamp()
+                AND EXISTS (
+                    SELECT 1 FROM workspace_subscriptions s JOIN subscription_payments p
+                        ON p.workspace_id=s.workspace_id AND p.provider=s.provider AND p.plan_id=s.plan_id
+                    WHERE s.workspace_id=:workspace AND p.id=:payment AND p.status='paid'
+                        AND s.cycle_ends_at=a.cycle_ends_at AND s.status IN ('active','canceling')
+                ) AS attribution_certain
+            FROM account a CROSS JOIN ledger
+            """.trimIndent()
+    }
 }

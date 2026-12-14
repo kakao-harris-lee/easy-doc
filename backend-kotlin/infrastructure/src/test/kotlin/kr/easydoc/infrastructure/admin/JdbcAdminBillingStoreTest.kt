@@ -1,27 +1,20 @@
 package kr.easydoc.infrastructure.admin
 
 import kr.easydoc.application.actionguide.ActionGuideCreditReservation
-import kr.easydoc.application.admin.AdminRefundCommand
 import kr.easydoc.application.credit.ReservationResult
 import kr.easydoc.application.illustration.suggestion.IllustrationSuggestionCreditReservation
 import kr.easydoc.core.credit.CreditReason
 import kr.easydoc.core.credit.Credits
 import kr.easydoc.core.exceptions.ConflictException
-import kr.easydoc.infrastructure.PostgresTestSupport
 import kr.easydoc.infrastructure.actionguide.JdbcActionGuideCreditPort
 import kr.easydoc.infrastructure.credit.JdbcCreditAccountRepository
 import kr.easydoc.infrastructure.credit.JdbcCreditCycleReset
 import kr.easydoc.infrastructure.illustration.suggestion.JdbcIllustrationSuggestionCreditPort
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
-import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
-import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.jdbc.datasource.DataSourceTransactionManager
-import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
@@ -29,33 +22,24 @@ import java.util.UUID
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JdbcAdminBillingStoreTest {
-    private lateinit var jdbc: JdbcClient
-    private lateinit var store: JdbcAdminBillingStore
-    private lateinit var transaction: TransactionTemplate
+    private lateinit var fixture: AdminBillingStoreFixture
+    private val jdbc get() = fixture.jdbc
+    private val store get() = fixture.store
+    private val transaction get() = fixture.transaction
 
     @BeforeAll
     fun prepare() {
-        val database = PostgresTestSupport.createEmptyDatabase("admin_billing")
-        val dataSource = DriverManagerDataSource(database.jdbcUrl, database.username, database.password)
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration")
-            .load()
-            .migrate()
-        jdbc = JdbcClient.create(dataSource)
-        store = JdbcAdminBillingStore(jdbc)
-        transaction = TransactionTemplate(DataSourceTransactionManager(dataSource))
+        fixture = AdminBillingStoreFixture("admin_billing")
     }
 
     @Test
     fun `reservation reduces availability without changing balance and settlement preserves ledger`() {
-        val command = command()
+        val command = fixture.command()
         transaction.executeWithoutResult {
             store.lock(command.workspaceId)
             store.reserve(command)
         }
-        assertAccount(command.workspaceId, "10", "4")
+        fixture.assertAccount(command.workspaceId, "10", "4")
         transaction.executeWithoutResult {
             val owner = command.actorUserId
             val workspace = command.workspaceId
@@ -81,7 +65,7 @@ class JdbcAdminBillingStoreTest {
             store.lock(command.workspaceId)
             store.settle(operation, true)
         }
-        assertAccount(command.workspaceId, "6", "0")
+        fixture.assertAccount(command.workspaceId, "6", "0")
         assertThat(store.operation(command.operationId)?.status).isEqualTo("completed")
         val delta =
             jdbc
@@ -95,7 +79,7 @@ class JdbcAdminBillingStoreTest {
 
     @Test
     fun `definitive failure releases reserve and leaves balance intact`() {
-        val command = command()
+        val command = fixture.command()
         transaction.executeWithoutResult {
             store.lock(command.workspaceId)
             store.reserve(command)
@@ -105,13 +89,13 @@ class JdbcAdminBillingStoreTest {
             store.lock(command.workspaceId)
             store.settle(operation, false)
         }
-        assertAccount(command.workspaceId, "10", "0")
+        fixture.assertAccount(command.workspaceId, "10", "0")
         assertThat(store.operation(command.operationId)?.status).isEqualTo("failed")
     }
 
     @Test
     fun `stale confirmation and unavailable credit reject without a durable operation`() {
-        val command = command()
+        val command = fixture.command()
         assertThatThrownBy {
             transaction.executeWithoutResult {
                 store.lock(command.workspaceId)
@@ -125,12 +109,12 @@ class JdbcAdminBillingStoreTest {
             }
         }.isInstanceOf(ConflictException::class.java)
         assertThat(store.operation(command.operationId)).isNull()
-        assertAccount(command.workspaceId, "10", "0")
+        fixture.assertAccount(command.workspaceId, "10", "0")
     }
 
     @Test
     fun `admin action UUID prevents different payload and completed replay`() {
-        val command = command()
+        val command = fixture.command()
         transaction.executeWithoutResult {
             store.lock(command.workspaceId)
             assertThat(
@@ -168,7 +152,7 @@ class JdbcAdminBillingStoreTest {
     @Test
     @Suppress("LongMethod") // Replay, snapshot and cross-namespace checks share one durable request fixture.
     fun `management revision rejects stale requests but accepted UUID replays and audit excludes raw snapshots`() {
-        val command = command()
+        val command = fixture.command()
         val current =
             JdbcAdminOperationsQuery(
                 jdbc,
@@ -263,7 +247,7 @@ class JdbcAdminBillingStoreTest {
 
     @Test
     fun `refund hold prevents paid allowance replacement and cycle expiration`() {
-        val command = command()
+        val command = fixture.command()
         jdbc
             .sql("UPDATE workspace_credit_accounts SET cycle_ends_at=now()-interval '1 day' WHERE workspace_id=:id")
             .param("id", command.workspaceId)
@@ -289,13 +273,13 @@ class JdbcAdminBillingStoreTest {
         transaction.executeWithoutResult {
             JdbcCreditCycleReset(jdbc, ZoneId.of("Asia/Seoul")).reset(Instant.now(), 100)
         }
-        assertAccount(command.workspaceId, "10", "4")
+        fixture.assertAccount(command.workspaceId, "10", "4")
     }
 
     @Test
     @Suppress("LongMethod") // Coordinate two transactions then verify operational versus lease-only version changes.
     fun `row local billing revision never waits for a locked workspace and ignores lease churn`() {
-        val command = command()
+        val command = fixture.command()
         val workspace = command.workspaceId
         jdbc
             .sql(
@@ -369,7 +353,7 @@ class JdbcAdminBillingStoreTest {
 
     @Test
     fun `card deletion start is set on entering pending and reset after completion and reentry`() {
-        val command = command()
+        val command = fixture.command()
         jdbc
             .sql(
                 """
@@ -415,7 +399,7 @@ class JdbcAdminBillingStoreTest {
     fun `refund queue promotes uncertain outcomes and excludes completed or failed operations`() {
         val requests =
             listOf("pending", "manual_review", "paid", "failed").associateWith { state ->
-                val input = command()
+                val input = fixture.command()
                 transaction.executeWithoutResult { store.reserve(input) }
                 jdbc
                     .sql(
@@ -471,54 +455,5 @@ class JdbcAdminBillingStoreTest {
                 },
             )
         }
-    }
-
-    private fun command(): AdminRefundCommand {
-        val owner = UUID.randomUUID()
-        val workspace = UUID.randomUUID()
-        jdbc
-            .sql(
-                "INSERT INTO users(id,email,password_hash) VALUES(:id,:email,'hash')",
-            ).param("id", owner)
-            .param("email", "$owner@example.test")
-            .update()
-        jdbc
-            .sql(
-                "INSERT INTO workspaces(id,user_id,name) VALUES(:id,:owner,'billing')",
-            ).param("id", workspace)
-            .param("owner", owner)
-            .update()
-        jdbc
-            .sql(
-                "INSERT INTO workspace_credit_accounts(workspace_id,balance,reserved,allowance) VALUES(:id,10,0,0)",
-            ).param("id", workspace)
-            .update()
-        return AdminRefundCommand(
-            UUID.randomUUID(),
-            workspace,
-            UUID.randomUUID(),
-            owner,
-            1000,
-            BigDecimal("4.0"),
-            false,
-            "고객 환불",
-            0,
-        )
-    }
-
-    private fun assertAccount(
-        workspace: UUID,
-        balance: String,
-        reserved: String,
-    ) {
-        val actual =
-            jdbc
-                .sql(
-                    "SELECT balance,reserved FROM workspace_credit_accounts WHERE workspace_id=:id",
-                ).param("id", workspace)
-                .query { rs, _ -> rs.getBigDecimal("balance") to rs.getBigDecimal("reserved") }
-                .single()
-        assertThat(actual.first).isEqualByComparingTo(balance)
-        assertThat(actual.second).isEqualByComparingTo(reserved)
     }
 }

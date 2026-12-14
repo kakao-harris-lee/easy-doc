@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { test, expect } from '@playwright/test'
-import type { AdminBillingRequest, AdminBillingView } from '../src/api/adminBillingTypes'
+import type {
+  AdminBillingRequest,
+  AdminBillingView,
+  AdminRefundPreview,
+} from '../src/api/adminBillingTypes'
 import type { AdminWorkspaceListResponse, UserResponse } from '../src/api/types'
 import type { AdminOperationsResponse } from '../src/api/adminOperationsTypes'
 import {
@@ -149,6 +153,16 @@ test.describe('Toss test billing', () => {
     const renewed = await read()
     expect(renewed.subscription.status).toBe('active')
     expect(renewed.payments.every((p: { status: string }) => p.status === 'paid')).toBe(true)
+    await page.reload()
+    await page.getByRole('button', { name: '구독 갱신 중단', exact: true }).click()
+    await expect(page.getByRole('status')).toContainText('다음 자동결제가 중단되었습니다.')
+    const canceled = await read()
+    expect(canceled.subscription.status).toBe('canceling')
+    expect(canceled.payments.every((p: { status: string }) => p.status === 'paid')).toBe(true)
+    const creditsUrl = `${API_BASE_URL}/workspaces/${workspace}/credits`
+    const creditsBeforeRefund = await request.get(creditsUrl, { headers })
+    expect(creditsBeforeRefund.status()).toBe(200)
+    expect(await creditsBeforeRefund.json()).toMatchObject({ balance: 50, available: 50 })
     sql(
       `UPDATE users SET is_admin=true WHERE id=(SELECT user_id FROM workspaces WHERE id='${workspace}')`,
     )
@@ -156,55 +170,73 @@ test.describe('Toss test billing', () => {
     expect(adminIdentity.status()).toBe(200)
     const adminUser = (await adminIdentity.json()) as UserResponse
     expect(adminUser.is_admin).toBe(true)
-    const refundRequests: string[] = []
     const month = new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Asia/Seoul',
       year: 'numeric',
       month: '2-digit',
     }).format(new Date())
-    // Refund both real test approvals; replay each operation to verify idempotency at the HTTP boundary.
-    for (const payment of renewed.payments as Array<{ id: string }>) {
-      const path = `${API_BASE_URL}/admin/workspaces/${workspace}/payments/${payment.id}/refund`
-      for (const amount of [40_000, 59_000]) {
-        const accountResponse = await request.get(
-          `${API_BASE_URL}/admin/workspaces/${workspace}/monthly-summary?month=${month}`,
-          { headers },
-        )
-        expect(accountResponse.status()).toBe(200)
-        const account = await accountResponse.json()
-        const data = {
-          operation_id: crypto.randomUUID(),
-          amount,
-          recovery_credits: 0,
-          stop_renewal: false,
-          reason: '격리된 Toss 테스트 환불',
-          expected_revision: account.current.revision,
-        }
-        expect((await request.post(path, { headers, data })).status()).toBe(200)
-        expect((await request.post(path, { headers, data })).status()).toBe(200)
-        refundRequests.push(data.operation_id)
-        const recovered = await request.get(
-          `${API_BASE_URL}/admin/workspaces/${workspace}/billing/requests/${data.operation_id}`,
-          { headers },
-        )
-        expect(recovered.status()).toBe(200)
-        const operation = (await recovered.json()) as AdminBillingRequest
-        expect(operation).toMatchObject({
-          operation_id: data.operation_id,
-          kind: 'refund',
-          status: 'completed',
-        })
-        expect(Number.isFinite(Date.parse(operation.created_at))).toBe(true)
-        expect(Number.isFinite(Date.parse(operation.updated_at))).toBe(true)
-      }
+    // Only the payment associated with the current credit cycle can be refunded automatically.
+    const oldPayment = initial.payments[0].id as string
+    const currentPayment = renewed.payments.find((p: { id: string }) => p.id !== oldPayment)
+      .id as string
+    const refundPath = (payment: string) =>
+      `${API_BASE_URL}/admin/workspaces/${workspace}/payments/${payment}/refund`
+    const oldPreviewResponse = await request.get(`${refundPath(oldPayment)}-preview`, { headers })
+    expect(oldPreviewResponse.status()).toBe(200)
+    const oldPreview = (await oldPreviewResponse.json()) as AdminRefundPreview
+    expect(oldPreview).toMatchObject({ allowed: false, amount: 0, recovery_credits: 0 })
+    expect(oldPreview.blocked_reason).toBeTruthy()
+
+    const previewResponse = await request.get(`${refundPath(currentPayment)}-preview`, { headers })
+    expect(previewResponse.status()).toBe(200)
+    const preview = (await previewResponse.json()) as AdminRefundPreview
+    expect(preview).toMatchObject({
+      allowed: true,
+      granted_credits: 50,
+      used_credits: 0,
+      amount: 99_000,
+      recovery_credits: 50,
+      stop_renewal: true,
+    })
+    const data = {
+      operation_id: crypto.randomUUID(),
+      amount: preview.amount,
+      recovery_credits: preview.recovery_credits,
+      stop_renewal: preview.stop_renewal,
+      reason: '격리된 Toss 테스트 환불',
+      expected_revision: preview.expected_revision,
     }
+    expect((await request.post(refundPath(oldPayment), { headers, data })).status()).toBe(409)
+    expect((await request.post(refundPath(currentPayment), { headers, data })).status()).toBe(200)
+    expect((await request.post(refundPath(currentPayment), { headers, data })).status()).toBe(200)
+    const recovered = await request.get(
+      `${API_BASE_URL}/admin/workspaces/${workspace}/billing/requests/${data.operation_id}`,
+      { headers },
+    )
+    expect(recovered.status()).toBe(200)
+    const operation = (await recovered.json()) as AdminBillingRequest
+    expect(operation).toMatchObject({
+      operation_id: data.operation_id,
+      kind: 'refund',
+      status: 'completed',
+    })
+    expect(Number.isFinite(Date.parse(operation.created_at))).toBe(true)
+    expect(Number.isFinite(Date.parse(operation.updated_at))).toBe(true)
     const refunded = await read()
-    expect(
-      refunded.payments.every(
-        (p: { status: string; refunded_amount: number }) =>
-          p.status === 'refunded' && p.refunded_amount === 99_000,
-      ),
-    ).toBe(true)
+    expect(refunded.payments).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: oldPayment, status: 'paid', refunded_amount: 0 }),
+        expect.objectContaining({
+          id: currentPayment,
+          status: 'refunded',
+          refunded_amount: 99_000,
+        }),
+      ]),
+    )
+    const credits = await request.get(creditsUrl, { headers })
+    expect(credits.status()).toBe(200)
+    expect(await credits.json()).toMatchObject({ balance: 0, available: 0 })
+    expect(refunded.subscription.status).toBe('canceling')
     const billingResponse = await request.get(
       `${API_BASE_URL}/admin/workspaces/${workspace}/billing`,
       { headers },
@@ -212,21 +244,16 @@ test.describe('Toss test billing', () => {
     expect(billingResponse.status()).toBe(200)
     const billing = (await billingResponse.json()) as AdminBillingView
     const refundAudit =
-      billing.audit?.filter((entry) => refundRequests.includes(entry.operation_id)) ?? []
-    expect(refundAudit).toHaveLength(4)
-    expect(new Set(refundAudit.map((entry) => entry.operation_id)).size).toBe(4)
-    for (const entry of refundAudit) {
-      expect(entry).toMatchObject({
-        actor_user_id: adminUser.id,
-        action: 'refund',
-        status: 'completed',
-        reason: '격리된 Toss 테스트 환불',
-      })
-      expect(renewed.payments.map((payment: { id: string }) => payment.id)).toContain(
-        entry.target_id,
-      )
-      expect(Number.isFinite(Date.parse(entry.created_at))).toBe(true)
-    }
+      billing.audit?.filter((entry) => entry.operation_id === data.operation_id) ?? []
+    expect(refundAudit).toHaveLength(1)
+    expect(refundAudit[0]).toMatchObject({
+      actor_user_id: adminUser.id,
+      action: 'refund',
+      status: 'completed',
+      reason: '격리된 Toss 테스트 환불',
+      target_id: currentPayment,
+    })
+    expect(Number.isFinite(Date.parse(refundAudit[0]!.created_at))).toBe(true)
     expect(JSON.stringify(billing)).not.toMatch(
       /"(?:billing_key|payment_key|customer_key|raw_response|provider_response|encrypted_key)"/,
     )
@@ -253,18 +280,18 @@ test.describe('Toss test billing', () => {
       refunded_krw: 0,
       recent_events: [],
     })
+    await expect.poll(async () => (await read()).billing_state, { timeout: 90_000 }).toBe('revoked')
     await page.reload()
-    await page.getByRole('button', { name: '구독 갱신 중단', exact: true }).click()
-    await expect(page.getByText('현재 이용 기간이 끝나면 구독이 종료됩니다.')).toBeVisible()
-    expect((await read()).billing_state).toBe('revoked')
+    await expect(page.getByText(/구독 종료 예정/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '결제 카드 변경' })).toHaveCount(0)
     await page.goto(`/admin?tab=workspaces&workspace=${workspace}&month=${month}`)
     await expect(page.getByRole('region', { name: '결제 운영 관리' })).toBeVisible()
     await expect(page.getByLabel('조회 월', { exact: true })).toHaveValue(month)
     const refundDetails = page
       .locator('details')
-      .filter({ has: page.getByText('환불 관리 작업 4건', { exact: true }) })
+      .filter({ has: page.getByText('환불 관리 작업 1건', { exact: true }) })
     await refundDetails.locator('summary').click()
-    await expect(refundDetails.getByText(new RegExp(refundRequests[0]!))).toBeVisible()
+    await expect(refundDetails.getByText(new RegExp(data.operation_id))).toBeVisible()
     await page.reload()
     await expect(page.getByRole('region', { name: '결제 운영 관리' })).toBeVisible()
     await expect(page.getByLabel('조회 월', { exact: true })).toHaveValue(month)

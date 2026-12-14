@@ -1,17 +1,37 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { getTossReceipt, refundTossPayment } from '../../api/subscriptions'
-import { readAdminMonthlySummary } from '../../api/admin'
+import {
+  getAdminBillingRequest,
+  getTossReceipt,
+  previewTossRefund,
+  refundTossPayment,
+} from '../../api/subscriptions'
+import { ApiError } from '../../api/client'
 import { PaymentActions } from './PaymentActions'
 
-vi.mock('../../api/subscriptions', () => ({ getTossReceipt: vi.fn(), refundTossPayment: vi.fn() }))
-vi.mock('../../api/admin', () => ({ readAdminMonthlySummary: vi.fn() }))
+vi.mock('../../api/subscriptions', () => ({
+  getAdminBillingRequest: vi.fn(),
+  getTossReceipt: vi.fn(),
+  previewTossRefund: vi.fn(),
+  refundTossPayment: vi.fn(),
+}))
+const preview = {
+  payment_id: 'payment',
+  original_amount: 1000,
+  granted_credits: 50,
+  used_credits: 30,
+  recovery_credits: 20,
+  amount: 400,
+  stop_renewal: true,
+  expected_revision: 1,
+  allowed: true,
+  blocked_reason: null,
+}
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(readAdminMonthlySummary).mockResolvedValue({
-    current: { balance: 50, reserved: 0, available: 50, revision: 1 },
-  } as Awaited<ReturnType<typeof readAdminMonthlySummary>>)
+  sessionStorage.clear()
+  vi.mocked(previewTossRefund).mockResolvedValue(preview)
 })
 const payment = {
   id: 'payment',
@@ -28,7 +48,7 @@ it('keeps the refund operation id when a response is lost', async () => {
     workspace_id: 'workspace',
     payment_id: 'payment',
     amount: 400,
-    recovery_credits: 0,
+    recovery_credits: 20,
     stop_renewal: true,
     reason: '고객 요청',
     status: 'pending',
@@ -39,11 +59,12 @@ it('keeps the refund operation id when a response is lost', async () => {
     user = userEvent.setup()
   render(<PaymentActions workspace="workspace" payment={payment} admin onChanged={changed} />)
   await user.click(screen.getByText('테스트 환불'))
-  await user.click(screen.getByRole('button', { name: '현재 크레딧 확인' }))
+  await user.click(screen.getByRole('button', { name: '환불 예상 내역 확인' }))
   await user.type(await screen.findByLabelText('처리 사유'), '고객 요청')
   await user.click(screen.getByLabelText('환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.'))
-  await user.clear(screen.getByLabelText('환불 금액 (원)'))
-  await user.type(screen.getByLabelText('환불 금액 (원)'), '400')
+  expect(screen.getByText('400원')).toBeInTheDocument()
+  expect(screen.getByText('20크레딧')).toBeInTheDocument()
+  expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '테스트 환불 실행' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('결과를 확인하지 못했습니다')
   await user.click(screen.getByRole('button', { name: '같은 환불 요청 결과 확인' }))
@@ -56,7 +77,7 @@ it('keeps the refund operation id when a response is lost', async () => {
     expect.objectContaining({
       operation_id: expect.any(String),
       amount: 400,
-      recovery_credits: 0,
+      recovery_credits: 20,
       expected_revision: 1,
     }),
   )
@@ -75,4 +96,46 @@ it('rejects a non-HTTPS receipt and opens a verified link without sending a refe
   expect(screen.queryByRole('link')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '결제 기록 확인' }))
   expect(await screen.findByRole('link')).toHaveAttribute('rel', 'noopener noreferrer')
+})
+
+it('shows the server review reason and prevents submitting a blocked refund', async () => {
+  vi.mocked(previewTossRefund).mockResolvedValue({
+    ...preview,
+    allowed: false,
+    amount: 0,
+    recovery_credits: 0,
+    blocked_reason: '과거 결제는 수동 검토가 필요합니다.',
+  })
+  const user = userEvent.setup()
+  render(<PaymentActions workspace="workspace" payment={payment} admin onChanged={vi.fn()} />)
+  await user.click(screen.getByText('테스트 환불'))
+  await user.click(screen.getByRole('button', { name: '환불 예상 내역 확인' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('과거 결제는 수동 검토가 필요합니다.')
+  expect(screen.queryByRole('button', { name: '테스트 환불 실행' })).not.toBeInTheDocument()
+  expect(refundTossPayment).not.toHaveBeenCalled()
+})
+
+it('requires a fresh preview and confirmation when a stale request was never accepted', async () => {
+  vi.mocked(refundTossPayment).mockRejectedValue(new ApiError(409, '사용량이 변경되었습니다.'))
+  vi.mocked(getAdminBillingRequest).mockRejectedValue(new ApiError(404, '요청 없음'))
+  vi.mocked(previewTossRefund)
+    .mockResolvedValueOnce(preview)
+    .mockResolvedValueOnce({
+      ...preview,
+      expected_revision: 2,
+      amount: 300,
+      used_credits: 35,
+      recovery_credits: 15,
+    })
+  const user = userEvent.setup()
+  render(<PaymentActions workspace="workspace" payment={payment} admin onChanged={vi.fn()} />)
+  await user.click(screen.getByText('테스트 환불'))
+  await user.click(screen.getByRole('button', { name: '환불 예상 내역 확인' }))
+  await user.type(await screen.findByLabelText('처리 사유'), '고객 요청')
+  await user.click(screen.getByLabelText('환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.'))
+  await user.click(screen.getByRole('button', { name: '테스트 환불 실행' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('환불 예상 내역을 다시 확인')
+  await user.click(screen.getByRole('button', { name: '환불 예상 내역 확인' }))
+  expect(await screen.findByText('300원')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '테스트 환불 실행' })).toBeDisabled()
 })

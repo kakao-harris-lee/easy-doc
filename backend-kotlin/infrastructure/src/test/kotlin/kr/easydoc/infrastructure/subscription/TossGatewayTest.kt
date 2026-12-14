@@ -1,11 +1,14 @@
 package kr.easydoc.infrastructure.subscription
 
 import com.sun.net.httpserver.HttpServer
+import kr.easydoc.application.subscription.TossUncertain
 import kr.easydoc.core.security.Secret
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.InetSocketAddress
 import java.net.URI
 import java.util.UUID
@@ -86,6 +89,56 @@ class TossGatewayTest {
             exchange.responseBody.use { it.write(body) }
         }
         assertThatThrownBy { gateway.find(UUID.randomUUID()) }.hasMessageNotContaining("never echo")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "null", "\"0\"", "0.5", "2147483648", "-1", "1001"])
+    fun `missing or malformed provider balance cannot become a confirmed refund`(balance: String) {
+        val order = UUID.randomUUID()
+        server.createContext("/v1/payments/orders/$order") { exchange ->
+            val balanceField = if (balance.isEmpty()) "" else "\"balanceAmount\":$balance,"
+            val body =
+                """
+                {"paymentKey":"payment-test","orderId":"$order","status":"CANCELED",
+                "type":"BILLING","method":"카드","currency":"KRW",$balanceField"totalAmount":1000}
+                """.trimIndent().toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+
+        assertThatThrownBy { gateway.find(order) }.isInstanceOf(TossUncertain::class.java)
+    }
+
+    @Test
+    fun `refund passes the expected provider balance with the original idempotency key`() {
+        val operation = UUID.randomUUID()
+        val order = UUID.randomUUID()
+        server.createContext("/v1/payments/payment-test/cancel") { exchange ->
+            assertThat(exchange.requestHeaders.getFirst("Idempotency-Key")).isEqualTo(operation.toString())
+            assertThat(String(exchange.requestBody.readAllBytes()))
+                .contains("\"cancelAmount\":400", "\"refundableAmount\":900")
+            val body =
+                """
+                {"paymentKey":"payment-test","orderId":"$order","status":"PARTIAL_CANCELED",
+                "type":"BILLING","method":"카드","currency":"KRW","totalAmount":1000,"balanceAmount":500}
+                """.trimIndent().toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+
+        assertThat(gateway.refund(Secret("payment-test"), 400, operation, 900).remainingAmount).isEqualTo(500)
+    }
+
+    @Test
+    fun `provider refund balance mismatch requires a fresh lookup`() {
+        server.createContext("/v1/payments/payment-test/cancel") { exchange ->
+            val body = """{"code":"NOT_MATCHES_REFUNDABLE_AMOUNT"}""".toByteArray()
+            exchange.sendResponseHeaders(400, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+
+        assertThatThrownBy { gateway.refund(Secret("payment-test"), 400, UUID.randomUUID(), 900) }
+            .isInstanceOf(TossUncertain::class.java)
     }
 
     @Test

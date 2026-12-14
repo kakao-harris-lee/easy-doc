@@ -1,12 +1,14 @@
 package kr.easydoc.api.admin
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import kr.easydoc.api.auth.AuthenticatedUser
 import kr.easydoc.application.admin.AdminBillingActionView
 import kr.easydoc.application.admin.AdminBillingService
 import kr.easydoc.application.admin.AdminRefundCommand
 import kr.easydoc.application.admin.AdminRefundOperation
+import kr.easydoc.application.admin.AdminRefundPreview
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.GetMapping
@@ -50,6 +52,12 @@ class AdminBillingController(
             "actions" to service.actions(workspace).map(AdminBillingActionResponse::of),
         ) + state
     }
+
+    @GetMapping("/admin/workspaces/{workspace_id}/payments/{id}/refund-preview")
+    fun previewRefund(
+        @PathVariable("workspace_id") workspace: UUID,
+        @PathVariable id: UUID,
+    ): AdminRefundPreviewResponse = AdminRefundPreviewResponse.of(service.previewRefund(workspace, id))
 
     @PostMapping("/admin/workspaces/{workspace_id}/payments/{id}/refund", consumes = ["application/json"])
     fun refund(
@@ -144,6 +152,38 @@ data class AdminBillingActionRequest
     ) {
         override fun toString(): String = "AdminBillingActionRequest(operationId=$operationId, reason=[MASKED])"
     }
+
+@Suppress("LongParameterList") // The preview exposes every value the administrator confirms.
+data class AdminRefundPreviewResponse(
+    @get:JsonProperty("payment_id") val paymentId: UUID,
+    @get:JsonProperty("original_amount") val originalAmount: Int,
+    @get:JsonProperty("granted_credits") val grantedCredits: BigDecimal,
+    @get:JsonProperty("used_credits") val usedCredits: BigDecimal,
+    @get:JsonProperty("recovery_credits") val recoveryCredits: BigDecimal,
+    val amount: Int,
+    @get:JsonProperty("stop_renewal") val stopRenewal: Boolean,
+    @get:JsonProperty("expected_revision") val expectedRevision: Long,
+    val allowed: Boolean,
+    @get:JsonProperty("blocked_reason")
+    @get:JsonInclude(JsonInclude.Include.ALWAYS)
+    val blockedReason: String?,
+) {
+    companion object {
+        fun of(preview: AdminRefundPreview): AdminRefundPreviewResponse =
+            AdminRefundPreviewResponse(
+                preview.paymentId,
+                preview.originalAmount,
+                preview.grantedCredits,
+                preview.usedCredits,
+                preview.recoveryCredits,
+                preview.amount,
+                preview.stopRenewal,
+                preview.expectedRevision,
+                preview.allowed,
+                preview.blockedReason,
+            )
+    }
+}
 
 data class AdminRefundResponse(
     @get:JsonProperty("operation_id") val operationId: UUID,

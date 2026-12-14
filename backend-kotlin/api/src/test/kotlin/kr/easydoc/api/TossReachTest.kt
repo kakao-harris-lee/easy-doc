@@ -33,6 +33,7 @@ import java.util.UUID
         "easydoc.payment.provider=toss_test",
         "easydoc.payment.purchase-enabled=true",
         "easydoc.payment.auto-charge-enabled=true",
+        "easydoc.credits.enforced=true",
         "easydoc.payment.toss-client-key=test_ck_fixture",
         "easydoc.payment.toss-secret-key=test_sk_fixture",
     ],
@@ -90,6 +91,145 @@ class TossReachTest {
     }
 
     @Test
+    fun `refund preview and confirmed full refund revoke only paid credits`() {
+        val token = account()
+        val workspace = workspace(token)
+        val base = "/workspaces/$workspace/subscription"
+        val payment = approveStart(token, base)
+        assertThat(send("/admin/workspaces/$workspace/payments/$payment/refund-preview", token).statusCode())
+            .isEqualTo(403)
+        database.execute(
+            "UPDATE users SET is_admin=true WHERE id=(SELECT user_id FROM workspaces WHERE id='$workspace')",
+        )
+
+        val previewPath = "/admin/workspaces/$workspace/payments/$payment/refund-preview"
+        val previewResponse = send(previewPath, token)
+        assertThat(previewResponse.statusCode()).withFailMessage(previewResponse.body()).isEqualTo(200)
+        val preview = json.readTree(previewResponse.body())
+        assertUnusedFullRefundPreview(preview, payment)
+
+        val operation = UUID.randomUUID()
+        val refundPath = "/admin/workspaces/$workspace/payments/$payment/refund"
+        val confirmed =
+            """{"operation_id":"$operation","amount":${preview["amount"].asInt()},
+                "recovery_credits":${preview["recovery_credits"].decimalValue()},
+                "stop_renewal":${preview["stop_renewal"].asBoolean()},
+                "reason":"미사용 전액 환불","expected_revision":${preview["expected_revision"].asLong()}}"""
+        val mismatch = confirmed.replace("99000", "98000")
+        assertThat(send(refundPath, token, "POST", mismatch).statusCode()).isEqualTo(409)
+        assertThat(gateway.refunds[operation]).isNull()
+        assertThat(creditValue("SELECT balance FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
+            .isEqualByComparingTo("50")
+
+        val refund = send(refundPath, token, "POST", confirmed)
+        assertFullRefundSettled(refund, workspace, payment)
+
+        toss.runDue()
+        assertCardReplacementKeepsCancellation(token, base, workspace)
+
+        database.execute(
+            "UPDATE users SET is_admin=false WHERE id=(SELECT user_id FROM workspaces WHERE id='$workspace')",
+        )
+        val document = """{"text":"가 가 가 ${"가".repeat(2494)}"}"""
+        assertThat(send("/documents", token, "POST", document).statusCode()).isEqualTo(402)
+    }
+
+    @Test
+    fun `used credits yield prorated refund and only their remaining allowance is revoked`() {
+        val token = account()
+        val workspace = workspace(token)
+        val base = "/workspaces/$workspace/subscription"
+        val started = json.readTree(send("$base/billing", token, "POST", """{"plan_id":"start"}""").body())
+        val payment = UUID.fromString(started["session_id"].asString())
+        val completion = """{"session_id":"$payment","customer_key":"${started["customer_key"].asString()}",
+            "auth_key":"synthetic-auth"}"""
+        assertThat(send("$base/billing/complete", token, "POST", completion).statusCode()).isEqualTo(200)
+
+        val owner = database.queryFirstColumn("SELECT user_id FROM workspaces WHERE id='$workspace'").single()
+        database.execute(
+            """
+            UPDATE workspace_credit_accounts SET balance=40 WHERE workspace_id='$workspace';
+            INSERT INTO credit_transactions
+                (id,workspace_id,owner_user_id,kind,balance_delta,reserved_delta,reason,created_at)
+            VALUES
+                ('${UUID.randomUUID()}','$workspace','$owner','reserve',0,10,'conversion',now()),
+                ('${UUID.randomUUID()}','$workspace','$owner','consume',-10,-10,'conversion',now())
+            """.trimIndent(),
+        )
+        database.execute(
+            "UPDATE users SET is_admin=true WHERE id=(SELECT user_id FROM workspaces WHERE id='$workspace')",
+        )
+
+        val preview =
+            json.readTree(
+                send("/admin/workspaces/$workspace/payments/$payment/refund-preview", token).body(),
+            )
+        assertThat(preview["allowed"].asBoolean()).isTrue()
+        assertThat(preview["granted_credits"].decimalValue()).isEqualByComparingTo("50")
+        assertThat(preview["used_credits"].decimalValue()).isEqualByComparingTo("10")
+        assertThat(preview["recovery_credits"].decimalValue()).isEqualByComparingTo("40")
+        assertThat(preview["amount"].asInt()).isEqualTo(79200)
+
+        val operation = UUID.randomUUID()
+        val refundPath = "/admin/workspaces/$workspace/payments/$payment/refund"
+        val confirmed =
+            """{"operation_id":"$operation","amount":79200,"recovery_credits":40,
+                "stop_renewal":true,"reason":"사용분 비례 환불",
+                "expected_revision":${preview["expected_revision"].asLong()}}"""
+        assertThat(send(refundPath, token, "POST", confirmed).statusCode()).isEqualTo(200)
+        assertThat(database.queryInt("SELECT refunded_amount FROM subscription_payments WHERE id='$payment'"))
+            .isEqualTo(79200)
+        assertThat(creditValue("SELECT balance FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
+            .isZero()
+        assertThat(
+            creditValue(
+                "SELECT sum(balance_delta) FROM credit_transactions " +
+                    "WHERE payment_id='$payment' AND kind='adjust' AND refund_event_id IS NOT NULL",
+            ),
+        ).isEqualByComparingTo("-40")
+    }
+
+    @Test
+    fun `externally confirmed full cancellation settles entitlement exactly once`() {
+        val token = account()
+        val workspace = workspace(token)
+        val base = "/workspaces/$workspace/subscription"
+        val started = json.readTree(send("$base/billing", token, "POST", """{"plan_id":"start"}""").body())
+        val payment = UUID.fromString(started["session_id"].asString())
+        val completion = """{"session_id":"$payment","customer_key":"${started["customer_key"].asString()}",
+            "auth_key":"synthetic-auth"}"""
+        assertThat(send("$base/billing/complete", token, "POST", completion).statusCode()).isEqualTo(200)
+
+        database.execute(
+            "UPDATE users SET is_admin=true WHERE id=(SELECT user_id FROM workspaces WHERE id='$workspace')",
+        )
+        gateway.payments[payment] =
+            gateway.payments.getValue(payment).copy(status = "CANCELED", remainingAmount = 0)
+        assertThat(send("/admin/workspaces/$workspace/payments/$payment/refund-preview", token).statusCode())
+            .isEqualTo(200)
+
+        toss.recheck(payment)
+        toss.recheck(payment)
+
+        assertThat(database.queryFirstColumn("SELECT status FROM subscription_payments WHERE id='$payment'"))
+            .containsExactly("refunded")
+        assertThat(database.queryInt("SELECT refunded_amount FROM subscription_payments WHERE id='$payment'"))
+            .isEqualTo(99000)
+        val subscriptionStatus =
+            database.queryFirstColumn("SELECT status FROM workspace_subscriptions WHERE workspace_id='$workspace'")
+        assertThat(subscriptionStatus)
+            .containsExactly("canceling")
+        assertThat(creditValue("SELECT balance FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
+            .isZero()
+        assertThat(
+            database.queryInt(
+                "SELECT count(*) FROM credit_transactions WHERE workspace_id='$workspace' " +
+                    "AND kind='adjust' AND reason='refund'",
+            ),
+        ).isEqualTo(1)
+    }
+
+    @Test
     fun `lost approval response recovers once through lookup then refund and cancellation stay idempotent`() {
         val token = account()
         val workspace = workspace(token)
@@ -111,7 +251,7 @@ class TossReachTest {
         assertThat(gateway.charges[id]).isEqualTo(1)
         assertThat(creditValue("SELECT balance FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
             .isEqualByComparingTo("50")
-        database.execute("UPDATE workspace_credit_accounts SET balance=17 WHERE workspace_id='$workspace'")
+        recordConsumedCredits(workspace, id, consumed = 33, remaining = 17)
         // A forged webhook never changes credits directly, and server reconciliation cannot replenish them.
         val hook = """{"eventType":"PAYMENT_STATUS_CHANGED",
                 "data":{"orderId":"$id",
@@ -125,9 +265,8 @@ class TossReachTest {
         replaceCardPreservingUsage(token, workspace)
         val stranger = account()
         assertThat(send("$base/billing/complete", stranger, "POST", payload).statusCode()).isEqualTo(404)
-        assertRefundAndReplay(token, workspace, id)
-        refundWithLostResponse(token, workspace, id)
         assertThat(send(base, token, "DELETE").statusCode()).isEqualTo(200)
+        refundWithLostResponse(token, workspace, id)
         assertThat(gateway.revocations).isGreaterThan(0)
         database.execute(
             "UPDATE workspace_subscriptions SET cycle_ends_at=now()-interval '1 day' WHERE workspace_id='$workspace'",
@@ -138,63 +277,166 @@ class TossReachTest {
         assertThat(gateway.charges[id]).isEqualTo(1)
     }
 
-    private fun assertRefundAndReplay(
-        token: String,
-        workspace: String,
-        id: UUID,
-    ) {
-        val refund = "/admin/workspaces/$workspace/payments/$id/refund"
-        val operation = UUID.randomUUID()
-        val revision =
-            database.queryInt(
-                "SELECT revision FROM workspace_credit_accounts WHERE workspace_id='$workspace'",
-            )
-        val refundBody = """{"operation_id":"$operation","amount":400,"recovery_credits":2.5,
-            "stop_renewal":false,"reason":"고객 요청 부분 환불","expected_revision":$revision}"""
-        assertThat(send(refund, token, "POST", refundBody).statusCode()).isEqualTo(403)
-        assertThat(send("/admin/workspaces/$workspace/billing", token).statusCode()).isEqualTo(403)
-        database.execute(
-            "UPDATE users SET is_admin=true WHERE id=(SELECT user_id FROM workspaces WHERE id='$workspace')",
-        )
-        assertThat(send(refund, token, "POST", refundBody).statusCode()).isEqualTo(200)
-        assertThat(send(refund, token, "POST", refundBody).statusCode()).isEqualTo(200)
-        assertThat(gateway.refunds[operation]).isEqualTo(1)
-        assertThat(database.queryInt("SELECT refunded_amount FROM subscription_payments WHERE id='$id'")).isEqualTo(400)
-        assertThat(creditValue("SELECT balance FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
-            .isEqualByComparingTo("14.5")
-        assertThat(creditValue("SELECT reserved FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
-            .isEqualByComparingTo("0")
-        assertThat(send("/admin/workspaces/$workspace/billing", token).statusCode()).isEqualTo(200)
-        val changed = refundBody.replace("2.5", "3.0")
-        assertThat(send(refund, token, "POST", changed).statusCode()).isEqualTo(409)
-    }
-
     private fun refundWithLostResponse(
         token: String,
         workspace: String,
         payment: UUID,
     ) {
+        val previewPath = "/admin/workspaces/$workspace/payments/$payment/refund-preview"
+        assertThat(send(previewPath, token).statusCode()).isEqualTo(403)
+        assertThat(send("/admin/workspaces/$workspace/billing", token).statusCode()).isEqualTo(403)
+        database.execute(
+            "UPDATE users SET is_admin=true WHERE id=(SELECT user_id FROM workspaces WHERE id='$workspace')",
+        )
+        val preview = json.readTree(send(previewPath, token).body())
+        assertThat(preview["allowed"].asBoolean()).isTrue()
+        assertThat(preview["granted_credits"].decimalValue()).isEqualByComparingTo("50")
+        assertThat(preview["used_credits"].decimalValue()).isEqualByComparingTo("33")
+        assertThat(preview["recovery_credits"].decimalValue()).isEqualByComparingTo("17")
+        assertThat(preview["amount"].asInt()).isEqualTo(33660)
+        assertThat(preview["stop_renewal"].asBoolean()).isTrue()
+
         val operation = UUID.randomUUID()
         gateway.loseRefundResponse.add(operation)
-        val revision =
-            database.queryInt(
-                "SELECT revision FROM workspace_credit_accounts WHERE workspace_id='$workspace'",
-            )
-        val body = """{"operation_id":"$operation","amount":100,"recovery_credits":1,
-            "stop_renewal":true,"reason":"환불 응답 유실 복구","expected_revision":$revision}"""
-        val response = send("/admin/workspaces/$workspace/payments/$payment/refund", token, "POST", body)
+        val body = refundBody(operation, preview, "응답 유실 환불 복구")
+        val refundPath = "/admin/workspaces/$workspace/payments/$payment/refund"
+        val changed = body.replace("33660", "33650")
+        assertThat(send(refundPath, token, "POST", changed).statusCode()).isEqualTo(409)
+        assertThat(gateway.refunds[operation]).isNull()
+
+        database.execute(
+            "UPDATE users SET is_admin=false WHERE id=(SELECT user_id FROM workspaces WHERE id='$workspace')",
+        )
+        assertThat(send(refundPath, token, "POST", body).statusCode()).isEqualTo(403)
+        database.execute(
+            "UPDATE users SET is_admin=true WHERE id=(SELECT user_id FROM workspaces WHERE id='$workspace')",
+        )
+        val response = send(refundPath, token, "POST", body)
         assertThat(response.statusCode()).isEqualTo(200)
         assertThat(json.readTree(response.body())["status"].asString()).isEqualTo("pending")
         assertThat(creditValue("SELECT reserved FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
-            .isEqualByComparingTo("1")
+            .isEqualByComparingTo("17")
+        assertThat(send(refundPath, token, "POST", body).statusCode()).isEqualTo(200)
+        assertThat(gateway.refunds[operation]).isEqualTo(1)
         database.execute("UPDATE toss_billing_orders SET next_attempt_at=now(),lease_until=NULL WHERE id='$operation'")
         adminBilling.recover()
         adminBilling.recover()
         assertThat(gateway.refunds[operation]).isEqualTo(1)
+        val replay = send(refundPath, token, "POST", body)
+        assertThat(json.readTree(replay.body())["status"].asString()).isEqualTo("completed")
+        assertThat(database.queryInt("SELECT refunded_amount FROM subscription_payments WHERE id='$payment'"))
+            .isEqualTo(33660)
         assertThat(creditValue("SELECT balance FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
-            .isEqualByComparingTo("13.5")
+            .isZero()
         assertThat(creditValue("SELECT reserved FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
             .isEqualByComparingTo("0")
+    }
+
+    private fun refundBody(
+        operation: UUID,
+        preview: tools.jackson.databind.JsonNode,
+        reason: String,
+    ): String =
+        """{"operation_id":"$operation","amount":${preview["amount"].asInt()},
+            "recovery_credits":${preview["recovery_credits"].decimalValue()},
+            "stop_renewal":${preview["stop_renewal"].asBoolean()},"reason":"$reason",
+            "expected_revision":${preview["expected_revision"].asLong()}}"""
+
+    private fun approveStart(
+        token: String,
+        base: String,
+    ): UUID {
+        val started = json.readTree(send("$base/billing", token, "POST", """{"plan_id":"start"}""").body())
+        val payment = UUID.fromString(started["session_id"].asString())
+        val completion = """{"session_id":"$payment","customer_key":"${started["customer_key"].asString()}",
+            "auth_key":"synthetic-auth"}"""
+        assertThat(send("$base/billing/complete", token, "POST", completion).statusCode()).isEqualTo(200)
+        return payment
+    }
+
+    private fun assertFullRefundSettled(
+        refund: HttpResponse<String>,
+        workspace: String,
+        payment: UUID,
+    ) {
+        assertThat(refund.statusCode()).isEqualTo(200)
+        assertThat(json.readTree(refund.body())["status"].asString()).isEqualTo("completed")
+        assertThat(database.queryInt("SELECT refunded_amount FROM subscription_payments WHERE id='$payment'"))
+            .isEqualTo(99000)
+        assertSubscriptionStatus(workspace, "canceling")
+        assertThat(creditValue("SELECT balance FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
+            .isZero()
+        assertThat(creditValue("SELECT reserved FROM workspace_credit_accounts WHERE workspace_id='$workspace'"))
+            .isZero()
+    }
+
+    private fun assertUnusedFullRefundPreview(
+        preview: tools.jackson.databind.JsonNode,
+        payment: UUID,
+    ) {
+        assertThat(preview["payment_id"].asString()).isEqualTo(payment.toString())
+        assertThat(preview["original_amount"].asInt()).isEqualTo(99000)
+        assertThat(preview["granted_credits"].decimalValue()).isEqualByComparingTo("50")
+        assertThat(preview["used_credits"].decimalValue()).isEqualByComparingTo("0")
+        assertThat(preview["recovery_credits"].decimalValue()).isEqualByComparingTo("50")
+        assertThat(preview["amount"].asInt()).isEqualTo(99000)
+        assertThat(preview["stop_renewal"].asBoolean()).isTrue()
+        assertThat(preview["allowed"].asBoolean()).isTrue()
+    }
+
+    private fun assertCardReplacementKeepsCancellation(
+        token: String,
+        base: String,
+        workspace: String,
+    ) {
+        val replacement =
+            send(
+                "$base/billing",
+                token,
+                "POST",
+                """{"plan_id":"start","purpose":"replace_card"}""",
+            )
+        if (replacement.statusCode() == 200) {
+            val view = json.readTree(replacement.body())
+            val id = view["session_id"].asString()
+            val body = """{"session_id":"$id","customer_key":"${view["customer_key"].asString()}",
+                "auth_key":"synthetic-replacement"}"""
+            assertThat(send("$base/billing/complete", token, "POST", body).statusCode()).isEqualTo(200)
+        } else {
+            assertThat(replacement.statusCode()).isEqualTo(409)
+        }
+        assertSubscriptionStatus(workspace, "canceling")
+    }
+
+    private fun recordConsumedCredits(
+        workspace: String,
+        payment: UUID,
+        consumed: Int,
+        remaining: Int,
+    ) {
+        val owner = database.queryFirstColumn("SELECT user_id FROM workspaces WHERE id='$workspace'").single()
+        database.execute(
+            """
+            UPDATE workspace_credit_accounts SET balance=$remaining WHERE workspace_id='$workspace';
+            INSERT INTO credit_transactions
+                (id,workspace_id,owner_user_id,kind,balance_delta,reserved_delta,reason,payment_id,created_at)
+            VALUES
+                ('${UUID.randomUUID()}','$workspace','$owner','reserve',0,$consumed,
+                    'conversion','$payment',now()),
+                ('${UUID.randomUUID()}','$workspace','$owner','consume',-$consumed,-$consumed,
+                    'conversion','$payment',now())
+            """.trimIndent(),
+        )
+    }
+
+    private fun assertSubscriptionStatus(
+        workspace: String,
+        expected: String,
+    ) {
+        val status =
+            database.queryFirstColumn("SELECT status FROM workspace_subscriptions WHERE workspace_id='$workspace'")
+        assertThat(status)
+            .containsExactly(expected)
     }
 
     @Test
@@ -317,6 +559,7 @@ class TossReachTest {
                     amount,
                     amount,
                     Secret("https://example.test/receipt"),
+                    approvedAt = java.time.Instant.now(),
                 )
             payments[order] = paid
             if (loseResponse.remove(order)) throw TossUncertain()
@@ -329,13 +572,14 @@ class TossReachTest {
             paymentKey: Secret,
             amount: Int,
             operation: UUID,
+            expectedRemaining: Int,
         ): TossPayment {
             refunds.merge(operation, 1, Int::plus)
             val entry = payments.entries.single { it.value.key == paymentKey }
             return entry.value
                 .copy(
-                    status = "PARTIAL_CANCELED",
-                    remainingAmount = entry.value.remainingAmount - amount,
+                    status = if (expectedRemaining == amount) "CANCELED" else "PARTIAL_CANCELED",
+                    remainingAmount = expectedRemaining - amount,
                 ).also {
                     payments[entry.key] =
                         it

@@ -345,7 +345,7 @@ class CreditAccountService(
                 workspaceId = row.workspaceId,
                 balance = row.balance,
                 reserved = row.reserved,
-                available = row.balance - row.reserved,
+                available = if (row.reservationsBlocked) BigDecimal.ZERO else row.balance - row.reserved,
                 enforced = enforced,
                 transactions = row.transactions,
                 // 이메일 미인증이면 항상 false — CreditAccountRow KDoc·CreditAccountView.

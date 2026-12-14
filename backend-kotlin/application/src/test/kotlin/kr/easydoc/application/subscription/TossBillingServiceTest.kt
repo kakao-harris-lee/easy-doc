@@ -3,6 +3,7 @@ package kr.easydoc.application.subscription
 import kr.easydoc.application.credit.CreditAccountService
 import kr.easydoc.application.credit.NoopCreditAccountRepository
 import kr.easydoc.application.notification.OperatorNotifications
+import kr.easydoc.core.exceptions.ConflictException
 import kr.easydoc.core.security.Secret
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -103,6 +104,7 @@ class TossBillingServiceTest {
     @Test
     fun `failed replacement restores existing credential without changing subscription`() {
         val f = TossBillingFixture()
+        f.current = Subscription(f.workspace, f.owner, "start", 50, 99000, "active", f.now, "toss_test")
         val session =
             requireNotNull(f.store.currentSession).copy(
                 state = "authorizing",
@@ -264,6 +266,123 @@ class TossBillingServiceTest {
         assertThat(f.store.currentSession?.state).isEqualTo("needs_card")
         assertThat(f.gateway.revoked).containsExactly(Secret("old-card"))
         assertThat(f.notifications.events).isEmpty()
+    }
+
+    @Test
+    fun `a canceled subscription keeps its paid period but rejects a new card replacement`() {
+        val f = TossBillingFixture()
+        val previous = requireNotNull(f.store.currentSession)
+        val endsAt = f.now.plus(Duration.ofDays(10))
+        f.store.orders[f.order.id] = f.order.copy(status = "paid", payment = f.payment(f.now))
+        f.current = Subscription(f.workspace, f.owner, "start", 50, 99000, "active", endsAt, "toss_test")
+
+        f.service.cancel(f.owner, f.workspace)
+
+        assertThat(f.current?.status).isEqualTo("canceling")
+        assertThat(f.current?.cycleEndsAt).isEqualTo(endsAt)
+        assertThat(f.current?.allowance).isEqualTo(50)
+        assertThat(f.gateway.revoked).containsExactly(previous.billingKey)
+        assertThatThrownBy { f.service.begin(f.owner, f.workspace, "start", "replace_card") }
+            .isInstanceOf(ConflictException::class.java)
+        assertThat(f.gateway.charges).isZero()
+    }
+
+    @Test
+    fun `replacement completion after subscription closure discards the in flight card`() {
+        listOf("canceling", "expired").forEach { status ->
+            val f = TossBillingFixture()
+            val oldCard = f.store.currentSession?.billingKey
+            f.store.orders[f.order.id] = f.order.copy(status = "paid", payment = f.payment(f.now))
+            f.current = Subscription(f.workspace, f.owner, "start", 50, 99000, "active", f.now, "toss_test")
+            val session = f.service.begin(f.owner, f.workspace, "start", "replace_card")
+            f.store.currentSession = session.copy(state = "issuing", authKey = Secret("auth"))
+            f.current = requireNotNull(f.current).copy(status = status)
+
+            f.service.complete(f.owner, f.workspace, session.id, session.customer, Secret("auth"), false)
+
+            assertThat(f.current?.status).isEqualTo(status)
+            assertThat(f.store.currentSession?.state).isEqualTo("revoking")
+            assertThat(f.store.orders).containsOnlyKeys(f.order.id)
+            assertThat(f.gateway.charges).isZero()
+            f.service.retryCardDeletion(f.workspace)
+            assertThat(f.gateway.revoked).containsExactly(Secret("new-card"), oldCard)
+        }
+    }
+
+    @Test
+    fun `stopped renewal can reconcile an approval but cannot charge a remaining card`() {
+        val f = TossBillingFixture()
+        f.current = Subscription(f.workspace, f.owner, "start", 50, 99000, "canceling", f.now, "toss_test")
+        f.store.orders[f.order.id] = f.order.copy(kind = "renewal")
+
+        f.service.process(f.order.id)
+
+        assertThat(f.gateway.charges).isZero()
+        f.gateway.payment = f.payment(f.now)
+        f.service.process(f.order.id)
+        assertThat(f.store.orders[f.order.id]?.status).isEqualTo("paid")
+        assertThat(f.current?.status).isEqualTo("canceling")
+    }
+
+    @Test
+    fun `unfinished refund recovery prevents a new charge and defers an approval already at the provider`() {
+        val f = TossBillingFixture()
+        f.store.recoveryPending = true
+
+        assertThatThrownBy { f.service.begin(f.owner, f.workspace, "start") }
+            .isInstanceOf(ConflictException::class.java)
+        f.service.process(f.order.id)
+        assertThat(f.gateway.charges).isZero()
+        f.gateway.payment = f.payment(f.now)
+        f.service.process(f.order.id)
+        assertThat(f.store.orders[f.order.id]?.status).isEqualTo("manual_review")
+        assertThat(f.paidAllowance).isNull()
+
+        f.store.recoveryPending = false
+        f.service.recheck(f.order.id)
+        f.service.recheck(f.order.id)
+        assertThat(f.gateway.charges).isZero()
+        assertThat(f.store.orders[f.order.id]?.status).isEqualTo("paid")
+        assertThat(f.paidAllowance).isEqualByComparingTo("50")
+        assertThat(f.saves).isEqualTo(1)
+    }
+
+    @Test
+    fun `legacy refund can reconcile provider cancellation but cannot create it`() {
+        val f = TossBillingFixture()
+        val originalPayment = f.payment(f.now)
+        val refundId = UUID.randomUUID()
+        f.store.orders[f.order.id] = f.order.copy(status = "paid", payment = originalPayment)
+        f.gateway.payment = originalPayment
+
+        f.service.refund(f.owner, f.workspace, f.order.id, refundId, f.order.amount)
+
+        assertThat(f.gateway.refunds).isZero()
+        assertThat(f.store.orders[refundId]?.status).isNotEqualTo("paid")
+        f.gateway.payment = originalPayment.copy(status = "CANCELED", remainingAmount = 0)
+        f.service.process(refundId)
+        assertThat(f.gateway.refunds).isZero()
+        assertThat(f.store.orders[refundId]?.status).isEqualTo("paid")
+    }
+
+    @Test
+    fun `provider status must agree with the remaining amount before reconciliation`() {
+        val f = TossBillingFixture()
+        val originalPayment = f.payment(f.now)
+        f.store.orders[f.order.id] = f.order.copy(status = "paid", payment = originalPayment)
+        val inconsistent =
+            listOf(
+                originalPayment.copy(status = "DONE", remainingAmount = 0),
+                originalPayment.copy(status = "CANCELED", remainingAmount = 1),
+                originalPayment.copy(status = "PARTIAL_CANCELED", remainingAmount = 0),
+                originalPayment.copy(status = "PARTIAL_CANCELED", remainingAmount = originalPayment.amount),
+            )
+
+        inconsistent.forEach { payment ->
+            f.gateway.payment = payment
+            assertThatThrownBy { f.service.recheck(f.order.id) }.isInstanceOf(TossUncertain::class.java)
+            assertThat(f.store.orders[f.order.id]?.payment).isEqualTo(originalPayment)
+        }
     }
 
     @Test

@@ -1,13 +1,21 @@
 package kr.easydoc.infrastructure.credit
 
+import kr.easydoc.application.actionguide.ActionGuideCreditReservation
 import kr.easydoc.application.credit.CreditAccountService
 import kr.easydoc.application.credit.ReservationResult
+import kr.easydoc.application.illustration.generation.IllustrationGenerationCreditReservation
+import kr.easydoc.application.illustration.suggestion.IllustrationSuggestionCreditReservation
 import kr.easydoc.core.credit.CreditReason
 import kr.easydoc.core.credit.CreditTransactionKind
 import kr.easydoc.core.credit.Credits
+import kr.easydoc.core.exceptions.ConflictException
 import kr.easydoc.infrastructure.DatabaseHandle
 import kr.easydoc.infrastructure.PostgresTestSupport
+import kr.easydoc.infrastructure.actionguide.JdbcActionGuideCreditPort
+import kr.easydoc.infrastructure.illustration.generation.JdbcIllustrationGenerationCreditPort
+import kr.easydoc.infrastructure.illustration.suggestion.JdbcIllustrationSuggestionCreditPort
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.DisplayName
@@ -326,6 +334,110 @@ class JdbcCreditAccountRepositoryTest {
         val reserved = result as ReservationResult.Reserved
         assertThat(reserved.reserved).isEqualByComparingTo("5")
         assertThat(reserved.available).isEqualByComparingTo("-5")
+    }
+
+    @Test
+    fun `a canceling subscription keeps use until period end and existing reservations can finish`() {
+        val (owner, workspace) = newOwnedWorkspace()
+        val document = UUID.randomUUID()
+        repository.grant(workspace, owner, 10, CreditReason.MANUAL, null, null)
+        jdbc
+            .sql(
+                """
+                INSERT INTO workspace_subscriptions
+                    (workspace_id,plan_id,allowance,monthly_price,status,cycle_ends_at,provider)
+                VALUES (:workspace,'start',50,99000,'canceling',now()+interval '1 day','toss_test')
+                """.trimIndent(),
+            ).param("workspace", workspace)
+            .update()
+        assertThat(repository.reserve(owner, workspace, document, Credits(1), enforced = true))
+            .isInstanceOf(ReservationResult.Reserved::class.java)
+        jdbc
+            .sql(
+                "UPDATE workspace_subscriptions SET cycle_ends_at = now() - interval '1 second' " +
+                    "WHERE workspace_id=:workspace",
+            ).param("workspace", workspace)
+            .update()
+
+        assertReservationsBlocked(owner, workspace)
+        repository.consume(workspace, owner, document, UUID.randomUUID(), Credits(1))
+        assertThat(repository.read(owner, workspace)!!.balance).isEqualByComparingTo("9")
+        assertThat(repository.read(owner, workspace)!!.reserved).isEqualByComparingTo("0")
+    }
+
+    @Test
+    fun `a refunded cycle cannot be reopened until pending reservations finish and a new payment grants credits`() {
+        val (owner, workspace) = newOwnedWorkspace()
+        val document = UUID.randomUUID()
+        repository.grant(workspace, owner, 10, CreditReason.MANUAL, null, null)
+        repository.reserve(owner, workspace, document, Credits(1), enforced = true)
+        jdbc
+            .sql("UPDATE workspace_credit_accounts SET refund_closed_payment_id=:payment WHERE workspace_id=:workspace")
+            .param("payment", UUID.randomUUID())
+            .param("workspace", workspace)
+            .update()
+        val cycleEndsAt = Instant.now().plusSeconds(86400)
+
+        assertReservationsBlocked(owner, workspace)
+        assertThatThrownBy {
+            grantNewPaidCycle(owner, workspace, cycleEndsAt)
+        }.isInstanceOf(ConflictException::class.java)
+        assertThatThrownBy {
+            repository.grant(workspace, owner, 5, CreditReason.MANUAL, null, null)
+        }.isInstanceOf(ConflictException::class.java)
+        repository.setAllowance(workspace, owner, 0, cycleEndsAt, false, CreditReason.CYCLE_END, null, null)
+        assertThat(repository.read(owner, workspace)!!.balance).isEqualByComparingTo("10")
+
+        repository.release(workspace, owner, document, UUID.randomUUID(), Credits(1))
+        assertReservationsBlocked(owner, workspace)
+        grantNewPaidCycle(owner, workspace, cycleEndsAt)
+        assertThat(repository.reserve(owner, workspace, UUID.randomUUID(), Credits(1), enforced = true))
+            .isInstanceOf(ReservationResult.Reserved::class.java)
+        assertThat(CreditAccountService(repository, enforced = true).read(owner, workspace).available)
+            .isEqualByComparingTo("49")
+    }
+
+    private fun grantNewPaidCycle(
+        owner: UUID,
+        workspace: UUID,
+        end: Instant,
+    ) {
+        repository.setPaidAllowance(
+            workspace,
+            owner,
+            BigDecimal("50"),
+            end,
+            CreditReason.PLAN_MONTHLY,
+            null,
+            UUID.randomUUID(),
+        )
+    }
+
+    private fun assertReservationsBlocked(
+        owner: UUID,
+        workspace: UUID,
+    ) {
+        val document = UUID.randomUUID()
+        val job = UUID.randomUUID()
+        for (enforced in listOf(true, false)) {
+            val guide = JdbcActionGuideCreditPort(jdbc, enforced)
+            val generation = JdbcIllustrationGenerationCreditPort(jdbc, enforced)
+            val suggestion = JdbcIllustrationSuggestionCreditPort(jdbc, enforced)
+            assertThat(repository.reserve(owner, workspace, document, Credits(1), enforced))
+                .isEqualTo(ReservationResult.Insufficient(BigDecimal.ZERO))
+            assertThat(guide.reserve(owner, workspace, document, job, Credits(1)))
+                .isEqualTo(ActionGuideCreditReservation.Insufficient(BigDecimal.ZERO))
+            assertThat(generation.reserve(owner, workspace, document, job, Credits(1)))
+                .isEqualTo(IllustrationGenerationCreditReservation.Insufficient(BigDecimal.ZERO))
+            assertThat(suggestion.reserve(owner, workspace, document, job, Credits(1)))
+                .isEqualTo(IllustrationSuggestionCreditReservation.Insufficient(BigDecimal.ZERO))
+            assertThat(generation.reserve(owner, workspace, document, job, Credits(0)))
+                .isEqualTo(IllustrationGenerationCreditReservation.Insufficient(BigDecimal.ZERO))
+            assertThat(suggestion.reserve(owner, workspace, document, job, Credits(0)))
+                .isEqualTo(IllustrationSuggestionCreditReservation.Insufficient(BigDecimal.ZERO))
+            assertThat(CreditAccountService(repository, enforced).read(owner, workspace).available)
+                .isEqualByComparingTo("0")
+        }
     }
 
     @Test

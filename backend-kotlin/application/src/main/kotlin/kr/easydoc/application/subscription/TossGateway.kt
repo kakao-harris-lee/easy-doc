@@ -49,6 +49,7 @@ interface TossGateway {
         paymentKey: Secret,
         amount: Int,
         operation: UUID,
+        expectedRemaining: Int,
     ): TossPayment
 
     fun revoke(billingKey: Secret)

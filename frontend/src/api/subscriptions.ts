@@ -1,6 +1,16 @@
 import { requestJson, requestVoid } from './client'
-import type { AdminBillingRequest, AdminBillingView, BillingOperation } from './adminBillingTypes'
-export type { AdminBillingRequest, AdminBillingView, BillingOperation } from './adminBillingTypes'
+import type {
+  AdminBillingRequest,
+  AdminBillingView,
+  AdminRefundPreview,
+  BillingOperation,
+} from './adminBillingTypes'
+export type {
+  AdminBillingRequest,
+  AdminBillingView,
+  AdminRefundPreview,
+  BillingOperation,
+} from './adminBillingTypes'
 
 /** 판매하는 월 구독 플랜. 실제로 결제할 수 있는 플랜은 응답의 `plans`가 정한다. */
 export type SubscriptionPlanId = 'start' | 'basic' | 'pro'
@@ -167,6 +177,13 @@ export function adminBillingAction(
     },
   })
 }
+export function previewTossRefund(workspace: string, id: string, signal?: AbortSignal) {
+  return requestJson<AdminRefundPreview>(
+    `/admin/workspaces/${workspace}/payments/${id}/refund-preview`,
+    { signal },
+  )
+}
+
 export function refundTossPayment(
   workspace: string,
   id: string,

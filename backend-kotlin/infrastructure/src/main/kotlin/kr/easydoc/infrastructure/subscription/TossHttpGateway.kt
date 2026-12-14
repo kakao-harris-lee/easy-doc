@@ -100,13 +100,18 @@ class TossHttpGateway(
         paymentKey: Secret,
         amount: Int,
         operation: UUID,
+        expectedRemaining: Int,
     ): TossPayment =
         payment(
             call(
                 "POST",
                 "/v1/payments/${encode(paymentKey)}/cancel",
                 operation,
-                mapOf("cancelReason" to "Customer support refund", "cancelAmount" to amount),
+                mapOf(
+                    "cancelReason" to "Customer support refund",
+                    "cancelAmount" to amount,
+                    "refundableAmount" to expectedRemaining,
+                ),
             )
                 ?: throw TossUncertain(),
         )
@@ -205,6 +210,7 @@ class TossHttpGateway(
                 "DUPLICATED_ORDER_ID",
                 "DUPLICATED_REQUEST",
                 "INVALID_API_KEY",
+                "NOT_MATCHES_REFUNDABLE_AMOUNT",
             )
         val CARD_REGISTRATION_ERRORS =
             setOf(
@@ -231,16 +237,29 @@ class TossHttpGateway(
             ) {
                 throw TossUncertain()
             }
+        val (amount, remaining) = paymentAmounts(node)
         return TossPayment(
             Secret(node.path("paymentKey").asString("")),
             order,
             node.path("status").asString(""),
-            node.path("totalAmount").intValue(),
-            node.path("balanceAmount").intValue(),
+            amount,
+            remaining,
             Secret(node.path("receipt").path("url").asString("")),
             timestamp(node.path("approvedAt")),
             node.path("cancels").mapNotNull { timestamp(it.path("canceledAt")) }.maxOrNull(),
         )
+    }
+
+    private fun paymentAmounts(node: JsonNode): Pair<Int, Int> {
+        val amount = money(node.path("totalAmount"))
+        val remaining = money(node.path("balanceAmount"))
+        if (amount <= 0 || remaining !in 0..amount) throw TossUncertain()
+        return amount to remaining
+    }
+
+    private fun money(node: JsonNode): Int {
+        if (!node.isIntegralNumber || !node.canConvertToInt()) throw TossUncertain()
+        return node.intValue()
     }
 
     private fun timestamp(node: JsonNode): java.time.Instant? {

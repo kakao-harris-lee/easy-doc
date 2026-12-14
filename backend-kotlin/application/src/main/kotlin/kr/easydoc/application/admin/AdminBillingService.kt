@@ -11,6 +11,7 @@ import kr.easydoc.core.exceptions.NotFoundException
 import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 
@@ -34,6 +35,7 @@ data class AdminRefundOperation(
     val status: String,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val policyChecked: Boolean = false,
 )
 
 data class AdminBillingAction(
@@ -74,9 +76,19 @@ data class AdminBillingOrder(
 interface AdminBillingStore {
     fun lock(workspace: UUID)
 
+    fun lockRefundOperation(id: UUID)
+
     fun operation(id: UUID): AdminRefundOperation?
 
-    fun reserve(command: AdminRefundCommand)
+    fun refundCycle(
+        workspace: UUID,
+        payment: UUID,
+    ): RefundCycle
+
+    fun reserve(
+        command: AdminRefundCommand,
+        policyChecked: Boolean = false,
+    )
 
     fun settle(
         operation: AdminRefundOperation,
@@ -114,6 +126,7 @@ class AdminBillingService(
     private val orders: TossBillingStore,
     private val accounts: CreditAccountRepository,
     private val transaction: TransactionRunner,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     fun orders(workspace: UUID): List<AdminBillingOrder> {
         owner(workspace)
@@ -127,15 +140,61 @@ class AdminBillingService(
 
     fun actions(workspace: UUID): List<AdminBillingActionView> = store.actions(workspace)
 
+    fun previewRefund(
+        workspace: UUID,
+        paymentId: UUID,
+    ): AdminRefundPreview =
+        transaction.inTransaction {
+            store.lock(workspace)
+            previewLocked(workspace, paymentId)
+        }
+
+    private fun previewLocked(
+        workspace: UUID,
+        paymentId: UUID,
+    ): AdminRefundPreview {
+        val order =
+            orders.order(paymentId)?.takeIf { it.workspaceId == workspace && it.kind in setOf("charge", "renewal") }
+                ?: throw NotFoundException("결제 내역이 없습니다")
+        val cycle = store.refundCycle(workspace, paymentId)
+        val payment = order.payment
+        val preview = calculateRefundPreview(paymentId, order.amount, payment?.approvedAt, clock.instant(), cycle)
+        val blocked =
+            when {
+                order.environment != billing.environment -> {
+                    "현재 결제 환경과 원 결제 환경이 달라 수동 검토가 필요합니다"
+                }
+
+                order.status != "paid" || payment == null || payment.amount != order.amount -> {
+                    "카드 결제 승인을 확인한 뒤 환불을 다시 확인하세요"
+                }
+
+                payment.status != "DONE" || payment.remainingAmount != order.amount -> {
+                    "이미 취소된 금액이 있어 수동 검토가 필요합니다"
+                }
+
+                billing.pending(workspace) || billing.state(workspace) == "authorizing" -> {
+                    "진행 중인 결제 또는 카드 등록을 완료한 뒤 환불을 다시 확인하세요"
+                }
+
+                else -> {
+                    null
+                }
+            }
+        return blocked?.let(preview::blocked) ?: preview
+    }
+
     fun refund(input: AdminRefundCommand): AdminRefundOperation {
         validate(input)
         val command = input.copy(recoveryCredits = input.recoveryCredits.setScale(1))
         transaction.inTransaction {
+            store.lockRefundOperation(command.operationId)
             store.lock(command.workspaceId)
             val previous = store.operation(command.operationId)
             if (previous != null) {
                 if (previous.command != command) throw ConflictException("같은 요청 번호로 다른 환불을 요청할 수 없습니다")
             } else {
+                requireMatchingPreview(command)
                 // Both preparation and reservation commit before the first external request.
                 billing.prepareRefund(
                     owner(command.workspaceId),
@@ -144,12 +203,28 @@ class AdminBillingService(
                     command.operationId,
                     command.amount,
                 )
-                store.reserve(command)
+                store.reserve(command, policyChecked = true)
             }
         }
         reconcile(command.operationId)
         return checkNotNull(store.operation(command.operationId))
     }
+
+    private fun requireMatchingPreview(command: AdminRefundCommand) {
+        val preview = previewLocked(command.workspaceId, command.paymentId)
+        if (!preview.allowed || !matchesPreview(command, preview)) {
+            throw ConflictException(preview.blockedReason ?: "환불 조건이 변경되었습니다. 새로 조회한 뒤 확인하세요")
+        }
+    }
+
+    private fun matchesPreview(
+        command: AdminRefundCommand,
+        preview: AdminRefundPreview,
+    ): Boolean =
+        command.amount == preview.amount &&
+            command.recoveryCredits.compareTo(preview.recoveryCredits) == 0 &&
+            command.stopRenewal == preview.stopRenewal &&
+            command.expectedRevision == preview.expectedRevision
 
     fun recover() {
         store.pending().forEach { safelyRecover { reconcile(it) } }
@@ -176,9 +251,11 @@ class AdminBillingService(
             store.lock(operation.command.workspaceId)
             val current = store.operation(id) ?: return@inTransaction
             if (current.status != "pending") return@inTransaction
-            when (orders.order(id)?.status) {
-                "paid" -> store.settle(current, true)
-                "failed" -> store.settle(current, false)
+            val status = orders.order(id)?.status
+            if (status == "failed") store.settle(current, false)
+            if (status == "paid" && current.policyChecked) {
+                store.settle(current, true)
+                orders.stopScheduled(current.command.workspaceId)
             }
         }
     }

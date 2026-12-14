@@ -110,6 +110,7 @@ class TossBillingNotificationTest {
         f.store.orders[original.id] = original
         f.store.orders[operation.id] = operation
         f.gateway.payment = originalPayment
+        f.store.authorizedRefunds += operation.id
         f.gateway.refundDeclines = true
 
         f.service.process(operation.id)
@@ -119,6 +120,8 @@ class TossBillingNotificationTest {
         assertThat(event.kind).isEqualTo(OperatorPaymentKind.REFUND_FAILED)
         assertThat(event.orderId).isEqualTo(operation.id)
         assertThat(event.amountKrw).isEqualTo(1000)
+        assertThat(f.gateway.refunds).isEqualTo(1)
+        assertThat(f.gateway.lastRefundExpectedRemaining).isEqualTo(originalPayment.remainingAmount)
         assertThat(f.store.orders[operation.id]?.status).isEqualTo("failed")
         assertThat(f.store.orders[original.id]?.status).isEqualTo("paid")
     }

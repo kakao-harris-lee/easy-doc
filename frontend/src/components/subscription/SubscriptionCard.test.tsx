@@ -19,7 +19,7 @@ vi.mock('../../api/subscriptions', () => ({
 }))
 // 이용 중(갱신 중단 포함)인 구독에서 플랜 카탈로그가 신규 결제 UI 대신 보여주는 한 줄.
 const SUBSCRIBED_LINE =
-  '이미 이용 중인 구독이 있습니다. 구독 상태와 결제 카드는 위 구독 정보에서 확인·변경할 수 있습니다.'
+  '이미 이용 중인 구독이 있습니다. 위 구독 정보에서 구독 상태와 결제 카드를 확인하세요.'
 // 지금 운영 서버는 Start 하나를 판다. 세 플랜을 파는 서버는 `sellingAllPlans`로 쓴다 —
 // 같은 화면이 두 서버 모두와 맞아야 한다.
 const available: SubscriptionOverview = {
@@ -373,6 +373,7 @@ it('갱신을 중단한 구독에도 신규 결제 버튼 대신 이용 중 안�
   render(<SubscriptionCard workspaceId="w1" />)
   expect(await screen.findByText('구독 종료 예정', { exact: false })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /정기결제 시작/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '결제 카드 변경' })).not.toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   expect(screen.getByText(SUBSCRIBED_LINE)).toBeInTheDocument()
 })
@@ -398,3 +399,27 @@ it.each([false, undefined])(
     expect(checkoutSubscription).not.toHaveBeenCalled()
   },
 )
+
+it('부분 환불 내역에 원 결제, 실제 환불액과 차액을 표시한다', async () => {
+  vi.mocked(getSubscription).mockResolvedValue({
+    ...available,
+    mock_enabled: false,
+    billing_environment: 'toss_live',
+    payments: [
+      {
+        id: 'partially-refunded-payment',
+        plan_id: 'start',
+        amount: 99000,
+        status: 'partially_refunded',
+        refunded_amount: 79200,
+        created_at: '2026-10-16T00:00:00Z',
+        provider: 'toss_live',
+      },
+    ],
+  })
+  const user = userEvent.setup()
+  render(<SubscriptionCard workspaceId="w1" />)
+  await user.click(await screen.findByText('결제 내역', { selector: 'summary' }))
+  expect(screen.getByText('승인 99,000원 · 부분 환불', { exact: false })).toBeVisible()
+  expect(screen.getByText('실제 환불 79,200원 · 차액 19,800원')).toBeVisible()
+})
