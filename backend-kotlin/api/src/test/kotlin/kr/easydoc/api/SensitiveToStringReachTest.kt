@@ -193,8 +193,10 @@ class SensitiveToStringReachTest {
          * Abbreviated-year dual reading for quoted section numbers (#203) (+1).
          * Toss callback capture outcome — staged resume bearer and failure category (+2).
          * Refund cycle/policy previews, JDBC cycle mapping and admin preview response (+4).
+         * Conversion now retains the chosen response directly and removes Adoption (-1).
+         * Document marker expansion adds bullet, section marker and section records (+3).
          */
-        const val EXPECTED_SOURCE_DECLARATIONS = 543
+        const val EXPECTED_SOURCE_DECLARATIONS = 545
 
         /** 민감 판정이 반드시 닿아야 하는 타입 — 바닥이다. */
         val KNOWN_SENSITIVE_TYPES =
@@ -205,7 +207,6 @@ class SensitiveToStringReachTest {
                 "RepairPrompt",
                 "LlmCompletion",
                 "Body",
-                "Adoption",
                 "SignupRequest",
                 "LoginRequest",
                 "UserResponse",

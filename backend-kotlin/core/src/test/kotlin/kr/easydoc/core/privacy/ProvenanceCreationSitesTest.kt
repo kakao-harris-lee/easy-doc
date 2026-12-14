@@ -33,9 +33,9 @@ class ProvenanceCreationSitesTest {
                 "ModelDraft" to
                     mapOf(
                         "application/src/main/kotlin/kr/easydoc/application/conversion/ConvertDocumentUseCase.kt" to 2,
-                        "core/src/test/kotlin/kr/easydoc/core/easyread/PromptInjectionGuardTest.kt" to 8,
+                        "core/src/test/kotlin/kr/easydoc/core/easyread/PromptInjectionGuardTest.kt" to 9,
                         "core/src/test/kotlin/kr/easydoc/core/easyread/PromptTextSnapshotTest.kt" to 2,
-                        "core/src/test/kotlin/kr/easydoc/core/easyread/PromptsTest.kt" to 14,
+                        "core/src/test/kotlin/kr/easydoc/core/easyread/PromptsTest.kt" to 16,
                         // Action-guide and grade 3~4 repair assertions each create a review-only draft.
                         "core/src/test/kotlin/kr/easydoc/core/llm/LlmPromptTest.kt" to 5,
                     ),

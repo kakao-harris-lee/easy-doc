@@ -18,7 +18,7 @@ const val TEST_PROFILE: String = "test"
 
 /**
  * 스타일 규칙을 통과하는 고정 문장을 돌려준다. 품질 평가용이 아니라 **상태 전이** 용이다.
- * 프롬프트 본문은 읽지 않는다 — 읽으면 이 타입이 사용자 콘텐츠를 들고 있는 것처럼 보인다.
+ * 중요 사실의 보정이 필요한 경우에만 해당 원문을 그대로 돌려준다.
  */
 class LocalLlmProvider : LlmProvider {
     override val name: String = FAKE_PROVIDER_NAME
@@ -28,7 +28,7 @@ class LocalLlmProvider : LlmProvider {
         options: LlmOptions,
     ): LlmCompletion =
         LlmCompletion(
-            text = CLEAN_REPLY,
+            text = prompt.localCriticalRepairReply(options) ?: CLEAN_REPLY,
             provider = name,
             model = FAKE_MODEL_NAME,
             inputTokens = 0,

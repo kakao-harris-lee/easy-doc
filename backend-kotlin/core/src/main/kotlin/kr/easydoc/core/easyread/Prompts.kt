@@ -91,11 +91,15 @@ internal val REPLACEMENT_INSTRUCTION =
 /** 설명 지시의 버전 선택값. */
 enum class ExplanationPromptVersion { BASELINE, R3, R3_UNIT }
 
+private const val ELIGIBILITY_TERM_INSTRUCTION =
+    "자격을 가르는 낯선 용어는 원문 그대로 두고, 문맥에서 뜻이 확실하면 한 번만 짧게 풀이하세요."
+
 /** 모든 용어의 해설을 강제하지 않고 독해에 필요한 개념을 문맥 안에서 설명한다. */
 internal val EXPLAIN_INSTRUCTION =
     """
-    행정 용어와 압축된 표현을 일상적인 말로 풀어 쓰세요. 어려운 말을 다른 어려운 말로 바꾸거나 원래 말을 되풀이하지 마세요.
+    행정 용어와 압축된 표현을 일상적인 말로 풀어 쓰세요. 어려운 말을 다른 어려운 말로 바꾸지 마세요.
     내용을 이해하는 데 필요한 낯선 개념은 역할이나 뜻을 짧게 설명하세요. 압축된 기준은 누구의 무엇과 비교하는지 풀어 쓰세요. 예: '역량 강화 교육'은 '일을 더 잘할 수 있게 도와주는 교육'입니다.
+    $ELIGIBILITY_TERM_INSTRUCTION
     문맥에 맞는 일반적인 뜻은 설명할 수 있지만, 설명을 통해 새로운 사업 조건·혜택·절차를 만들면 안 됩니다. 뜻이 불확실하면 추측하지 마세요.
     처음 설명한 뜻을 반복하거나 익숙한 단어까지 모두 풀이하지 마세요. 공식 이름은 유지하고 이해에 필요한 설명을 이름 밖에 덧붙이세요.
     """.trimIndent()
@@ -114,10 +118,14 @@ internal val R3_EXPLAIN_INSTRUCTION =
 
 /** 단위 재변환은 문서 앞부분을 보지 못한다. 첫 등장 여부를 추측하지 않는 R3 안전 경로다. */
 internal val R3_UNIT_EXPLAIN_INSTRUCTION =
-    EXPLAIN_INSTRUCTION.replace(
-        "공식 이름은 유지하고 이해에 필요한 설명을 이름 밖에 덧붙이세요.",
-        "공식 이름은 원문 그대로 유지하세요.",
-    ) +
+    EXPLAIN_INSTRUCTION
+        .replace(
+            "공식 이름은 유지하고 이해에 필요한 설명을 이름 밖에 덧붙이세요.",
+            "공식 이름은 원문 그대로 유지하세요.",
+        ).replace(
+            ELIGIBILITY_TERM_INSTRUCTION,
+            "자격을 가르는 용어는 원문 그대로 유지하세요.",
+        ) +
         "\n이 입력은 문서의 한 단위입니다. 공식 기관·법령·서류·첨부파일 이름을 원문 그대로 유지하세요. " +
         "이 단위의 원문에 이미 있는 짧은 설명은 보존하되, 문서 전체에서 첫 등장인지 알 수 없으므로 " +
         "새 역할 설명이나 뜻풀이를 추측해 덧붙이지 마세요. 사전의 예시나 검수 메모로 사업 조건을 만들지 마세요."
@@ -125,8 +133,9 @@ internal val R3_UNIT_EXPLAIN_INSTRUCTION =
 /** 원문 의미와 조건을 보존하는 공통 지시. */
 internal val SOURCE_FIDELITY_INSTRUCTION =
     """
-    사실의 기준은 원문입니다. 행위 주체·대상·부정·예외, 필수와 선택, 가능성과 확정을 보존하세요. 여러 조건을 모두 갖춰야 하는지 하나만 해당하면 되는지 바꾸지 마세요.
-    날짜·금액·기간·나이·비율·단위는 적용되는 대상·항목·조건과 함께 보존하세요. 기한은 그때까지 해야 할 행동(작성·제출·도착 등)과 묶어 쓰세요. 제출 기한을 작성 기한으로 옮기면 안 됩니다.
+    원문의 주체와 대상, 필수와 선택, 가능성과 확정을 보존하세요. 허용·승인·금지의 범위를 좁히거나 넓히지 마세요. 여러 조건을 모두 갖춰야 하는지 하나만 해당하면 되는지 바꾸지 마세요.
+    자격별 상한·하한, 예외·부정, 기한은 적용 대상과 같은 문장이나 항목에 두세요. 기한은 그때까지 해야 할 행동(작성·제출·도착 등)과 묶어 쓰세요.
+    날짜·기간·나이·단위를 적용 항목과 함께 보존하세요. 수치가 같아도 금액·배분량·비율을 서로 바꾸거나 합치지 마세요.
     기관명·법령명·서류명·첨부파일 이름 같은 공식 이름은 원문 그대로 적으세요. 원문의 오류나 불일치, 서로 다른 연도를 추측으로 바로잡지 마세요.
     원문에 없는 수치·자격·서류·방법을 추가하지 마세요. 빈 칸이나 '-'를 '신청 불가' 같은 새 조건으로 확정하지 마세요.
     """.trimIndent()
@@ -464,6 +473,7 @@ fun buildRepairPrompt(
         listOfNotNull(
             "[고치는 방법]\n$REPAIR_INSTRUCTION",
             if (missingFacts.isEmpty()) null else "[빠진 사실 취급]\n$MISSING_FACTS_GUARD",
+            sourceText?.let { renderCriticalMeaningInstructions(criticalMeaningRisks(it, converted.value)) },
         )
     val system =
         (

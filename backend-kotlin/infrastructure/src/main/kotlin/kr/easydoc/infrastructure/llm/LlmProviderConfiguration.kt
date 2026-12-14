@@ -60,6 +60,8 @@ data class LlmProperties(
      */
     @param:DurationUnit(ChronoUnit.SECONDS)
     val readTimeout: Duration = ANTHROPIC_READ_TIMEOUT,
+    /** Upper cost bound for one optional Terra repair. Zero leaves all repairs on the configured model. */
+    val criticalRepairMaxUsd: BigDecimal = BigDecimal.ZERO,
 ) {
     /**
      * [maxOutputTokens] 를 운영자 오설정 관점에서 검증한다 — [LlmPricingProperties.toTokenPricing]
@@ -157,12 +159,12 @@ data class LlmPricingProperties(
     val inputUsdPerMillionTokens: BigDecimal? = null,
     val outputUsdPerMillionTokens: BigDecimal? = null,
     /**
-     * 모델별 단가(선택). 응답이 보고한 model 문자열로 찾고, 이 표에 없으면 위 단일 값
-     * ([inputUsdPerMillionTokens]/[outputUsdPerMillionTokens])으로 떨어지고, 그것도 없으면
-     * `null`이다(계획 §2 결정 3). 단가는 호출 시점 값을 [kr.easydoc.core.llm.LlmCallRecord]
-     * 에 스냅샷하므로, 이 표를 나중에 바꿔도 이미 쓴 원장 행의 비용은 다시 계산되지 않는다.
+     * 모델별 명시 단가. 실제 응답 모델 이름이나 날짜가 붙기 전의 모델 별칭으로 찾는다.
+     * 단가는 [kr.easydoc.core.llm.LlmCallRecord]에 호출 시점 값으로 남긴다.
      */
     val models: Map<String, ModelPricing> = emptyMap(),
+    /** 서비스 기본 단가. 모델별 명시 단가와 활성 모델의 전역 명시 단가를 우선한다. */
+    val defaultModels: Map<String, ModelPricing> = emptyMap(),
 ) {
     fun toTokenPricing(): TokenPricing? {
         if (inputUsdPerMillionTokens == null && outputUsdPerMillionTokens == null) return null
@@ -176,8 +178,12 @@ data class LlmPricingProperties(
     }
 
     /** [models] 를 [TokenPricing] 표로 바꾼다 — 두 필드가 다 비어 있는 모델은 표에서 뺀다. */
-    fun toModelPricing(): Map<String, TokenPricing> =
-        models
+    fun toModelPricing(): Map<String, TokenPricing> = models.toPricingMap()
+
+    fun toDefaultModelPricing(): Map<String, TokenPricing> = defaultModels.toPricingMap()
+
+    private fun Map<String, ModelPricing>.toPricingMap(): Map<String, TokenPricing> =
+        this
             .mapNotNull { (modelId, modelPricing) -> modelPricing.toTokenPricing(modelId)?.let { modelId to it } }
             .toMap()
 }
@@ -194,6 +200,8 @@ data class LlmPricingProperties(
 private val KNOWN_MODEL_MAX_OUTPUT_TOKENS: Map<Pair<String, String>, Int> =
     mapOf(
         (OPENAI_PROVIDER_NAME to DEFAULT_OPENAI_MODEL) to OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
+        (OPENAI_PROVIDER_NAME to OPENAI_GPT_4_1_MODEL) to OPENAI_GPT_4_1_MAX_OUTPUT_TOKENS,
+        (OPENAI_PROVIDER_NAME to OPENAI_TERRA_MODEL) to OPENAI_TERRA_MAX_OUTPUT_TOKENS,
         (ANTHROPIC_PROVIDER_NAME to DEFAULT_ANTHROPIC_MODEL) to ANTHROPIC_DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
     )
 
@@ -205,6 +213,8 @@ class LlmProviderConfiguration {
         properties: LlmProperties,
         environment: Environment,
     ): LlmProvider {
+        val modelPricing = properties.pricing.toModelPricing()
+        val defaultModelPricing = properties.pricing.toDefaultModelPricing()
         val provider =
             when (properties.provider.lowercase()) {
                 OPENAI_PROVIDER_NAME -> {
@@ -213,7 +223,13 @@ class LlmProviderConfiguration {
                         OPENAI_PROVIDER_NAME,
                         DEFAULT_OPENAI_MODEL,
                     )
-                    OpenAiProvider(openAiSettings(properties))
+                    OpenAiProvider(
+                        openAiSettings(properties),
+                        OpenAiCriticalRepairPolicy(
+                            maxUsd = properties.criticalRepairMaxUsd,
+                            pricing = terraRepairPricing(modelPricing, defaultModelPricing),
+                        ),
+                    )
                 }
 
                 ANTHROPIC_PROVIDER_NAME -> {
@@ -239,11 +255,26 @@ class LlmProviderConfiguration {
             }
         return MetricsLlmProviderDecorator(
             delegate = provider,
-            pricing = properties.pricing.toTokenPricing(),
-            modelPricing = properties.pricing.toModelPricing(),
+            pricing =
+                LlmPriceCatalog(
+                    modelPricing = modelPricing,
+                    configuredPricing = properties.pricing.toTokenPricing(),
+                    defaultPricedModel = pricedModel(properties, provider.name),
+                    defaultModelPricing = defaultModelPricing,
+                ),
             observer = StructuredLogLlmCallObserver(),
         )
     }
+
+    private fun pricedModel(
+        properties: LlmProperties,
+        provider: String,
+    ): String =
+        when (provider) {
+            OPENAI_PROVIDER_NAME -> properties.model.nonBlankOr(DEFAULT_OPENAI_MODEL)
+            ANTHROPIC_PROVIDER_NAME -> properties.model.nonBlankOr(DEFAULT_ANTHROPIC_MODEL)
+            else -> FAKE_MODEL_NAME
+        }
 
     /**
      * `easydoc.llm.max-output-tokens` 가 실제로 조립될 모델(`easydoc.llm.model` 명시값,
@@ -268,7 +299,8 @@ class LlmProviderConfiguration {
     ) {
         val configured = properties.validatedMaxOutputTokens()
         val effectiveModel = properties.model.nonBlankOr(defaultModel)
-        val limit = KNOWN_MODEL_MAX_OUTPUT_TOKENS[providerName to effectiveModel] ?: return
+        val modelAlias = modelPricingAlias(providerName, effectiveModel)
+        val limit = KNOWN_MODEL_MAX_OUTPUT_TOKENS[providerName to modelAlias] ?: return
         if (configured > limit) {
             throw ConfigurationException(
                 "easydoc.llm.max-output-tokens 는 $providerName 모델($effectiveModel)의 " +

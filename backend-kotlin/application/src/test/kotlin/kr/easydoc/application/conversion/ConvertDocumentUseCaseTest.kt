@@ -158,9 +158,10 @@ class ConvertDocumentUseCaseTest {
 
     @Test
     fun `문체를 고쳐도 기존 표식을 지운 보정문은 채택하지 않는다`() {
-        val provider = FakeLlmProvider(listOf(reply("○ 결과가 보여지고 있습니다."), reply("결과를 볼 수 있습니다.")))
-        val result = converted(useCase(provider).convert("○ 결과를 볼 수 있습니다."))
-        assertThat(result.easyText.value).isEqualTo("○ 결과가 보여지고 있습니다.")
+        val draft = "○ 뽑음 결과를 알려 드립니다."
+        val provider = FakeLlmProvider(listOf(reply(draft), reply("선발 결과를 알려 드립니다.")))
+        val result = converted(useCase(provider).convert("○ 선발 결과를 알립니다."))
+        assertThat(result.easyText.value).isEqualTo(draft)
         assertThat(result.repaired).isFalse()
         assertThat(result.usage.llmCalls).isEqualTo(2)
     }
@@ -221,8 +222,8 @@ class ConvertDocumentUseCaseTest {
     /** fixture 가 쓰는 것과 같은 원문. 위반이 있는 1차 결과를 만들기 위한 입력이다. */
     private val source = "금일 서류를 제출하십시오."
 
-    /** 자동 보정이 필요한 1차 결과 — 이중 피동은 문체 참고 지적과 구분한다. */
-    private val draftWithIssue = "오늘 서류가 보여지고 있습니다."
+    /** 뜻풀이가 문장에 그대로 치환되어 보정을 요청하는 1차 결과다. */
+    private val draftWithIssue = "오늘 서류를 내세요. 뽑음 결과를 알려 드립니다."
 
     /** 위반이 없는 결과. */
     private val cleanText = "오늘 서류를 내세요."
@@ -526,8 +527,8 @@ class ConvertDocumentUseCaseTest {
         @Test
         @DisplayName("악화되면 1차 결과를 채택하되 토큰은 두 호출의 합이다")
         fun `악화되면 기각하고 토큰은 합산한다`() {
-            // 하나였던 이중 피동 오류를 두 개로 늘린 보정 후보다.
-            val worseThanDraft = "오늘 서류가 보여지고 제출되어지고 있습니다."
+            // 뜻풀이 충돌이 남아 있고 이중 피동까지 생긴 보정 후보다.
+            val worseThanDraft = "오늘 서류를 내세요. 뽑음 결과가 보여지고 있습니다."
             val provider =
                 FakeLlmProvider(
                     listOf(
@@ -652,8 +653,8 @@ class ConvertDocumentUseCaseTest {
         @DisplayName("보정문이 다른 사실을 새로 빠뜨리면 기각한다 — 문체만 봤으면 채택했을 사례")
         fun `보정이 다른 사실을 빠뜨리면 기각한다`() {
             val source = "금일 02-1234-5678로 문의하세요."
-            // 1차 결과: 이중 피동은 있지만 사실(전화번호)은 지켜졌다.
-            val draftWithStyleIssue = "문의 전화는 02-1234-5678로 보여지고 있습니다."
+            // 1차 결과: 뜻풀이 충돌은 있지만 사실(전화번호)은 지켜졌다.
+            val draftWithStyleIssue = "오늘 02-1234-5678로 문의하세요. 뽑음 결과를 알려 드립니다."
             // 보정 후보: 문체는 고쳤지만 전화번호를 통째로 날렸다.
             val candidateDroppingFact = "오늘 문의하세요."
             val provider = FakeLlmProvider(listOf(reply(draftWithStyleIssue), reply(candidateDroppingFact)))

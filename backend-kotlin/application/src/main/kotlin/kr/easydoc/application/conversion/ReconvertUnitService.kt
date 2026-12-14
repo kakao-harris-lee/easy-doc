@@ -224,9 +224,7 @@ class ReconvertUnitService(
     ): ReconvertUnitResult =
         when (result) {
             is ConversionResult.Failed -> {
-                // 첫 호출 자체가 실패했어도 `CompletionBudget.spend`는 호출 **전** spent 를
-                // 올린다 — 시도 자체가 실제 사용량 1회다(제공자가 과금했을 수도 있다).
-                // 그래서 0이 아니라 result.usage.llmCalls(=1)만큼만 환불에서 제외한다.
+                // 결과가 없어도 실제로 시도한 호출은 예산·원장에 남긴다.
                 settle(
                     ownerId,
                     documentId,
@@ -239,7 +237,13 @@ class ReconvertUnitService(
                     consumeCredits = false,
                     readingLevel = readingLevel,
                 )
-                throw ExternalServiceUnavailableException(PROVIDER_UNREACHABLE_MESSAGE)
+                val message =
+                    if (result.kind == ConversionFailureKind.MEANING_NOT_PRESERVED) {
+                        MEANING_NOT_PRESERVED_MESSAGE
+                    } else {
+                        PROVIDER_UNREACHABLE_MESSAGE
+                    }
+                throw ExternalServiceUnavailableException(message)
             }
 
             is ConversionResult.Converted -> {
@@ -334,6 +338,7 @@ class ReconvertUnitService(
         const val OUT_OF_RANGE_MESSAGE = "원본 단위 색인이 범위를 벗어났습니다"
         const val INVALID_FINGERPRINT_MESSAGE = "easy_text_fingerprint 형식이 올바르지 않습니다"
         const val BUDGET_EXHAUSTED_MESSAGE = "재변환 호출 예산을 모두 사용했습니다"
+        const val MEANING_NOT_PRESERVED_MESSAGE = "원문의 중요한 내용을 확인하지 못해 재변환 결과를 제공할 수 없습니다"
         const val PROVIDER_UNREACHABLE_MESSAGE = "요청을 처리하지 못했습니다"
         const val CONCURRENCY_LIMIT_MESSAGE = "동시 재변환 한도에 도달했습니다. 잠시 후 다시 시도해 주세요"
     }

@@ -31,7 +31,7 @@ class LlmProviderConfigurationTest {
 
         assertThat(provider).isInstanceOf(MetricsLlmProviderDecorator::class.java)
         assertThat(provider.name).isEqualTo(OPENAI_PROVIDER_NAME)
-        assertThat(provider.toString()).contains(DEFAULT_OPENAI_MODEL)
+        assertThat(provider.toString()).contains("gpt-6-luna", "effort=MEDIUM")
     }
 
     @Test
@@ -117,18 +117,33 @@ class LlmProviderConfigurationTest {
     }
 
     @Test
-    @DisplayName("openai + 모델 미지정 + 기본 모델 한도 초과는 조립 시점에 거절한다")
-    fun `openai 기본 모델 한도를 넘으면 거절한다`() {
-        assertThatThrownBy {
+    fun `Terra 보정 예약은 가능한 날짜 스냅샷을 포함해 높은 단가로 계산한다`() {
+        val defaults = mapOf("gpt-6.1-terra" to TokenPricing(BigDecimal("2"), BigDecimal("3")))
+        val explicit =
+            mapOf(
+                "gpt-6.1-terra" to TokenPricing(BigDecimal("1"), BigDecimal("2")),
+                "gpt-6.1-terra-2026-12-01" to TokenPricing(BigDecimal("9"), BigDecimal("1")),
+                "gpt-6-luna" to TokenPricing(BigDecimal("90"), BigDecimal("90")),
+            )
+
+        assertThat(terraRepairPricing(explicit, defaults)).isEqualTo(TokenPricing(BigDecimal("9"), BigDecimal("2")))
+        val disabled = explicit + ("gpt-6.1-terra" to TokenPricing(BigDecimal.ZERO, BigDecimal("2")))
+        assertThat(terraRepairPricing(disabled, defaults)).isNull()
+    }
+
+    @Test
+    @DisplayName("Luna 모델 한도와 서비스가 허용하는 토큰 상한을 구분한다")
+    fun `openai 기본 모델은 서비스 상한까지 허용한다`() {
+        val provider =
             assemble(
                 LlmProperties(
                     provider = OPENAI_PROVIDER_NAME,
-                    maxOutputTokens = OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS + 1,
+                    maxOutputTokens = MAX_OUTPUT_TOKENS_CEILING,
                 ),
             )
-        }.isInstanceOf(ConfigurationException::class.java)
-            .hasMessageContaining(DEFAULT_OPENAI_MODEL)
-            .hasMessageContaining(OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS.toString())
+
+        assertThat(OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS).isEqualTo(128_000)
+        assertThat(provider.toString()).contains("gpt-6-luna")
     }
 
     @Test
@@ -139,7 +154,7 @@ class LlmProviderConfigurationTest {
                 LlmProperties(
                     provider = OPENAI_PROVIDER_NAME,
                     model = "gpt-4.1-custom",
-                    maxOutputTokens = OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS + 1,
+                    maxOutputTokens = 32_769,
                 ),
             )
 
@@ -169,13 +184,13 @@ class LlmProviderConfigurationTest {
             assemble(
                 LlmProperties(
                     provider = OPENAI_PROVIDER_NAME,
-                    model = DEFAULT_OPENAI_MODEL,
-                    maxOutputTokens = OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS + 1,
+                    model = "gpt-4.1",
+                    maxOutputTokens = 32_769,
                 ),
             )
         }.isInstanceOf(ConfigurationException::class.java)
-            .hasMessageContaining(DEFAULT_OPENAI_MODEL)
-            .hasMessageContaining(OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS.toString())
+            .hasMessageContaining("gpt-4.1")
+            .hasMessageContaining("32768")
     }
 
     @Test
@@ -185,12 +200,12 @@ class LlmProviderConfigurationTest {
             assemble(
                 LlmProperties(
                     provider = OPENAI_PROVIDER_NAME,
-                    model = DEFAULT_OPENAI_MODEL,
-                    maxOutputTokens = OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
+                    model = "gpt-4.1",
+                    maxOutputTokens = 32_768,
                 ),
             )
 
-        assertThat(provider.toString()).contains(DEFAULT_OPENAI_MODEL)
+        assertThat(provider.toString()).contains("gpt-4.1")
     }
 
     @Test

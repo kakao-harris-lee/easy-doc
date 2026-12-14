@@ -6,16 +6,20 @@ package kr.easydoc.core.llm
 /**
  * 출력 토큰 상한 기본값 — **provider 안전 fallback**이다. 값을 그대로 「제품 운영값」으로
  * 읽지 마라. 이 상수는 어느 provider에서도 무설정 조립이 성공해야 한다는 불변식을 지키는
- * 하한 안전값이고, 그 경계는 OpenAI 기본 모델(gpt-4.1) 출력 한도(32,768)다.
+ * 하한 안전값이며 GPT-4.1을 명시해 선택해도 그 모델의 출력 한도(32,768)를 지킨다.
  *
- * **제품 운영값은 `application.yml` `easydoc.llm.max-output-tokens`(64,000, 게이트 ⓪ 3차
- * 측정 조건)**이고, 그 값은 [kr.easydoc.infrastructure.llm.LlmProperties.validatedMaxOutputTokens]
+ * 제품 운영값은 `application.yml`의 `easydoc.llm.max-output-tokens`에 두고,
+ * 그 값은 [kr.easydoc.infrastructure.llm.LlmProperties.validatedMaxOutputTokens]
  * 를 거쳐 조립된다 — 이 상수는 그 설정이 없을 때만 쓰인다.
  */
 const val DEFAULT_MAX_TOKENS: Int = 16_000
 
 /** 한 번의 완성 요청에 붙는 **벤더 공통** 옵션. */
-data class LlmOptions(val maxTokens: Int = DEFAULT_MAX_TOKENS) {
+data class LlmOptions(
+    val maxTokens: Int = DEFAULT_MAX_TOKENS,
+    /** The caller has identified a critical source-preservation issue on this repair request. */
+    val criticalRepair: Boolean = false,
+) {
     init {
         // 이 생성자를 직접 부르는 코드에게는 여전히 호출 코드의 실수다 — 도메인 예외로
         // 감싸지 않는다. 하지만 운영자 설정값(`easydoc.llm.max-output-tokens`)이 이

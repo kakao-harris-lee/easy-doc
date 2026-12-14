@@ -20,19 +20,14 @@ import java.nio.charset.StandardCharsets
 import java.time.Duration
 
 const val OPENAI_PROVIDER_NAME: String = "openai"
-const val DEFAULT_OPENAI_MODEL: String = "gpt-4.1"
+const val DEFAULT_OPENAI_MODEL: String = "gpt-6-luna"
+internal const val OPENAI_TERRA_MODEL: String = "gpt-6.1-terra"
+internal const val OPENAI_GPT_4_1_MODEL: String = "gpt-4.1"
 
-/**
- * [DEFAULT_OPENAI_MODEL](`gpt-4.1`) 이 지원하는 최대 출력 토큰.
- *
- * 출처: OpenAI 공식 모델 문서(2026-09-02 확인) — https://platform.openai.com/docs/models/gpt-4.1
- * ("32,768 max output tokens").
- *
- * **기본 모델만 다룬다.** `easydoc.llm.model` 로 다른 모델을 지정하면 그 모델의 한도는
- * 신뢰성 있게 알 수 없다(`model` 은 자유 문자열이고, 모델별 한도 표는 조용히 낡는다) —
- * [LlmProviderConfiguration] 이 이 상수를 모델 미지정일 때만 검사에 쓰는 이유다.
- */
-const val OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS: Int = 32_768
+/** 벤더가 허용하는 최대 출력. 제품 설정의 상한은 [MAX_OUTPUT_TOKENS_CEILING]이 적용된다. */
+const val OPENAI_DEFAULT_MODEL_MAX_OUTPUT_TOKENS: Int = 128_000
+internal const val OPENAI_GPT_4_1_MAX_OUTPUT_TOKENS: Int = 32_768
+internal const val OPENAI_TERRA_MAX_OUTPUT_TOKENS: Int = 128_000
 
 internal const val OPENAI_BASE_URL: String = "https://api.openai.com"
 internal const val OPENAI_RESPONSES_PATH: String = "/v1/responses"
@@ -70,7 +65,12 @@ data class OpenAiSettings(
 )
 
 /** OpenAI Responses API 어댑터. 요청 저장은 항상 비활성화한다. */
-class OpenAiProvider(private val settings: OpenAiSettings) : LlmProvider {
+class OpenAiProvider internal constructor(
+    private val settings: OpenAiSettings,
+    private val criticalRepairPolicy: OpenAiCriticalRepairPolicy,
+) : LlmProvider {
+    constructor(settings: OpenAiSettings) : this(settings, OpenAiCriticalRepairPolicy())
+
     override val name: String = OPENAI_PROVIDER_NAME
 
     private val json = JsonMapper.builder().build()
@@ -85,7 +85,7 @@ class OpenAiProvider(private val settings: OpenAiSettings) : LlmProvider {
                 ).apply { setReadTimeout(settings.readTimeout) },
             ).build()
 
-    override fun toString(): String = "OpenAiProvider(model=${settings.model}, effort=${settings.effort})"
+    override fun toString(): String = "OpenAiProvider(model=${settings.model}, effort=${effortFor(settings.model)})"
 
     override fun complete(
         prompt: LlmPrompt,
@@ -95,26 +95,34 @@ class OpenAiProvider(private val settings: OpenAiSettings) : LlmProvider {
             throw ConfigurationException("openai API 키가 설정되지 않았습니다")
         }
 
-        val payload = json.writeValueAsString(requestBody(prompt, options))
+        val model = criticalRepairPolicy.selectModel(settings.model, prompt, options)
+        val payload = json.writeValueAsString(requestBody(prompt, options, model))
         return parse(post(payload))
     }
 
     private fun requestBody(
         prompt: LlmPrompt,
         options: LlmOptions,
+        model: String,
     ) = json.createObjectNode().apply {
-        put("model", settings.model)
+        put("model", model)
         put("instructions", prompt.system)
         put("input", prompt.user)
         put("max_output_tokens", options.maxTokens)
         put("store", false)
-        settings.effort?.let { putObject("reasoning").put("effort", it.wire) }
+        effortFor(model)?.let { putObject("reasoning").put("effort", it.wire) }
         // GPT-5.6 이후 기본 캐시 쓰기는 추가 과금된다. 단발 변환은 명시적 경계 없이
         // explicit 모드를 써서 캐시 읽기·쓰기를 하지 않는다(기존 모델의 요청은 유지).
-        if (settings.model.startsWith("gpt-5.6") || settings.model.startsWith("gpt-6")) {
+        if (model.startsWith("gpt-5.6") || model.startsWith("gpt-6")) {
             putObject("prompt_cache_options").put("mode", "explicit")
         }
     }
+
+    private fun effortFor(model: String): OpenAiEffort? =
+        settings.effort ?: when (modelPricingAlias(name, model)) {
+            DEFAULT_OPENAI_MODEL, OPENAI_TERRA_MODEL -> OpenAiEffort.MEDIUM
+            else -> null
+        }
 
     private fun post(payload: String): String =
         execute(payload)?.toString(StandardCharsets.UTF_8) ?: throw failure("응답 본문 없음")

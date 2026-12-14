@@ -16,9 +16,12 @@ enum class ConversionFailureKind(
 
     /** provider 계층이 실패했다(전송·서버 오류 등). */
     PROVIDER_ERROR("LlmProviderException"),
+
+    /** 허용된 보정 뒤에도 중요한 원문 내용이 보존되지 않았다. */
+    MEANING_NOT_PRESERVED("LlmMeaningPreservationException"),
     ;
 
-    /** 큐가 같은 작업을 다시 집어 볼 실패인가. 절단·빈 결과는 입력이 같아서 반복하지 않는다. */
+    /** 큐가 같은 작업을 다시 집어 볼 실패인가. 절단·빈 결과·내용 보존 실패는 같은 작업을 반복하지 않는다. */
     val retryable: Boolean
         get() = this == PROVIDER_ERROR
 }

@@ -61,8 +61,8 @@ class ReconvertUnitServiceTest {
     private val owner = UUID.randomUUID()
     private val workspaceId = UUID.randomUUID()
 
-    /** 자동 보정이 필요한 이중 피동을 남긴 1차 변환 결과다. */
-    private val draftWithIssue = "오늘 서류가 보여지고 있습니다."
+    /** 뜻풀이 충돌로 자동 보정을 요청하는 1차 변환 결과다. */
+    private val draftWithIssue = "오늘 서류를 내세요. 뽑음 결과를 알려 드립니다."
     private val cleanText = "오늘 서류를 내세요."
 
     private fun reply(
@@ -415,6 +415,30 @@ class ReconvertUnitServiceTest {
             .isEqualTo(0 to 1)
         assertThat(creditRepository.releaseCalls).containsExactly(BigDecimal("0.1"))
         assertThat(creditRepository.consumeCalls).isEmpty()
+    }
+
+    @Test
+    fun `unresolved important meaning releases credit but records both reconversion calls`() {
+        val source = "만 18세 이상이 신청할 수 있습니다."
+        val invalid = "만 18세 미만이 신청할 수 있습니다."
+        val conversionId = seedDone(sourceText = source, easyText = source)
+        val provider = FakeLlmProvider.replying(invalid, invalid)
+        val ledger = RecordingLedger()
+        val creditRepository = RecordingCreditRepository(balance = 10)
+
+        assertThatThrownBy {
+            service(provider, ledger = ledger, credits = CreditAccountService(creditRepository, enforced = true))
+                .reconvert(owner, conversionId, 0, listOf(0), FINGERPRINT)
+        }.isInstanceOf(ExternalServiceUnavailableException::class.java)
+            .hasMessageNotContaining(source)
+            .hasMessageNotContaining(invalid)
+
+        assertThat(conversions.reconversionBudgetOf(conversionId)).isEqualTo(0 to 2)
+        assertThat(creditRepository.releaseCalls).containsExactly(BigDecimal("0.1"))
+        assertThat(creditRepository.consumeCalls).isEmpty()
+        assertThat(ledger.appended.map { it.record.purpose })
+            .containsExactly(LlmCallPurpose.RECONVERT, LlmCallPurpose.RECONVERT)
+        assertThat(provider.calls.map { it.options.criticalRepair }).containsExactly(false, true)
     }
 
     @Test
