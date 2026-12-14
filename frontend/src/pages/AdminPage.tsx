@@ -1,188 +1,303 @@
-import { useId, useRef } from 'react'
-import type { KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ComponentType, FormEvent, KeyboardEvent } from 'react'
+import {
+  Archive,
+  Bell,
+  ChartColumn,
+  CircleAlert,
+  House,
+  Inbox,
+  Mail,
+  Menu,
+  MessageSquare,
+  ReceiptText,
+  Search,
+  Users,
+} from 'lucide-react'
 
-import { cn } from '../lib/utils'
-import { PageHeader } from '../components/PageHeader'
+import { Button } from '../components/ui/Button'
 import { AdminAnnouncementsTab } from './admin/AdminAnnouncementsTab'
+import { AdminDashboard } from './admin/AdminDashboard'
 import { AdminErrorsTab } from './admin/AdminErrorsTab'
 import { AdminFeedbackTab } from './admin/AdminFeedbackTab'
 import { AdminInvoicesTab } from './admin/AdminInvoicesTab'
-import { AdminWorkspacesTab } from './admin/AdminWorkspacesTab'
-
-import { useAdminQuery } from './admin/useAdminQuery'
-import { AdminOperationsTab } from './admin/AdminOperationsTab'
+import { AdminLink } from './admin/AdminLink'
+import { AdminMetricsTab } from './admin/AdminMetricsTab'
 import { AdminNotificationsTab } from './admin/AdminNotificationsTab'
+import { AdminOperationsTab } from './admin/AdminOperationsTab'
 import { AdminRetainedTransactionsTab } from './admin/AdminRetainedTransactionsTab'
+import { AdminWorkspacesTab } from './admin/AdminWorkspacesTab'
+import { retainAdminHistory, useAdminQuery, workspaceListQuery } from './admin/useAdminQuery'
+import './admin/AdminShell.css'
 
-type TabKey =
-  | 'operations'
-  | 'notifications'
-  | 'workspaces'
-  | 'feedback'
-  | 'invoices'
-  | 'retained-transactions'
-  | 'errors'
-  | 'announcements'
+const groups = [
+  {
+    label: '개요와 지표',
+    items: [
+      { key: 'dashboard', label: '관리 개요', icon: House },
+      { key: 'metrics', label: '월별 지표', icon: ChartColumn },
+    ],
+  },
+  {
+    label: '업무 처리',
+    items: [
+      { key: 'operations', label: '처리할 일', icon: Inbox },
+      { key: 'notifications', label: '메일', icon: Mail },
+      { key: 'invoices', label: '세금계산서', icon: ReceiptText },
+    ],
+  },
+  {
+    label: '고객과 거래',
+    items: [
+      { key: 'workspaces', label: '워크스페이스', icon: Users },
+      { key: 'retained-transactions', label: '보존 거래', icon: Archive },
+      { key: 'feedback', label: '사용자 의견', icon: MessageSquare },
+    ],
+  },
+  {
+    label: '운영',
+    items: [
+      { key: 'errors', label: '오류', icon: CircleAlert },
+      { key: 'announcements', label: '공지', icon: Bell },
+    ],
+  },
+] as const
+const tabs = groups.flatMap((group) => group.items.map((item) => item))
+type TabKey = (typeof tabs)[number]['key']
+const persistentTabs = new Set<TabKey>(['announcements', 'invoices', 'retained-transactions'])
 
-const TABS: readonly { key: TabKey; label: string }[] = [
-  { key: 'operations', label: '처리할 일' },
-  { key: 'notifications', label: '메일' },
-  { key: 'workspaces', label: '워크스페이스' },
-  { key: 'feedback', label: '사용자 의견' },
-  { key: 'invoices', label: '세금계산서' },
-  { key: 'retained-transactions', label: '보존 거래' },
-  { key: 'errors', label: '오류' },
-  { key: 'announcements', label: '공지' },
-]
+const panels = {
+  metrics: AdminMetricsTab,
+  operations: AdminOperationsTab,
+  notifications: AdminNotificationsTab,
+  invoices: AdminInvoicesTab,
+  'retained-transactions': AdminRetainedTransactionsTab,
+  feedback: AdminFeedbackTab,
+  errors: AdminErrorsTab,
+  announcements: AdminAnnouncementsTab,
+}
 
-/**
- * 관리자 화면 (어드민 최소, 계약 2.25.0).
- *
- * `/admin`은 `RequireAdmin`이 감싼다 — `user.is_admin`이 아니면 이 화면 자체가 그려지지
- * 않는다(routes/RequireAdmin.tsx). 여기서는 관리자 API 403을 다시 신경 쓰지 않아도
- * 되지만, 각 탭은 그래도 서버 문구를 그대로 보여준다(회수가 즉시 반영되는 경우를 대비).
- *
- * 관리 탭을 WAI-ARIA 탭 패턴으로 묶는다(`ReviewEditor`의 탭과 같은 구현) — 화살표
- * 좌우·Home·End로 이동하고, 선택은 초점을 따라간다.
- */
+const descriptions: Record<TabKey, string> = {
+  dashboard: '고객을 찾고, 처리할 일을 확인하고, 월별 이용·결제 지표를 살펴봅니다.',
+  metrics: '월과 조회 범위를 선택해 이용·결제 지표를 확인합니다.',
+  operations: '결제·환불과 운영 작업의 상태를 확인합니다.',
+  notifications: '발송 상태와 최근 시도를 확인합니다.',
+  invoices: '세금계산서 발급 요청을 확인합니다.',
+  workspaces: '고객의 구독·결제·크레딧을 작업 공간별로 확인합니다.',
+  'retained-transactions': '보존 거래와 후속 처리를 확인합니다.',
+  feedback: '사용자가 남긴 의견을 확인합니다.',
+  errors: '서비스 오류와 발생 이력을 확인합니다.',
+  announcements: '사용자에게 표시할 공지를 관리합니다.',
+}
+
+function AdminPanelMount({
+  Panel,
+  active,
+  persistent,
+}: {
+  Panel: ComponentType
+  active: boolean
+  persistent: boolean
+}) {
+  const [visited, setVisited] = useState(active)
+  if (!persistent) return active ? <Panel /> : null
+  if (!active && !visited) return null
+  if (active && !visited) setVisited(true)
+  return (
+    <div hidden={!active}>
+      <Panel />
+    </div>
+  )
+}
+
 export function AdminPage() {
-  const [query, updateQuery] = useAdminQuery()
-  const requestedTab = query.get('tab')
-  const activeTab: TabKey = TABS.find((tab) => tab.key === requestedTab)?.key ?? 'operations'
-  const setActiveTab = (tab: TabKey) => updateQuery({ tab })
-  const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({})
-  const panelBaseId = useId()
+  const [query, update] = useAdminQuery()
+  const active = tabs.find((item) => item.key === query.get('tab')) ?? groups[0].items[0]
+  const [workspaceSearchDraft, setWorkspaceSearchDraft] = useState<{
+    applied: string
+    value: string
+  }>()
 
-  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>): void {
-    const keys = TABS.map((tab) => tab.key)
-    const current = keys.indexOf(activeTab)
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : null
-    const next =
-      step !== null
-        ? keys[(current + step + keys.length) % keys.length]
-        : event.key === 'Home'
-          ? keys[0]
-          : event.key === 'End'
-            ? keys[keys.length - 1]
-            : undefined
-    if (next === undefined) {
-      return
+  const [workspaceChoices, setWorkspaceChoices] = useState<Record<string, string>>({})
+  const [open, setOpen] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const searchField = useRef<HTMLInputElement>(null)
+  const menu = useRef<HTMLButtonElement>(null)
+  const previousTab = useRef(active.key)
+  useEffect(retainAdminHistory, [])
+  useLayoutEffect(() => {
+    if (previousTab.current !== active.key) {
+      previousTab.current = active.key
+      heading.current?.focus()
     }
+  }, [active.key])
+
+  function closeMenuOnEscape(event: KeyboardEvent<HTMLElement>) {
+    if (open && event.key === 'Escape') {
+      event.preventDefault()
+      setOpen(false)
+      menu.current?.focus()
+    }
+  }
+
+  function handleMenuKeys(event: KeyboardEvent<HTMLAnchorElement>) {
+    closeMenuOnEscape(event)
+    const anchors = Array.from(event.currentTarget.closest('nav')?.querySelectorAll('a') ?? [])
+    const index = anchors.indexOf(event.currentTarget)
+    if (index === -1) return
+    const step =
+      event.key === 'ArrowDown' || event.key === 'ArrowRight'
+        ? 1
+        : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
+          ? -1
+          : 0
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? anchors.length - 1
+          : step
+            ? (index + step + anchors.length) % anchors.length
+            : -1
+    if (next >= 0) {
+      event.preventDefault()
+      anchors[next]?.focus()
+    }
+  }
+
+  function applySearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setActiveTab(next)
-    tabRefs.current[next]?.focus()
+    const submitted = new FormData(event.currentTarget).get('customer-query')
+    update({
+      tab: 'workspaces',
+      q: typeof submitted === 'string' ? submitted.trim() : undefined,
+      workspace: undefined,
+      workspace_page: '1',
+      origin: undefined,
+      month: undefined,
+      operation: undefined,
+      operation_kind: undefined,
+      credit_kind: undefined,
+      credit_page: undefined,
+      payment_page: undefined,
+    })
+    heading.current?.focus()
   }
 
   return (
-    <section aria-labelledby="admin-heading">
-      <PageHeader
-        context="관리자"
-        title="처리할 일을 확인하고 고객을 관리합니다"
-        description="사용자 의견, 워크스페이스와 사용량, 오류와 공지를 확인합니다."
-        titleId="admin-heading"
-      />
-
-      <div
-        className="mb-4 flex flex-wrap gap-1 rounded-[12px] border border-border bg-muted p-1"
-        role="tablist"
-        aria-label="관리자 화면"
-      >
-        {TABS.map((tab) => (
-          <button
-            key={tab.key}
-            ref={(node) => {
-              tabRefs.current[tab.key] = node
-            }}
-            type="button"
-            role="tab"
-            id={`${panelBaseId}-${tab.key}-tab`}
-            aria-selected={activeTab === tab.key}
-            aria-controls={`${panelBaseId}-${tab.key}-panel`}
-            tabIndex={activeTab === tab.key ? 0 : -1}
-            className={cn(
-              'flex h-11 flex-1 items-center justify-center rounded-[10px] px-3 text-[15px] font-semibold transition-colors',
-              activeTab === tab.key
-                ? 'bg-card text-primary shadow-sm'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-            onClick={() => setActiveTab(tab.key)}
-            onKeyDown={handleTabKeyDown}
+    <section className="admin-shell" aria-labelledby="admin-panel-heading">
+      <a className="admin-content-skip" href="#admin-panel-heading">
+        관리자 본문 바로가기
+      </a>
+      <aside className="admin-sidebar" aria-label="관리자 메뉴 영역">
+        <div className="admin-sidebar-heading">
+          <p className="font-semibold">관리자</p>
+          <Button
+            variant="outline"
+            ref={menu}
+            className="admin-mobile-menu"
+            aria-expanded={open}
+            aria-controls="admin-navigation"
+            onClick={() => setOpen((value) => !value)}
+            onKeyDown={closeMenuOnEscape}
           >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+            <Menu size={18} aria-hidden="true" /> {open ? '관리자 메뉴 닫기' : '관리자 메뉴 열기'}
+          </Button>
+        </div>
+        <nav
+          aria-label="관리자 메뉴"
+          id="admin-navigation"
+          className="admin-navigation"
+          data-open={open}
+        >
+          {groups.map((group) => (
+            <div key={group.label} className="admin-menu-group">
+              <p>{group.label}</p>
+              <ul>
+                {group.items.map(({ key, label, icon: Icon }) => (
+                  <li key={key}>
+                    <AdminLink
+                      carryFilters
+                      query={
+                        key === 'workspaces'
+                          ? workspaceListQuery
+                          : { tab: key === 'dashboard' ? undefined : key }
+                      }
+                      onKeyDown={handleMenuKeys}
+                      aria-current={active.key === key ? 'page' : undefined}
+                      data-admin-focus={`navigation-${key}`}
+                      onNavigate={() => setOpen(false)}
+                    >
+                      <Icon size={17} aria-hidden="true" /> {label}
+                    </AdminLink>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+      </aside>
+      <div id="admin-content" className="admin-content">
+        <form
+          role="search"
+          aria-label="고객 검색"
+          className="admin-customer-search"
+          onSubmit={applySearch}
+          autoComplete="off"
+        >
+          <label htmlFor="admin-global-search" className="font-semibold">
+            고객 검색
+          </label>
+          <input
+            key={query.get('q') ?? ''}
+            ref={searchField}
+            id="admin-global-search"
+            name="customer-query"
+            type="search"
+            defaultValue={query.get('q') ?? ''}
+            aria-describedby="admin-global-search-help"
+            placeholder="작업 공간명·이메일"
+            spellCheck={false}
+            data-admin-focus="customer-search"
+          />
+          <span id="admin-global-search-help" className="sr-only">
+            워크스페이스 이름 또는 소유자 이메일을 입력하세요.
+          </span>
+          <Button type="submit" data-admin-focus="customer-search-submit">
+            <Search size={17} aria-hidden="true" /> 검색
+          </Button>
+        </form>
 
-      <div
-        role="tabpanel"
-        id={`${panelBaseId}-retained-transactions-panel`}
-        aria-labelledby={`${panelBaseId}-retained-transactions-tab`}
-        hidden={activeTab !== 'retained-transactions'}
-      >
-        {activeTab === 'retained-transactions' && <AdminRetainedTransactionsTab />}
-      </div>
-      <div
-        role="tabpanel"
-        id={`${panelBaseId}-operations-panel`}
-        aria-labelledby={`${panelBaseId}-operations-tab`}
-        hidden={activeTab !== 'operations'}
-      >
-        {activeTab === 'operations' && <AdminOperationsTab />}
-      </div>
-      <div
-        role="tabpanel"
-        id={`${panelBaseId}-notifications-panel`}
-        aria-labelledby={`${panelBaseId}-notifications-tab`}
-        hidden={activeTab !== 'notifications'}
-      >
-        {activeTab === 'notifications' && <AdminNotificationsTab />}
-      </div>
-      {/*
-        기존 네 패널은 계속 마운트해 둔다(`hidden` 속성으로만 감춘다) — `ReviewEditor`의
-        원문/결과 패널과 같은 이유다. 조건부 마운트(`activeTab === key && <Tab/>`)로
-        해 두면 탭을 벗어났다가 돌아올 때마다 그 탭이 처음부터 다시 그려져 검색어·쪽
-        번호·선택한 워크스페이스 같은 로컬 상태가 날아간다.
-        사용자 의견은 탭을 열 때마다 최신 권한과 내용을 다시 조회한다.
-      */}
-      <div
-        role="tabpanel"
-        id={`${panelBaseId}-workspaces-panel`}
-        aria-labelledby={`${panelBaseId}-workspaces-tab`}
-        hidden={activeTab !== 'workspaces'}
-      >
-        <AdminWorkspacesTab />
-      </div>
-      <div
-        role="tabpanel"
-        id={`${panelBaseId}-feedback-panel`}
-        aria-labelledby={`${panelBaseId}-feedback-tab`}
-        hidden={activeTab !== 'feedback'}
-      >
-        {activeTab === 'feedback' && <AdminFeedbackTab />}
-      </div>
-      <div
-        role="tabpanel"
-        id={`${panelBaseId}-invoices-panel`}
-        aria-labelledby={`${panelBaseId}-invoices-tab`}
-        hidden={activeTab !== 'invoices'}
-      >
-        <AdminInvoicesTab />
-      </div>
-      <div
-        role="tabpanel"
-        id={`${panelBaseId}-errors-panel`}
-        aria-labelledby={`${panelBaseId}-errors-tab`}
-        hidden={activeTab !== 'errors'}
-      >
-        <AdminErrorsTab />
-      </div>
-      <div
-        role="tabpanel"
-        id={`${panelBaseId}-announcements-panel`}
-        aria-labelledby={`${panelBaseId}-announcements-tab`}
-        hidden={activeTab !== 'announcements'}
-      >
-        <AdminAnnouncementsTab />
+        <header className="admin-page-heading">
+          <h1 id="admin-panel-heading" ref={heading} tabIndex={-1}>
+            {active.label}
+          </h1>
+          <p className="text-sm text-muted-foreground">{descriptions[active.key]}</p>
+        </header>
+
+        {active.key === 'dashboard' && (
+          <AdminDashboard focusSearch={() => searchField.current?.focus()} />
+        )}
+        {active.key === 'workspaces' && (
+          <AdminWorkspacesTab
+            searchDraft={workspaceSearchDraft}
+            onSearchDraftChange={setWorkspaceSearchDraft}
+            workspaceChoices={workspaceChoices}
+            onWorkspaceChoicesChange={setWorkspaceChoices}
+          />
+        )}
+        {(
+          Object.entries(panels) as Array<
+            [keyof typeof panels, (typeof panels)[keyof typeof panels]]
+          >
+        ).map(([key, Panel]) => (
+          <AdminPanelMount
+            key={key}
+            Panel={Panel}
+            active={active.key === key}
+            persistent={persistentTabs.has(key)}
+          />
+        ))}
       </div>
     </section>
   )

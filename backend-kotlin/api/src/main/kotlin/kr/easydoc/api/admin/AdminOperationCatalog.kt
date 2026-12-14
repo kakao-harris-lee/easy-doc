@@ -21,6 +21,7 @@ object AdminOperationCatalog {
             Route("POST", "/admin/retained-transactions/{id}/refund-decision") to "recordRefundDecision",
             Route("POST", "/admin/retained-transactions/{id}/complaint-decision") to "recordComplaintDecision",
             Route("GET", "/admin/operations") to "listAdminOperations",
+            Route("GET", "/admin/metrics") to "readAdminMetrics",
             Route("GET", "/admin/notifications") to "listAdminNotifications",
             Route("POST", "/admin/notifications/{id}/resolve") to "resolveAdminNotification",
             Route("POST", "/admin/notifications/{id}/retry") to "retryAdminNotification",

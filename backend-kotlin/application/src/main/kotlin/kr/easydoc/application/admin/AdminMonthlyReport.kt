@@ -203,6 +203,13 @@ interface AdminMonthlyReportRepository {
 private const val MAX_PAGE = 100000
 private const val MAX_SIZE = 100
 
+internal fun validateAdminReportPage(
+    page: Int,
+    size: Int,
+) {
+    if (page !in 1..MAX_PAGE || size !in 1..MAX_SIZE) throw InvalidInputException("페이지 범위가 올바르지 않습니다")
+}
+
 class AdminMonthlyReportService(
     private val repository: AdminMonthlyReportRepository,
     private val zone: ZoneId,
@@ -233,7 +240,7 @@ class AdminMonthlyReportService(
         page: Int,
         size: Int,
     ): AdminCreditLedgerPage {
-        validatePage(page, size)
+        validateAdminReportPage(page, size)
         if (kind != null &&
             kind !in setOf("grant", "reserve", "consume", "release", "adjust", "cycle_set", "cycle_reset")
         ) {
@@ -248,14 +255,7 @@ class AdminMonthlyReportService(
         page: Int,
         size: Int,
     ): AdminPaymentEventPage {
-        validatePage(page, size)
+        validateAdminReportPage(page, size)
         return repository.payments(id, resolver.resolve(month), page, size)
-    }
-
-    private fun validatePage(
-        page: Int,
-        size: Int,
-    ) {
-        if (page !in 1..MAX_PAGE || size !in 1..MAX_SIZE) throw InvalidInputException("페이지 범위가 올바르지 않습니다")
     }
 }

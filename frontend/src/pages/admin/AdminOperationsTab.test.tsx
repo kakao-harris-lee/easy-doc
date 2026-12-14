@@ -29,7 +29,7 @@ it('counts tasks and routes invoice and notification work to their specific deta
     counts: { notification: 1 },
   })
   render(<AdminOperationsTab />)
-  expect(await screen.findByText('총 1 작업 건')).toBeVisible()
+  expect(await screen.findByText('총 1건')).toBeVisible()
   expect(screen.getByRole('link', { name: '상세 확인' })).toHaveAttribute(
     'href',
     '/admin?tab=notifications&notification=42',
@@ -69,7 +69,7 @@ it('does not invent elapsed time for legacy card deletion without a recorded tra
   expect(screen.queryByText(/1970|NaN|Invalid Date/)).not.toBeInTheDocument()
   expect(screen.getByRole('link', { name: '상세 확인' })).toHaveAttribute(
     'href',
-    '/admin?tab=workspaces&workspace=w1',
+    '/admin?tab=workspaces&workspace=w1&operation=card-legacy&operation_kind=card_deletion',
   )
 })
 
@@ -94,11 +94,10 @@ it('keeps a manual-review refund visible through its state filter and links to b
     counts: { refund: 1 },
   })
   render(<AdminOperationsTab />)
-  expect(await screen.findByText(/확인 필요 · refund · manual_review/)).toBeVisible()
-  expect(screen.getByText('다음 조치: 환불 결과 재조회·확인')).toBeVisible()
+  expect(await screen.findByText('환불 · 운영자 확인 필요 · 테스트')).toBeVisible()
+  expect(screen.getByText('다음 조치 · 환불 결과 재조회·확인')).toBeVisible()
   const user = userEvent.setup()
-  await user.type(screen.getByLabelText('작업 상태'), 'manual_review')
-  await user.tab()
+  await user.selectOptions(screen.getByLabelText('작업 상태'), 'manual_review')
   await waitFor(() =>
     expect(listAdminOperations).toHaveBeenLastCalledWith(
       expect.objectContaining({ state: 'manual_review', page: 1 }),
@@ -107,6 +106,36 @@ it('keeps a manual-review refund visible through its state filter and links to b
   )
   expect(await screen.findByRole('link', { name: '상세 확인' })).toHaveAttribute(
     'href',
-    '/admin?tab=workspaces&workspace=w1',
+    '/admin?tab=workspaces&workspace=w1&operation=refund-uncertain&operation_kind=refund',
+  )
+})
+
+it('복사한 우선순위와 페이지를 읽고 변경하면 1쪽부터 요청한다', async () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/admin?tab=operations&operations_severity=2&operations_page=3',
+  )
+  vi.mocked(listAdminOperations).mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    size: 20,
+    counts: {},
+  })
+  render(<AdminOperationsTab />)
+  await waitFor(() =>
+    expect(listAdminOperations).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 2, page: 3 }),
+      expect.anything(),
+    ),
+  )
+  expect(screen.getByLabelText('확인 우선순위')).toHaveValue('2')
+  await userEvent.setup().selectOptions(screen.getByLabelText('확인 우선순위'), '1')
+  await waitFor(() =>
+    expect(listAdminOperations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ severity: 1, page: 1 }),
+      expect.anything(),
+    ),
   )
 })

@@ -1,0 +1,86 @@
+.admin-secondary-tab {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-secondary-tab .admin-secondary-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.admin-secondary-tab .admin-secondary-filters > label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: min(100%, 9rem);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.admin-secondary-tab :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  border: 1px solid var(--input);
+  border-radius: 0.5rem;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 0.5rem 0.625rem;
+}
+
+.admin-secondary-tab .admin-secondary-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--card);
+  padding: clamp(0.75rem, 2vw, 1.25rem);
+}
+
+.admin-secondary-tab .admin-secondary-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--primary);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.admin-secondary-tab summary {
+  min-height: 2.75rem;
+  padding-block: 0.625rem;
+  cursor: pointer;
+}
+
+.admin-secondary-tab .admin-secondary-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.admin-secondary-tab .admin-secondary-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.admin-secondary-tab .admin-secondary-table .usage-table {
+  min-width: 32rem;
+}
+
+.admin-secondary-tab .admin-secondary-table [colspan] section {
+  max-width: min(100%, max(17rem, calc(100vw - 5rem)));
+}
+
+@media (width <= 480px) {
+  .admin-secondary-tab .admin-secondary-filters > label {
+    min-width: 0;
+    flex: 1 1 9rem;
+  }
+
+  .admin-secondary-tab .usage-table :is(th, td) {
+    padding-inline: 0.5rem;
+  }
+}

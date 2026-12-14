@@ -4,6 +4,7 @@ import { ApiError } from '../../api/client'
 import type { AdminFeedbackListResponse, PublishIntent } from '../../api/types'
 import { adminPageNumber, useAdminQuery, adminDate } from './useAdminQuery'
 import { Button } from '../../components/ui/Button'
+import './adminSecondaryTabs.css'
 
 const INTENT_LABELS: Record<PublishIntent, string> = {
   as_is: '그대로 쓸 수 있다',
@@ -26,8 +27,11 @@ export function AdminFeedbackTab() {
   const setPage = (value: number) => updateQuery({ feedback_page: String(value) })
   const [revision, setRevision] = useState(0)
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
+    <div className="admin-secondary-tab space-y-4">
+      <p className="text-sm text-muted-foreground">
+        제출된 의견을 읽기 전용으로 조회합니다. 기간은 한국 시간 기준입니다.
+      </p>
+      <div className="admin-secondary-filters">
         <label>
           사용 가능 여부
           <select
@@ -145,12 +149,9 @@ function FeedbackPage({
       {!data && !error && <p role="status">의견을 불러오는 중입니다…</p>}
       {data && data.items.length === 0 && <p role="status">이 페이지에 제출된 의견이 없습니다.</p>}
       {data?.items.map((item) => (
-        <article
-          key={item.conversion_id}
-          className="space-y-3 rounded-xl border border-border bg-card p-5"
-        >
+        <article key={item.conversion_id} className="admin-secondary-card space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="break-all font-semibold">{item.owner_email ?? '탈퇴한 사용자'}</h2>
+            <h2 className="font-semibold">{INTENT_LABELS[item.publish_intent]}</h2>
             <time dateTime={item.submitted_at} className="text-sm text-muted-foreground">
               {new Date(item.submitted_at).toLocaleString('ko-KR')}
             </time>
@@ -159,12 +160,31 @@ function FeedbackPage({
             만족도 {item.quality_score}/5 · {INTENT_LABELS[item.publish_intent]} · 소요 시간{' '}
             {item.minutes_spent}분
           </p>
-          <p className="whitespace-pre-wrap break-words">
-            {item.comment_unreadable
-              ? '저장된 의견을 읽을 수 없습니다.'
-              : (item.comment ?? '자유 의견이 없거나 보존 기간이 끝났습니다.')}
-          </p>
-          <p className="break-all text-xs text-muted-foreground">변환 ID: {item.conversion_id}</p>
+          {item.comment_unreadable ? (
+            <p className="text-sm text-warning">저장된 의견을 읽을 수 없습니다.</p>
+          ) : item.comment === null ? (
+            <p className="text-sm text-muted-foreground">
+              자유 의견이 없거나 보존 기간이 끝났습니다.
+            </p>
+          ) : (
+            <details>
+              <summary>자유 의견 보기</summary>
+              <p className="whitespace-pre-wrap">{item.comment}</p>
+            </details>
+          )}
+          <details>
+            <summary>제출 정보 보기</summary>
+            <dl className="grid gap-2 text-sm sm:grid-cols-2">
+              <div>
+                <dt>제출자</dt>
+                <dd>{item.owner_email ?? '탈퇴한 사용자'}</dd>
+              </div>
+              <div>
+                <dt>변환 ID</dt>
+                <dd>{item.conversion_id}</dd>
+              </div>
+            </dl>
+          </details>
         </article>
       ))}
       {data && (

@@ -104,6 +104,175 @@ const USAGE = {
   by_purpose: [],
 }
 
+const ADMIN_WORKSPACE = {
+  workspace_id: WORKSPACE_ID,
+  name: '테마 확인용 작업 공간',
+  owner_email: 'theme-owner@example.test',
+  created_at: '2026-09-28T00:00:00Z',
+  credit_balance: 100,
+  credit_reserved: 10,
+  credit_available: 90,
+  month_documents: 4,
+  month_credits: 12.5,
+  month_cost_usd: null,
+  selected_month: {
+    month: '2026-12',
+    credits: 12.5,
+    paid_krw: 99_000,
+    refunded_krw: 1_000,
+    recent_events: [],
+  },
+}
+
+const ADMIN_OPERATIONS = [
+  {
+    id: 'theme-pending-refund',
+    kind: 'refund',
+    state: 'manual_review',
+    environment: 'toss_live',
+    workspace_id: WORKSPACE_ID,
+    workspace_name: ADMIN_WORKSPACE.name,
+    created_at: '2026-12-14T13:14:00Z',
+    severity: 2,
+    next_action: '이전 요청 결과 조회',
+  },
+  {
+    id: 'theme-invoice',
+    kind: 'invoice',
+    state: 'requested',
+    environment: null,
+    workspace_id: WORKSPACE_ID,
+    workspace_name: ADMIN_WORKSPACE.name,
+    created_at: '2026-12-13T10:00:00Z',
+    severity: 1,
+    next_action: '세금계산서 확인',
+  },
+]
+
+const ADMIN_METRIC_MONTHS = [
+  {
+    month: '2026-12',
+    paid_krw: 99_000,
+    refunded_krw: 1_000,
+    test_paid_krw: 4_000,
+    test_refunded_krw: 500,
+    unknown_environment_paid_krw: 6_000,
+    unknown_environment_refunded_krw: 500,
+    consumed: 12.5,
+    documents: 4,
+    known_cost_usd: null,
+    unknown_cost_calls: 3,
+  },
+  {
+    month: '2026-11',
+    paid_krw: 50_000,
+    refunded_krw: 0,
+    test_paid_krw: 2_000,
+    test_refunded_krw: 0,
+    unknown_environment_paid_krw: 0,
+    unknown_environment_refunded_krw: 0,
+    consumed: 7.5,
+    documents: 2,
+    known_cost_usd: '0.12',
+    unknown_cost_calls: 1,
+  },
+  {
+    month: '2026-10',
+    paid_krw: 0,
+    refunded_krw: 0,
+    test_paid_krw: 0,
+    test_refunded_krw: 0,
+    unknown_environment_paid_krw: 0,
+    unknown_environment_refunded_krw: 0,
+    consumed: 0,
+    documents: 0,
+    known_cost_usd: '0',
+    unknown_cost_calls: 0,
+  },
+]
+
+const ADMIN_METRICS = {
+  month: '2026-12',
+  timezone: 'Asia/Seoul',
+  as_of: '2026-12-14T14:32:00+09:00',
+  workspace_id: null,
+  unknown_date_paid_krw: 2_000,
+  unknown_date_refund_krw: 500,
+  test_unknown_date_paid_krw: 3_000,
+  test_unknown_date_refund_krw: 1_000,
+  unknown_environment_unknown_date_paid_krw: 0,
+  unknown_environment_unknown_date_refund_krw: 0,
+  months: ADMIN_METRIC_MONTHS,
+  items: [
+    {
+      workspace_id: WORKSPACE_ID,
+      workspace_name: ADMIN_WORKSPACE.name,
+      consumed: 12.5,
+      documents: 4,
+      known_cost_usd: null,
+      unknown_cost_calls: 3,
+    },
+  ],
+  page: 1,
+  size: 20,
+  total: 1,
+}
+
+const ADMIN_MONTHLY_SUMMARY = (month: string) => ({
+  workspace_id: WORKSPACE_ID,
+  month,
+  timezone: 'Asia/Seoul',
+  is_current_month: month === '2026-12',
+  current: {
+    balance: 100,
+    reserved: 10,
+    available: 90,
+    allowance: 200,
+    cycle_started_at: '2026-12-01T00:00:00Z',
+    cycle_ends_at: '2027-01-01T00:00:00Z',
+    subscription_status: 'active',
+    as_of: '2026-12-14T14:32:00+09:00',
+    revision: 1,
+  },
+  credits: {
+    opening: 100,
+    granted: 20,
+    consumed: 12.5,
+    expired: 0,
+    adjustment: 0,
+    cycle_net: 0,
+    closing: 107.5,
+    reserved: 10,
+    available: 97.5,
+    legacy_cycle_count: 0,
+  },
+  usage: {
+    documents: 4,
+    input_tokens: 1000,
+    output_tokens: 500,
+    known_cost_usd: null,
+    unknown_cost_calls: 3,
+    credits_by_reason: { conversion: 12.5 },
+    estimated_legacy_credits: 0,
+  },
+  payments: {
+    paid_krw: 99_000,
+    refunded_krw: 1_000,
+    net_krw: 98_000,
+    test_paid_krw: 4_000,
+    test_refunded_krw: 500,
+    unknown_date_refund_krw: 500,
+    unknown_date_paid_krw: 2_000,
+    test_unknown_date_paid_krw: 3_000,
+    test_unknown_date_refund_krw: 1_000,
+  },
+  completeness: {
+    ledger_matches_account: true,
+    monthly_equation_matches: true,
+    warnings: [],
+  },
+})
+
 function json(route: Route, body: unknown, status = 200): Promise<void> {
   return route.fulfill({
     status,
@@ -137,6 +306,23 @@ async function mockApi(page: Page): Promise<void> {
     }
     if (path === '/announcements/active') {
       await json(route, { items: [] })
+      return
+    }
+    if (path === '/admin/metrics') {
+      const month = url.searchParams.get('month') ?? ADMIN_METRICS.month
+      const workspaceId = url.searchParams.get('workspace_id')
+      const items = workspaceId
+        ? ADMIN_METRICS.items.filter((item) => item.workspace_id === workspaceId)
+        : ADMIN_METRICS.items
+      await json(route, {
+        ...ADMIN_METRICS,
+        month,
+        workspace_id: workspaceId,
+        items,
+        page: Number(url.searchParams.get('page') ?? 1),
+        size: Number(url.searchParams.get('size') ?? 20),
+        total: items.length,
+      })
       return
     }
     if (path === '/documents' && request.method() === 'GET') {
@@ -173,16 +359,95 @@ async function mockApi(page: Page): Promise<void> {
       await json(route, SUBSCRIPTION)
       return
     }
-    if (['/admin/operations', '/admin/notifications', '/admin/errors/events'].includes(path)) {
+    if (path === '/admin/operations') {
+      const kind = url.searchParams.get('kind')
+      const state = url.searchParams.get('state')
+      const environment = url.searchParams.get('environment')
+      const severity = url.searchParams.get('severity')
+      const items = ADMIN_OPERATIONS.filter(
+        (item) =>
+          (!kind || item.kind === kind) &&
+          (!state || item.state === state) &&
+          (!environment || item.environment === environment) &&
+          (!severity || String(item.severity) === severity),
+      )
+      await json(route, {
+        items,
+        page: Number(url.searchParams.get('page') ?? 1),
+        size: Number(url.searchParams.get('size') ?? 20),
+        total: items.length,
+        counts: Object.fromEntries(
+          [...new Set(items.map((item) => item.kind))].map((itemKind) => [
+            itemKind,
+            items.filter((item) => item.kind === itemKind).length,
+          ]),
+        ),
+        review_count: items.filter((item) => item.severity === 2).length,
+      })
+      return
+    }
+    if (['/admin/notifications', '/admin/errors/events'].includes(path)) {
       await json(route, { items: [], page: 1, size: 20, total: 0, counts: {} })
       return
     }
-    if (path === '/admin/workspaces') {
+    if (path === `/admin/workspaces/${WORKSPACE_ID}/monthly-summary`) {
+      await json(route, ADMIN_MONTHLY_SUMMARY(url.searchParams.get('month') ?? '2026-12'))
+      return
+    }
+    if (path === `/admin/workspaces/${WORKSPACE_ID}/monthly-history`) {
       await json(route, {
-        items: [],
+        workspace_id: WORKSPACE_ID,
+        year: Number(url.searchParams.get('year') ?? 2026),
+        timezone: 'Asia/Seoul',
+        items: ['2026-12', '2026-11', '2026-10'].map(ADMIN_MONTHLY_SUMMARY),
+      })
+      return
+    }
+    if (path === `/admin/workspaces/${WORKSPACE_ID}/credit-transactions`) {
+      await json(route, { items: [], page: 1, size: 20, total: 0 })
+      return
+    }
+    if (path === `/admin/workspaces/${WORKSPACE_ID}/payments`) {
+      await json(route, { items: [], page: 1, size: 20, total: 0 })
+      return
+    }
+    if (path === `/admin/workspaces/${WORKSPACE_ID}/billing`) {
+      await json(route, { revision: 1, orders: [], operations: [], actions: [], audit: [] })
+      return
+    }
+    if (path === `/admin/workspaces/${WORKSPACE_ID}/billing/requests/theme-pending-refund`) {
+      await json(route, {
+        operation_id: 'theme-pending-refund',
+        kind: 'refund',
+        status: 'pending',
+        created_at: '2026-12-14T13:14:00Z',
+        updated_at: '2026-12-14T13:14:00Z',
+      })
+      return
+    }
+    if (path === `/admin/workspaces/${WORKSPACE_ID}`) {
+      await json(route, {
+        summary: ADMIN_WORKSPACE,
+        transactions: [],
+        invoice_requests: [],
+        recent_conversions: [],
+      })
+      return
+    }
+    if (path === '/admin/workspaces') {
+      const q = url.searchParams.get('q')?.toLowerCase() ?? ''
+      const matches =
+        !q ||
+        ADMIN_WORKSPACE.name.toLowerCase().includes(q) ||
+        ADMIN_WORKSPACE.owner_email.toLowerCase().includes(q)
+      const items = matches ? [ADMIN_WORKSPACE] : []
+      await json(route, {
+        timezone: 'Asia/Seoul',
+        current_month: '2026-12',
+        items,
         page: Number(url.searchParams.get('page') ?? 1),
         size: Number(url.searchParams.get('size') ?? 20),
-        total: 0,
+        total: items.length,
       })
       return
     }
@@ -226,6 +491,10 @@ async function seedAuthenticatedTheme(page: Page, theme: Theme = 'dark'): Promis
       selectedTheme: theme,
     },
   )
+}
+
+async function setAdminE2ETime(page: Page): Promise<void> {
+  await page.clock.setFixedTime(new Date('2026-12-14T14:32:00+09:00'))
 }
 
 const THEME_SWITCH_NAME = '다크 모드'
@@ -599,7 +868,7 @@ test.describe('테마 디자인 브라우저 검증', () => {
       { path: '/history', heading: '변환한 문서를 확인합니다' },
       { path: '/usage', heading: '플랜과 사용량' },
       { path: '/account', heading: '계정 설정' },
-      { path: '/admin', heading: '처리할 일을 확인하고 고객을 관리합니다' },
+      { path: '/admin', heading: '관리 개요' },
       { path: `/conversions/${CONVERSION_ID}`, heading: '쉬운 글 확인' },
     ]
 
@@ -1015,6 +1284,8 @@ test.describe('테마 디자인 브라우저 검증', () => {
 test('관리자 처리할 일에서 상세로 이동하고 URL과 뒤로 가기를 복원한다', async ({ page }) => {
   await mockApi(page)
   await seedAuthenticatedTheme(page)
+  await setAdminE2ETime(page)
+  await setAdminE2ETime(page)
   await page.route(`${API_BASE_URL}/admin/operations*`, async (route) => {
     await json(route, {
       items: [
@@ -1037,27 +1308,266 @@ test('관리자 처리할 일에서 상세로 이동하고 URL과 뒤로 가기�
     })
   })
   await page.goto('/admin')
-  await expect(page.getByRole('tab', { name: '처리할 일', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  )
-  await expect(page.getByText('총 1 작업 건')).toBeVisible()
+  await page.getByRole('link', { name: '처리할 일', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '처리할 일', exact: true })).toBeVisible()
+  await expect(page.getByText('합성 고객', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: '상세 확인', exact: true }).click()
   await expect(page).toHaveURL(/tab=invoices.*invoice=invoice-1/)
-  await expect(page.getByRole('tab', { name: '세금계산서', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
+  await expect(page.getByRole('link', { name: '세금계산서', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
   )
   await page.goBack()
-  await expect(page.getByRole('tab', { name: '처리할 일', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
+  await expect(page.getByRole('link', { name: '처리할 일', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
   )
-  await page.getByRole('tab', { name: '처리할 일', exact: true }).focus()
+  await page.getByRole('link', { name: '처리할 일', exact: true }).focus()
   await page.keyboard.press('End')
-  await expect(page.getByRole('tab', { name: '공지', exact: true })).toBeFocused()
+  await expect(page.getByRole('link', { name: '공지', exact: true })).toBeFocused()
+  await page.getByRole('link', { name: '공지', exact: true }).click()
   await page.getByLabel('공지 내용', { exact: true }).fill('확인 전 게시되지 않는 공지')
-  await page.getByRole('button', { name: '공지 만들기', exact: true }).click()
+  await page.getByRole('button', { name: '즉시 게시', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('게시 확인')
   await expect(page.getByRole('region', { name: '공지 노출 미리보기' })).toBeVisible()
+})
+
+test('관리 개요는 세 영역과 기존 메뉴를 보이고 비활성 관리자 API 조회를 미룬다', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await seedAuthenticatedTheme(page)
+  await setAdminE2ETime(page)
+  const apiPaths: string[] = []
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.origin === new URL(API_BASE_URL).origin) apiPaths.push(url.pathname)
+  })
+
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.goto('/admin')
+  await expect(page.getByRole('heading', { name: '관리 개요', exact: true })).toBeVisible()
+  await expect(page.getByText('운영 결제 승인', { exact: true })).toBeVisible()
+  const cards = page.locator('.admin-overview-cards .admin-overview-card')
+  await expect(cards).toHaveCount(3)
+  const cardBounds = await cards.evaluateAll((elements) =>
+    elements.map((element) => {
+      const rect = element.getBoundingClientRect()
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }),
+  )
+  expect(
+    Math.max(...cardBounds.map((rect) => rect.width)) -
+      Math.min(...cardBounds.map((rect) => rect.width)),
+  ).toBeLessThanOrEqual(1)
+  expect(
+    Math.max(...cardBounds.map((rect) => rect.height)) -
+      Math.min(...cardBounds.map((rect) => rect.height)),
+  ).toBeLessThanOrEqual(1)
+
+  const menu = page.getByRole('navigation', { name: '관리자 메뉴' })
+  for (const label of [
+    '처리할 일',
+    '메일',
+    '세금계산서',
+    '워크스페이스',
+    '보존 거래',
+    '사용자 의견',
+    '오류',
+    '공지',
+  ]) {
+    await expect(menu.getByRole('link', { name: label, exact: true })).toBeAttached()
+  }
+  await expect.poll(() => apiPaths.includes('/admin/operations')).toBe(true)
+  await expect.poll(() => apiPaths.includes('/admin/metrics')).toBe(true)
+  for (const path of [
+    '/admin/notifications',
+    '/admin/invoice-requests',
+    '/admin/errors',
+    '/admin/errors/events',
+    '/admin/feedback',
+    '/admin/workspaces',
+  ]) {
+    expect(apiPaths, `${path}는 첫 화면에서 미리 조회하지 않는다`).not.toContain(path)
+  }
+
+  await page.getByRole('link', { name: '메일', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '메일', exact: true })).toBeVisible()
+  await expect.poll(() => apiPaths.includes('/admin/notifications')).toBe(true)
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.getByRole('button', { name: '관리자 메뉴 열기', exact: true }).click()
+    await page.getByRole('link', { name: '관리 개요', exact: true }).click()
+    await expect(page.getByRole('region', { name: '먼저 확인할 작업' })).toBeVisible()
+    const urgent = await page.getByRole('region', { name: '먼저 확인할 작업' }).boundingBox()
+    const summary = await page.locator('.admin-overview-cards').boundingBox()
+    expect(urgent).not.toBeNull()
+    expect(summary).not.toBeNull()
+    expect(urgent!.y).toBeLessThan(summary!.y)
+    await expectNoHorizontalOverflow(page)
+    const openMenu = page.getByRole('button', { name: '관리자 메뉴 열기', exact: true })
+    await expect(openMenu).toBeVisible()
+    await openMenu.click()
+    await expect(menu.getByRole('link', { name: '월별 지표', exact: true })).toBeVisible()
+    await expectNoHorizontalOverflow(page)
+    await page.getByRole('button', { name: '관리자 메뉴 닫기', exact: true }).focus()
+    await page.keyboard.press('Escape')
+    await expect(
+      page.getByRole('button', { name: '관리자 메뉴 열기', exact: true }),
+    ).toHaveAttribute('aria-expanded', 'false')
+  }
+})
+
+test('고객 이메일 검색은 URL과 history.state에 남지 않고 뒤로 가면 결과를 복원한다', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await seedAuthenticatedTheme(page)
+  await setAdminE2ETime(page)
+  const email = ADMIN_WORKSPACE.owner_email
+
+  await page.goto('/admin')
+  await page.locator('#admin-global-search').fill(email)
+  await page.getByRole('button', { name: '검색', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '워크스페이스', exact: true })).toBeVisible()
+  await expect(page.getByRole('searchbox', { name: '이름·소유자 이메일 검색' })).toHaveValue(email)
+  const url = new URL(page.url())
+  expect(url.search).not.toContain(email)
+  expect(url.searchParams.has('q')).toBe(false)
+  const stored = await page.evaluate(() => ({
+    history: JSON.stringify(window.history.state),
+    local: JSON.stringify(window.localStorage),
+    session: JSON.stringify(window.sessionStorage),
+  }))
+  expect(JSON.stringify(stored)).not.toContain(email)
+
+  await page
+    .getByRole('button', {
+      name: `${email}의 ${ADMIN_WORKSPACE.name} 관리`,
+    })
+    .click()
+  await expect(page).toHaveURL(/tab=workspaces.*workspace=theme-workspace/)
+  expect(page.url()).not.toContain(email)
+  await page.goBack()
+  await expect(page.getByRole('searchbox', { name: '이름·소유자 이메일 검색' })).toHaveValue(email)
+  await expect(page.getByRole('cell', { name: ADMIN_WORKSPACE.name, exact: true })).toBeVisible()
+})
+
+test('월별 지표는 환경·미상 금액을 구분하고 월과 범위를 상세 및 복귀에 유지한다', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await seedAuthenticatedTheme(page)
+  await setAdminE2ETime(page)
+  const metricsRequests: URL[] = []
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.origin === new URL(API_BASE_URL).origin && url.pathname === '/admin/metrics') {
+      metricsRequests.push(url)
+    }
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('link', { name: '월별 지표', exact: true }).click()
+  const comparison = page.getByRole('region', { name: '최근 3개월 비교' })
+  await expect(comparison.getByRole('heading', { name: '2026-12' })).toBeVisible()
+  await expect(comparison.getByRole('heading', { name: '2026-11' })).toBeVisible()
+  await expect(comparison.getByRole('heading', { name: '2026-10' })).toBeVisible()
+  await expect(page.locator('time[datetime="2026-12-14T14:32:00+09:00"]')).toBeVisible()
+
+  const undated = page.getByRole('region', { name: '발생일 미상 결제' })
+  await expect(undated).toContainText('운영 결제')
+  await expect(undated).toContainText('테스트 결제')
+  await expect(undated).toContainText('환경 미상 결제')
+  for (const amount of ['2,000원', '500원', '3,000원', '1,000원']) {
+    await expect(undated).toContainText(amount)
+  }
+  const december = comparison.locator('li').filter({ hasText: '2026-12' })
+  await expect(december.getByText('환경 미상 결제', { exact: true })).toBeVisible()
+  await expect(december).toContainText('6,000원')
+
+  await page.getByLabel('조회 월').fill('2026-11')
+  await expect(page).toHaveURL(/metrics_month=2026-11/)
+  await expect
+    .poll(() => metricsRequests.some((url) => url.searchParams.get('month') === '2026-11'))
+    .toBe(true)
+  await page.getByRole('button', { name: `${ADMIN_WORKSPACE.name}만 집계`, exact: true }).click()
+  await expect(page).toHaveURL(/metrics_workspace=theme-workspace/)
+  await expect
+    .poll(() =>
+      metricsRequests.some(
+        (url) =>
+          url.searchParams.get('month') === '2026-11' &&
+          url.searchParams.get('workspace_id') === WORKSPACE_ID,
+      ),
+    )
+    .toBe(true)
+  await page.getByRole('link', { name: ADMIN_WORKSPACE.name, exact: true }).click()
+  const detailParams = new URL(page.url()).searchParams
+  expect(Object.fromEntries(detailParams)).toMatchObject({
+    tab: 'workspaces',
+    origin: 'metrics',
+    workspace: WORKSPACE_ID,
+    month: '2026-11',
+  })
+  await expect(
+    page.getByRole('button', { name: '월별 지표로 돌아가기', exact: true }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: '월별 지표로 돌아가기', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '월별 지표', exact: true })).toBeVisible()
+  await expect(page.getByLabel('조회 월')).toHaveValue('2026-11')
+  await expect(page).toHaveURL(/metrics_workspace=theme-workspace/)
+})
+
+test('작업 필터와 뒤로가기를 복원하고 미확정 환불은 기존 요청만 조회한다', async ({ page }) => {
+  await mockApi(page)
+  await seedAuthenticatedTheme(page)
+  await setAdminE2ETime(page)
+  const writes: string[] = []
+  const billingLookups: string[] = []
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.origin !== new URL(API_BASE_URL).origin) return
+    if (request.method() !== 'GET') writes.push(`${request.method()} ${url.pathname}`)
+    if (url.pathname.endsWith('/billing/requests/theme-pending-refund')) {
+      billingLookups.push(url.pathname)
+    }
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('link', { name: '처리할 일', exact: true }).click()
+  const filters = page.locator('.admin-queue-filters')
+  await filters.getByLabel('확인 우선순위').selectOption('2')
+  await filters.getByLabel('작업 종류').selectOption('refund')
+  await filters.getByLabel('작업 상태').selectOption('manual_review')
+  await filters.getByLabel('결제 환경').selectOption('toss_live')
+  await expect(page).toHaveURL(/operations_severity=2/)
+  await expect(page).toHaveURL(/operations_kind=refund/)
+  await expect(page).toHaveURL(/operations_state=manual_review/)
+  await expect(page).toHaveURL(/operations_environment=toss_live/)
+  await expect(
+    page.getByRole('list', { name: '작업 목록' }).getByText(ADMIN_WORKSPACE.name, { exact: true }),
+  ).toBeVisible()
+
+  await page.getByRole('link', { name: '상세 확인', exact: true }).click()
+  await expect(page).toHaveURL(
+    /tab=workspaces.*workspace=theme-workspace.*operation=theme-pending-refund/,
+  )
+  const refundRequest = page.getByRole('region', { name: '선택한 환불 요청' })
+  await expect(refundRequest).toBeVisible()
+  await expect(
+    refundRequest.getByRole('button', { name: '이전 요청 결과 조회', exact: true }),
+  ).toBeVisible()
+  await refundRequest.getByRole('button', { name: '이전 요청 결과 조회', exact: true }).click()
+  await expect.poll(() => billingLookups.length).toBeGreaterThan(0)
+  await expect(refundRequest.getByRole('status')).toContainText('환불 결과 확인 필요')
+  expect(writes).toEqual([])
+
+  await page.goBack()
+  const restoredFilters = page.locator('.admin-queue-filters')
+  await expect(restoredFilters.getByLabel('확인 우선순위')).toHaveValue('2')
+  await expect(restoredFilters.getByLabel('작업 종류')).toHaveValue('refund')
+  await expect(restoredFilters.getByLabel('작업 상태')).toHaveValue('manual_review')
+  await expect(restoredFilters.getByLabel('결제 환경')).toHaveValue('toss_live')
 })

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError } from '../../api/client'
 import {
@@ -11,12 +11,79 @@ import type {
   AdminComplaintDecisionRequest,
   AdminRefundDecisionRequest,
   AdminRetainedTransactionDetail,
+  AdminRetainedTransactionDecision,
   AdminRetainedTransactionListResponse,
 } from '../../api/types'
 import { Button } from '../../components/ui/Button'
+import { Badge } from '../../components/ui/Badge'
+import './adminSecondaryTabs.css'
 import { readOperation, saveOperation, useAdminOperationKey } from './adminOperationStorage'
 
 const PAGE_SIZE = 20
+
+const TRANSACTION_TYPES: Record<string, string> = {
+  payment: '카드 승인',
+  refund: '환불',
+  complaint: '소비자 불만',
+  consent: '동의 기록',
+}
+
+const DECISION_STATES: Record<string, string> = {
+  approved: '승인',
+  rejected: '거절',
+  resolved: '해결',
+}
+
+function transactionType(type: string) {
+  return Object.hasOwn(TRANSACTION_TYPES, type) ? TRANSACTION_TYPES[type] : type
+}
+
+function retainedEnvironment(environment: string | null) {
+  return environment === 'toss_live' ? '실결제' : '환경 미상'
+}
+
+function DecisionHistory({ decisions }: { decisions: AdminRetainedTransactionDecision[] }) {
+  return (
+    <details>
+      <summary>판단 기록 {decisions.length}건</summary>
+      {decisions.length === 0 ? (
+        <p className="text-sm text-muted-foreground">기록된 판단이 없습니다.</p>
+      ) : (
+        <ul className="space-y-3">
+          {decisions.map((decision) => (
+            <li key={decision.operation_id} className="admin-secondary-card space-y-2 text-sm">
+              <p className="font-medium">
+                {transactionType(decision.type)} 판단 ·{' '}
+                {Object.hasOwn(DECISION_STATES, decision.status)
+                  ? DECISION_STATES[decision.status]
+                  : '상태 미상'}
+              </p>
+              <p className="whitespace-pre-wrap">{decision.reason}</p>
+              <p className="text-muted-foreground">
+                접수 {formatDate(decision.received_at)} · 기록 {formatDate(decision.created_at)}
+              </p>
+              {decision.amount != null && (
+                <p>판단 환불액 {decision.amount.toLocaleString('ko-KR')}원</p>
+              )}
+              {decision.recovery_credits != null && (
+                <p>판단 회수량 {decision.recovery_credits.toLocaleString('ko-KR')}크레딧</p>
+              )}
+              {decision.stop_renewal != null && (
+                <p>갱신 중단 판단 {decision.stop_renewal ? '예' : '아니요'}</p>
+              )}
+              <details>
+                <summary>감사 정보</summary>
+                <p>기록 관리자 {decision.actor_user_id ?? '기록 없음'}</p>
+                <p>요청 번호 {decision.operation_id}</p>
+                <p>수정 {formatDate(decision.updated_at)}</p>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  )
+}
 
 function localDateTimeValue(): string {
   const now = new Date()
@@ -413,6 +480,9 @@ export function AdminRetainedTransactionsTab() {
   const [detail, setDetail] = useState<AdminRetainedTransactionDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
+  const [detailReload, setDetailReload] = useState(0)
+  const rowTrigger = useRef<HTMLButtonElement | null>(null)
+  const detailHeading = useRef<HTMLHeadingElement | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -457,6 +527,10 @@ export function AdminRetainedTransactionsTab() {
           setDetailError(errorMessage(cause, '보존 거래 상세를 불러오지 못했습니다.'))
       })
     return () => controller.abort()
+  }, [selectedId, detailReload])
+
+  useEffect(() => {
+    if (selectedId !== null) detailHeading.current?.focus()
   }, [selectedId])
 
   const totalPages = useMemo(
@@ -466,32 +540,41 @@ export function AdminRetainedTransactionsTab() {
 
   function applyFilters(): void {
     setPage(1)
+    setError(null)
     setApplied({ ...filters })
   }
 
   return (
-    <section aria-label="보존 거래 관리" className="space-y-4">
-      <div className="rounded-xl border border-border p-4">
-        <h2 className="font-semibold">보존 거래</h2>
+    <section aria-label="보존 거래 관리" className="admin-secondary-tab space-y-4">
+      <div className="admin-secondary-card">
+        <h2 className="font-semibold">증빙 조회</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          법령상 보존하는 거래·불만 기록의 메타데이터를 조회하고 판단을 기록합니다.
+          거래 증빙과 보존 만료일을 확인합니다. 카드 환불과 크레딧 회수는 결제 운영에서 처리합니다.
         </p>
         <form
-          className="mt-3 grid gap-3 sm:grid-cols-4"
+          className="admin-secondary-filters mt-3"
           onSubmit={(event) => {
             event.preventDefault()
             applyFilters()
           }}
         >
           <label className="text-sm">
-            종류
+            거래 종류 코드
             <input
+              list="admin-retained-types"
               className="mt-1 block w-full"
               value={filters.type}
               onChange={(event) =>
                 setFilters((current) => ({ ...current, type: event.target.value }))
               }
             />
+            <datalist id="admin-retained-types">
+              {Object.entries(TRANSACTION_TYPES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </datalist>
           </label>
           <label className="text-sm">
             시작일
@@ -523,18 +606,19 @@ export function AdminRetainedTransactionsTab() {
 
       {error !== null && <p role="alert">{error}</p>}
       {result === null ? (
-        <p role="status">보존 거래를 불러오는 중…</p>
+        !error && <p role="status">보존 거래를 불러오는 중…</p>
       ) : result.items.length === 0 ? (
         <p>조건에 맞는 보존 거래가 없습니다.</p>
       ) : (
         <>
-          <ul className="divide-y divide-border rounded-xl border border-border">
+          <ul className="overflow-hidden divide-y divide-border rounded-xl border border-border bg-card">
             {result.items.map((item) => (
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
                 <div className="text-sm">
-                  <p className="font-medium">
-                    {item.type} · {item.environment ?? '환경 미상'}
-                  </p>
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                    <p className="font-medium">{transactionType(item.type)}</p>
+                    <Badge>{retainedEnvironment(item.environment)}</Badge>
+                  </div>
                   {item.manual_review === true && (
                     <p className="font-medium text-danger">증빙 확인 필요</p>
                   )}
@@ -542,15 +626,18 @@ export function AdminRetainedTransactionsTab() {
                     발생 {formatDate(item.occurred_at)} · 보존 만료{' '}
                     {formatDate(item.retained_until, false)}
                   </p>
-                  <p className="text-xs text-muted-foreground">
-                    결제 {item.payment_id ?? '식별자 미상'}
-                  </p>
                 </div>
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => {
-                    if (selectedId === item.id) return
+                  aria-expanded={selectedId === item.id}
+                  data-admin-focus={`retained:${item.id}`}
+                  onClick={(event) => {
+                    rowTrigger.current = event.currentTarget
+                    if (selectedId === item.id) {
+                      detailHeading.current?.focus()
+                      return
+                    }
                     setDetail(null)
                     setDetailError(null)
                     setSelectedId(item.id)
@@ -588,17 +675,36 @@ export function AdminRetainedTransactionsTab() {
       )}
 
       {selectedId !== null && (
-        <section
-          aria-label="보존 거래 상세"
-          className="space-y-4 rounded-xl border border-border p-4"
-        >
+        <section aria-label="보존 거래 상세" className="admin-secondary-card space-y-4">
           <div className="flex items-start justify-between gap-3">
-            <h2 className="font-semibold">보존 거래 상세</h2>
-            <Button type="button" variant="ghost" onClick={() => setSelectedId(null)}>
+            <h2 ref={detailHeading} tabIndex={-1} className="font-semibold">
+              보존 거래 상세
+            </h2>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setSelectedId(null)
+                rowTrigger.current?.focus()
+              }}
+            >
               닫기
             </Button>
           </div>
-          {detailError !== null && <p role="alert">{detailError}</p>}
+          {detailError !== null && (
+            <div className="space-y-2">
+              <p role="alert">{detailError}</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setDetailError(null)
+                  setDetailReload((n) => n + 1)
+                }}
+              >
+                증빙 다시 조회
+              </Button>
+            </div>
+          )}
           {detail === null ? (
             !detailError && <p role="status">상세를 불러오는 중…</p>
           ) : (
@@ -611,11 +717,11 @@ export function AdminRetainedTransactionsTab() {
               <dl className="grid gap-2 text-sm sm:grid-cols-2">
                 <div>
                   <dt className="text-muted-foreground">종류</dt>
-                  <dd>{detail.type}</dd>
+                  <dd>{transactionType(detail.type)}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">환경</dt>
-                  <dd>{detail.environment ?? '환경 미상'}</dd>
+                  <dd>{retainedEnvironment(detail.environment)}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">결제 식별자</dt>
@@ -627,21 +733,12 @@ export function AdminRetainedTransactionsTab() {
                 </div>
               </dl>
               <details>
-                <summary className="cursor-pointer text-sm">선별된 기록 내용</summary>
+                <summary>거래 증빙 보기</summary>
                 <pre className="mt-2 max-h-80 overflow-auto rounded bg-muted p-3 text-xs">
                   {JSON.stringify(detail.payload, null, 2)}
                 </pre>
               </details>
-              {detail.decisions !== undefined && (
-                <details>
-                  <summary className="cursor-pointer text-sm">
-                    판단 기록 {detail.decisions.length}건
-                  </summary>
-                  <pre className="mt-2 max-h-80 overflow-auto rounded bg-muted p-3 text-xs">
-                    {JSON.stringify(detail.decisions, null, 2)}
-                  </pre>
-                </details>
-              )}
+              {detail.decisions && <DecisionHistory decisions={detail.decisions} />}
               <div className="grid gap-4 lg:grid-cols-2">
                 <RefundDecisionForm
                   key={`refund:${detail.id}`}

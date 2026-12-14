@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { ApiError } from '../../api/client'
@@ -6,6 +6,8 @@ import { handleAdminInvoiceRequest, listAdminInvoiceRequests } from '../../api/a
 import type { InvoiceRequestResponse, InvoiceRequestStatus } from '../../api/types'
 import { useAdminQuery, adminPageNumber } from './useAdminQuery'
 import { Button } from '../../components/ui/Button'
+import { Badge } from '../../components/ui/Badge'
+import './adminSecondaryTabs.css'
 
 const PAGE_SIZE = 20
 
@@ -48,6 +50,7 @@ function HandleForm({
 }) {
   const [form, setForm] = useState<HandleFormState>(defaultHandleFormState)
   const [submitting, setSubmitting] = useState(false)
+  const submitLock = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
   const statusId = useId()
@@ -55,6 +58,8 @@ function HandleForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
+    if (submitLock.current) return
+    submitLock.current = true
     setError(null)
     setSubmitting(true)
     try {
@@ -67,6 +72,7 @@ function HandleForm({
       setError(caught instanceof ApiError ? caught.message : HANDLE_ERROR_MESSAGE)
       onReconcile(caught instanceof ApiError ? caught.message : HANDLE_ERROR_MESSAGE)
     } finally {
+      submitLock.current = false
       setSubmitting(false)
     }
   }
@@ -85,10 +91,14 @@ function HandleForm({
         </p>
       )}
 
+      <p className="basis-full text-sm text-muted-foreground">
+        공급 기간 {request.period_from} ~ {request.period_to}의 처리 결과를 기록합니다.
+      </p>
       <div className="field">
         <label htmlFor={statusId}>처리 결과</label>
         <select
           id={statusId}
+          disabled={submitting}
           value={form.status}
           onChange={(event) =>
             setForm((current) => ({
@@ -106,6 +116,7 @@ function HandleForm({
         <label htmlFor={noteId}>메모 (선택)</label>
         <input
           id={noteId}
+          disabled={submitting}
           type="text"
           maxLength={500}
           value={form.note}
@@ -144,6 +155,7 @@ export function AdminInvoicesTab() {
   const [error, setError] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
+  const handledRequests = useRef(new Map<string, InvoiceRequestResponse>())
 
   const filterId = useId()
 
@@ -169,7 +181,16 @@ export function AdminInvoicesTab() {
     )
       .then((response) => {
         if (controller.signal.aborted) return
-        setItems(response.items)
+        // A successful command is authoritative if the immediate list read still shows a pending row.
+        const reconciled = response.items.flatMap((item) => {
+          const handled =
+            item.status === 'requested' ? handledRequests.current.get(item.id) : undefined
+          if (!handled) return [item]
+          return selected || statusFilter === 'all' || statusFilter === handled.status
+            ? [handled]
+            : []
+        })
+        setItems(reconciled)
         setTotal(response.total)
         setError(null)
       })
@@ -189,6 +210,7 @@ export function AdminInvoicesTab() {
   }, [statusFilter, page, reloadToken, selected])
 
   function handleHandled(handled: InvoiceRequestResponse): void {
+    handledRequests.current.set(handled.id, handled)
     setStatusMessage(
       `‘${handled.company_name}’ 요청을 ${STATUS_LABEL[handled.status] ?? handled.status} 처리했습니다.`,
     )
@@ -198,7 +220,11 @@ export function AdminInvoicesTab() {
   const hasMore = page * PAGE_SIZE < total
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="admin-secondary-tab flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        상호와 공급 기간으로 요청을 확인하세요. 요청 중인 건에만 발급 또는 거절을 기록할 수
+        있습니다.
+      </p>
       <div className="field max-w-xs">
         <label htmlFor={filterId}>상태</label>
         <select
@@ -216,6 +242,16 @@ export function AdminInvoicesTab() {
         </select>
       </div>
 
+      {selected && (
+        <Button
+          variant="outline"
+          className="self-start"
+          onClick={() => updateQuery({ invoice: undefined })}
+        >
+          요청 목록으로
+        </Button>
+      )}
+
       {statusMessage !== null && (
         <p className="form-success" role="status">
           {statusMessage}
@@ -227,6 +263,15 @@ export function AdminInvoicesTab() {
           {error}
         </p>
       )}
+      {error !== null && (
+        <Button
+          variant="outline"
+          className="self-start"
+          onClick={() => setReloadToken((token) => token + 1)}
+        >
+          목록 다시 조회
+        </Button>
+      )}
 
       {loading && (
         <p className="py-6 text-center text-sm text-primary" role="status">
@@ -236,89 +281,112 @@ export function AdminInvoicesTab() {
 
       {!loading && error === null && (
         <div className="flex flex-col gap-4">
-          <div className="rounded-[16px] border border-border bg-card px-5 pb-5 shadow-sm">
-            <table className="usage-table">
-              <caption>세금계산서 요청 목록입니다.</caption>
-              <thead>
-                <tr>
-                  <th scope="col">상호</th>
-                  <th scope="col">사업자번호</th>
-                  <th scope="col">기간</th>
-                  <th scope="col">상태</th>
-                  <th scope="col">요청일</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.length === 0 ? (
+          <div className="admin-secondary-card">
+            <div
+              className="admin-secondary-table"
+              role="region"
+              aria-label="세금계산서 요청 표"
+              // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 키보드로 가로 스크롤하는 표입니다.
+              tabIndex={0}
+            >
+              <table className="usage-table">
+                <caption>세금계산서 요청 목록입니다.</caption>
+                <thead>
                   <tr>
-                    <td colSpan={5} className="text-muted-foreground">
-                      요청이 없습니다.
-                    </td>
+                    <th scope="col">상호</th>
+                    <th scope="col">공급 기간</th>
+                    <th scope="col">상태</th>
+                    <th scope="col">다음 행동</th>
                   </tr>
-                ) : (
-                  items.map((item) => (
-                    <Fragment key={item.id}>
-                      <tr>
-                        <th scope="row">
-                          <button
-                            className="text-primary underline"
-                            aria-expanded={selected === item.id}
-                            onClick={() =>
-                              updateQuery({ invoice: selected === item.id ? undefined : item.id })
-                            }
-                          >
-                            {item.company_name}
-                          </button>
-                        </th>
-                        <td>{item.business_number}</td>
-                        <td>
-                          {item.period_from} ~ {item.period_to}
-                        </td>
-                        <td>{STATUS_LABEL[item.status] ?? item.status}</td>
-                        <td>{new Date(item.requested_at).toLocaleString('ko-KR')}</td>
-                      </tr>
-                      {selected === item.id && (
+                </thead>
+                <tbody>
+                  {items.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="text-muted-foreground">
+                        요청이 없습니다.
+                      </td>
+                    </tr>
+                  ) : (
+                    items.map((item) => (
+                      <Fragment key={item.id}>
                         <tr>
-                          <td colSpan={5}>
-                            <section
-                              aria-label={`${item.company_name} 요청 상세`}
-                              className="space-y-2 p-3"
+                          <th scope="row">
+                            <button
+                              className="admin-secondary-link"
+                              data-admin-focus={`invoice:${item.id}`}
+                              aria-label={`${item.company_name}, 공급 기간 ${item.period_from} ~ ${item.period_to}`}
+                              aria-expanded={selected === item.id}
+                              onClick={() =>
+                                updateQuery({ invoice: selected === item.id ? undefined : item.id })
+                              }
                             >
-                              <p>
-                                상호: {item.company_name} · 사업자번호: {item.business_number}
-                              </p>
-                              <p>
-                                기간: {item.period_from} ~ {item.period_to}
-                              </p>
-                              <p>담당자 이메일: {item.contact_email}</p>
-                              <p>
-                                대표자: {item.representative_name} · 주소: {item.address}
-                              </p>
-                              <p>
-                                처리 메모: {item.operator_note ?? '없음'} · 처리 시각:{' '}
-                                {item.handled_at
-                                  ? new Date(item.handled_at).toLocaleString('ko-KR')
-                                  : '미처리'}
-                              </p>
-                              {item.status === 'requested' && (
-                                <HandleForm
-                                  request={item}
-                                  onHandled={handleHandled}
-                                  onReconcile={(message) => {
-                                    setStatusMessage(message)
-                                    setReloadToken((n) => n + 1)
-                                  }}
-                                />
-                              )}
-                            </section>
+                              {item.company_name}
+                            </button>
+                          </th>
+                          <td>
+                            {item.period_from} ~ {item.period_to}
+                          </td>
+                          <td>
+                            <Badge
+                              tone={
+                                item.status === 'requested'
+                                  ? 'warning'
+                                  : item.status === 'issued'
+                                    ? 'success'
+                                    : 'neutral'
+                              }
+                            >
+                              {STATUS_LABEL[item.status] ?? '상태 미상'}
+                            </Badge>
+                          </td>
+                          <td>
+                            {item.status === 'requested' ? '발급·거절 검토' : '처리 결과 확인'}
                           </td>
                         </tr>
-                      )}
-                    </Fragment>
-                  ))
-                )}
-              </tbody>
-            </table>
+                        {selected === item.id && (
+                          <tr>
+                            <td colSpan={4}>
+                              <section
+                                aria-label={`${item.company_name} 요청 상세`}
+                                className="space-y-2 p-3"
+                              >
+                                <p>
+                                  상호: {item.company_name} · 사업자번호: {item.business_number}
+                                </p>
+                                <p>
+                                  공급 기간: {item.period_from} ~ {item.period_to} · 요청 시각:{' '}
+                                  {new Date(item.requested_at).toLocaleString('ko-KR')}
+                                </p>
+                                <p>담당자 이메일: {item.contact_email}</p>
+                                <p>
+                                  대표자: {item.representative_name} · 주소: {item.address}
+                                </p>
+                                <p>
+                                  처리 메모: {item.operator_note ?? '없음'} · 처리 시각:{' '}
+                                  {item.handled_at
+                                    ? new Date(item.handled_at).toLocaleString('ko-KR')
+                                    : '미처리'}
+                                </p>
+                                {item.status === 'requested' && (
+                                  <HandleForm
+                                    request={item}
+                                    onHandled={handleHandled}
+                                    onReconcile={(message) => {
+                                      setStatusMessage(message)
+                                      setReloadToken((n) => n + 1)
+                                    }}
+                                  />
+                                )}
+                              </section>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
 
             <div className="mt-4 flex items-center justify-between gap-3">
               <Button

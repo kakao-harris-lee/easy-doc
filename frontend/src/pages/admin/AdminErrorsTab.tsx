@@ -6,6 +6,8 @@ import type { AdminErrorsResponse } from '../../api/types'
 
 import { useAdminQuery, adminPageNumber, adminDate } from './useAdminQuery'
 import { Button } from '../../components/ui/Button'
+import { AdminLink } from './AdminLink'
+import './adminSecondaryTabs.css'
 
 const LOAD_ERROR_MESSAGE = '오류 집계를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
 
@@ -40,6 +42,7 @@ export function AdminErrorsTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const [reload, setReload] = useState(0)
   const fromId = useId()
   const toId = useId()
 
@@ -50,7 +53,7 @@ export function AdminErrorsTab() {
 
   // 기간이 바뀌었는지 렌더 중에 잰다("렌더 중 상태 조정" 패턴, `UsagePage`와 같은
   // 이유) — effect 안에서 곧바로 setLoading(true)를 부르면 안 된다는 규칙을 지킨다.
-  const periodKey = period === null ? '' : `${period.from ?? ''}~${period.to ?? ''}`
+  const periodKey = period === null ? '' : `${period.from ?? ''}~${period.to ?? ''}:${reload}`
   const [renderedPeriodKey, setRenderedPeriodKey] = useState(periodKey)
   if (renderedPeriodKey !== periodKey) {
     setRenderedPeriodKey(periodKey)
@@ -68,21 +71,30 @@ export function AdminErrorsTab() {
     const controller = new AbortController()
     readAdminErrors(period, controller.signal)
       .then((response) => {
+        if (controller.signal.aborted) return
         setData(response)
         setError(null)
       })
       .catch((caught: unknown) => {
-        if (caught instanceof DOMException && caught.name === 'AbortError') {
+        if (
+          controller.signal.aborted ||
+          (caught instanceof DOMException && caught.name === 'AbortError')
+        ) {
           return
         }
         setError(caught instanceof ApiError ? caught.message : LOAD_ERROR_MESSAGE)
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
     return () => controller.abort()
-  }, [period])
+  }, [period, reload])
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="admin-secondary-tab flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        실패 사유와 추적에 필요한 식별자를 확인합니다.
+      </p>
       <fieldset className="flex flex-col gap-3 rounded-[12px] border border-border bg-card p-4">
         <legend className="px-1 text-[15px] font-semibold text-foreground">조회 기간</legend>
         <div className="flex flex-wrap gap-4">
@@ -147,8 +159,13 @@ export function AdminErrorsTab() {
           {error}
         </p>
       )}
+      {error !== null && (
+        <Button variant="outline" className="self-start" onClick={() => setReload((n) => n + 1)}>
+          집계 다시 조회
+        </Button>
+      )}
 
-      {loading && (
+      {loading && period !== null && (
         <p className="py-6 text-center text-sm text-primary" role="status">
           불러오는 중입니다…
         </p>
@@ -156,68 +173,75 @@ export function AdminErrorsTab() {
 
       {!loading && error === null && data !== null && (
         <>
-          <div className="rounded-[16px] border border-border bg-card px-5 pb-5 shadow-sm">
-            <table className="usage-table">
-              <caption>이 기간 실패 원인별 건수입니다.</caption>
-              <thead>
-                <tr>
-                  <th scope="col">실패 사유</th>
-                  <th scope="col">건수</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.counts.length === 0 ? (
+          <div className="grid gap-3 xl:grid-cols-2">
+            <section className="admin-secondary-card" aria-label="최종 변환 실패 집계">
+              <h2 className="font-semibold">최종 변환 실패</h2>
+              <table className="usage-table">
+                <caption>선택 기간에 최종 실패한 변환을 사유별로 집계합니다.</caption>
+                <thead>
                   <tr>
-                    <td colSpan={2} className="text-muted-foreground">
-                      이 기간에 실패한 변환이 없습니다.
-                    </td>
+                    <th scope="col">실패 사유</th>
+                    <th scope="col">건수</th>
                   </tr>
-                ) : (
-                  data.counts.map((count) => (
-                    <tr key={count.failure_code}>
-                      <th scope="row">{count.failure_code}</th>
-                      <td className="tabular-nums">{formatCount(count.count)}</td>
+                </thead>
+                <tbody>
+                  {data.counts.length === 0 ? (
+                    <tr>
+                      <td colSpan={2} className="text-muted-foreground">
+                        이 기간에 실패한 변환이 없습니다.
+                      </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ) : (
+                    data.counts.map((count) => (
+                      <tr key={count.failure_code}>
+                        <th scope="row">{count.failure_code}</th>
+                        <td className="tabular-nums">{formatCount(count.count)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </section>
 
-          <div className="rounded-[16px] border border-border bg-card px-5 pb-5 shadow-sm">
-            {/* llm_calls(V18) provider 실패 — 위 표(conversions.failure_code)와 다른 축이다.
+            <section className="admin-secondary-card" aria-label="제공자 호출 실패 집계">
+              <h2 className="font-semibold">제공자 호출 실패</h2>
+              {/* llm_calls(V18) provider 실패 — 위 표(conversions.failure_code)와 다른 축이다.
             개별 LLM 호출이 완성 자체를 못 받은 사유이며, 재시도로 결국 성공한 변환의
             실패 호출도 잡힌다(계약 2.26.0). */}
-            <table className="usage-table">
-              <caption>이 기간 LLM 호출 실패를 사유별 건수로 낸 표입니다.</caption>
-              <thead>
-                <tr>
-                  <th scope="col">실패 사유</th>
-                  <th scope="col">건수</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.provider_failures.length === 0 ? (
+              <table className="usage-table">
+                <caption>
+                  개별 호출을 집계합니다. 재시도 후 성공한 변환의 실패 호출도 포함됩니다.
+                </caption>
+                <thead>
                   <tr>
-                    <td colSpan={2} className="text-muted-foreground">
-                      이 기간에 실패한 LLM 호출이 없습니다.
-                    </td>
+                    <th scope="col">실패 사유</th>
+                    <th scope="col">건수</th>
                   </tr>
-                ) : (
-                  data.provider_failures.map((count) => (
-                    <tr key={count.failure_class}>
-                      <th scope="row">{count.failure_class}</th>
-                      <td className="tabular-nums">{formatCount(count.count)}</td>
+                </thead>
+                <tbody>
+                  {data.provider_failures.length === 0 ? (
+                    <tr>
+                      <td colSpan={2} className="text-muted-foreground">
+                        이 기간에 실패한 LLM 호출이 없습니다.
+                      </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    data.provider_failures.map((count) => (
+                      <tr key={count.failure_class}>
+                        <th scope="row">{count.failure_class}</th>
+                        <td className="tabular-nums">{formatCount(count.count)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </section>
           </div>
 
           <ErrorEvents
             key={`${periodKey}:${query.get('errors_code')}:${query.get('errors_page')}`}
             period={period ?? {}}
+            codes={data.counts.map(({ failure_code }) => failure_code)}
           />
         </>
       )}
@@ -225,13 +249,21 @@ export function AdminErrorsTab() {
   )
 }
 
-function ErrorEvents({ period }: { period: { from?: string; to?: string } }) {
+function ErrorEvents({
+  period,
+  codes,
+}: {
+  period: { from?: string; to?: string }
+  codes: string[]
+}) {
   const [query, update] = useAdminQuery()
   const page = adminPageNumber(query.get('errors_page'))
   const code = query.get('errors_code') || undefined
   const [data, setData] = useState<Awaited<ReturnType<typeof listAdminErrorEvents>> | null>(null)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
+  const [draftCode, setDraftCode] = useState(code ?? '')
+  const [reload, setReload] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     listAdminErrorEvents(
@@ -253,63 +285,119 @@ function ErrorEvents({ period }: { period: { from?: string; to?: string } }) {
           setError(e instanceof Error ? e.message : '오류 목록 조회 실패')
       })
     return () => controller.abort()
-  }, [period, page, code])
+  }, [period, page, code, reload])
   return (
-    <section aria-label="변환 오류 상세" className="space-y-3">
-      <label>
-        오류 코드
-        <input
-          defaultValue={code ?? ''}
-          onBlur={(e) => update({ errors_code: e.target.value, errors_page: '1' })}
-        />
-      </label>
-      {error && <p role="alert">{error}</p>}
+    <section aria-label="변환 오류 상세" className="admin-secondary-card space-y-3">
+      <h2 className="font-semibold">최종 변환 실패 목록</h2>
+      <form
+        className="admin-secondary-filters"
+        onSubmit={(event) => {
+          event.preventDefault()
+          update({ errors_code: draftCode.trim(), errors_page: '1' })
+        }}
+      >
+        <label>
+          오류 코드
+          <input
+            list="admin-error-codes"
+            value={draftCode}
+            onChange={(event) => setDraftCode(event.target.value)}
+          />
+          <datalist id="admin-error-codes">
+            {codes.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </label>
+        <Button type="submit" variant="outline">
+          필터 적용
+        </Button>
+      </form>
+      {error && (
+        <div className="space-y-2">
+          <p role="alert">{error}</p>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setError('')
+              setReload((n) => n + 1)
+            }}
+          >
+            목록 다시 조회
+          </Button>
+        </div>
+      )}
+      {!data && !error && <p role="status">변환 실패 목록을 불러오는 중입니다…</p>}
+      {data?.items.length === 0 && <p role="status">조건에 맞는 최종 변환 실패가 없습니다.</p>}
+      {data && data.items.length > 0 && (
+        <div
+          className="admin-secondary-table"
+          role="region"
+          aria-label="변환 실패 표"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 키보드로 가로 스크롤하는 표입니다.
+          tabIndex={0}
+        >
+          <table className="usage-table">
+            <caption>작업공간과 변환 ID로 실패를 추적할 수 있습니다.</caption>
+            <thead>
+              <tr>
+                <th>작업공간</th>
+                <th>변환 ID</th>
+                <th>오류 코드</th>
+                <th>일시</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data?.items.map((item) => (
+                <tr key={item.conversion_id}>
+                  <td>
+                    <AdminLink
+                      className="admin-secondary-link"
+                      carryFilters
+                      query={{
+                        tab: 'workspaces',
+                        workspace: item.workspace_id,
+                        origin: undefined,
+                        operation: undefined,
+                        operation_kind: undefined,
+                        month: undefined,
+                        workspace_page: undefined,
+                        credit_kind: undefined,
+                        credit_page: undefined,
+                        payment_page: undefined,
+                      }}
+                      data-admin-focus={`error:${item.conversion_id}`}
+                    >
+                      {item.workspace_id}
+                    </AdminLink>
+                  </td>
+                  <td>
+                    {item.conversion_id}
+                    <Button
+                      aria-label={`변환 ID 복사 ${item.conversion_id}`}
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(item.conversion_id)
+                          .then(() => setCopied('변환 ID를 복사했습니다.'))
+                          .catch(() =>
+                            setCopied('복사하지 못했습니다. 표시된 ID를 직접 선택해 주세요.'),
+                          )
+                      }}
+                    >
+                      복사
+                    </Button>
+                  </td>
+                  <td>{item.failure_code}</td>
+                  <td>{new Date(item.created_at).toLocaleString('ko-KR')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {copied && <p role="status">{copied}</p>}
-      <table className="usage-table">
-        <caption>변환 오류 목록입니다. 본문·프롬프트는 담지 않습니다.</caption>
-        <thead>
-          <tr>
-            <th>작업공간</th>
-            <th>변환 ID</th>
-            <th>오류 코드</th>
-            <th>일시</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data?.items.map((item) => (
-            <tr key={item.conversion_id}>
-              <td>
-                <a
-                  className="text-primary underline"
-                  href={`/admin?tab=workspaces&workspace=${encodeURIComponent(item.workspace_id)}`}
-                >
-                  {item.workspace_id}
-                </a>
-              </td>
-              <td>
-                {item.conversion_id}
-                <Button
-                  aria-label={`변환 ID 복사 ${item.conversion_id}`}
-                  onClick={() => {
-                    void navigator.clipboard
-                      .writeText(item.conversion_id)
-                      .then(() => setCopied('변환 ID를 복사했습니다.'))
-                      .catch(() =>
-                        setCopied('복사하지 못했습니다. 표시된 ID를 직접 선택해 주세요.'),
-                      )
-                  }}
-                >
-                  복사
-                </Button>
-              </td>
-              <td>{item.failure_code}</td>
-              <td>{new Date(item.created_at).toLocaleString('ko-KR')}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
       {data && (
-        <nav aria-label="오류 페이지" className="flex gap-3">
+        <nav aria-label="오류 페이지" className="flex flex-wrap items-center gap-3">
           <Button disabled={page <= 1} onClick={() => update({ errors_page: String(page - 1) })}>
             이전
           </Button>

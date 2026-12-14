@@ -1,12 +1,20 @@
-import { useEffect, useId, useState, useCallback } from 'react'
-import type { FormEvent } from 'react'
+import { useEffect, useId, useState, useRef } from 'react'
+import type { Dispatch, FormEvent, ReactNode, SetStateAction } from 'react'
 
-import { useAdminQuery, adminPageNumber } from './useAdminQuery'
+import {
+  useAdminQuery,
+  adminPageNumber,
+  adminDetailSourceTab,
+  replaceAdminQuery,
+  returnFromAdminDetail,
+  workspaceListQuery,
+} from './useAdminQuery'
 import { ApiError } from '../../api/client'
 import { listAdminWorkspaces, readAdminWorkspace } from '../../api/admin'
 import type { AdminWorkspaceDetailResponse, AdminWorkspaceSummary } from '../../api/types'
 import { AdminPaymentSummary } from './AdminPaymentSummary'
 import { AdminMonthlyPanel } from './AdminMonthlyPanel'
+import { readBillingFocus } from './adminBillingFocusData'
 import { currentMonth, SERVICE_START_MONTH, shiftMonth, validMonth } from './adminMonths'
 import { SubscriptionCard } from '../../components/subscription/SubscriptionCard'
 import { Button } from '../../components/ui/Button'
@@ -56,11 +64,15 @@ function groupByOwner(items: AdminWorkspaceSummary[]): OwnerGroup[] {
 function WorkspaceDetailPanel({
   workspaceId,
   month,
+  monthControls,
+  operation,
   onMonthChange,
   onCreditsAdjusted,
 }: {
   workspaceId: string
   month: string
+  monthControls: ReactNode
+  operation: ReturnType<typeof readBillingFocus>
   onMonthChange: (month: string) => void
   onCreditsAdjusted: () => void
 }) {
@@ -70,6 +82,8 @@ function WorkspaceDetailPanel({
   const [reloadToken, setReloadToken] = useState(0)
 
   const headingId = useId()
+  const title = useRef<HTMLHeadingElement>(null)
+  const focused = useRef(false)
   // 다른 워크스페이스를 선택하면 이전 상세를 그 자리에서 내린다("렌더 중 상태 조정"
   // 패턴, `UsagePage`·`HistoryPage`와 같은 이유).
   const [renderedWorkspaceId, setRenderedWorkspaceId] = useState(workspaceId)
@@ -101,6 +115,13 @@ function WorkspaceDetailPanel({
     return () => controller.abort()
   }, [workspaceId, reloadToken])
 
+  useEffect(() => {
+    if (detail && !focused.current && title.current && !title.current.closest('[hidden]')) {
+      title.current.focus()
+      focused.current = true
+    }
+  }, [detail])
+
   if (loading) {
     return (
       <p className="py-6 text-center text-sm text-primary" role="status">
@@ -129,113 +150,142 @@ function WorkspaceDetailPanel({
       className="flex flex-col gap-4 rounded-[12px] border border-border bg-card p-5"
       aria-labelledby={headingId}
     >
-      <h3 id={headingId} className="text-[15px] font-semibold text-foreground">
-        {detail.summary.owner_email} · {detail.summary.name} 상세
-      </h3>
+      <div>
+        <h3
+          ref={title}
+          id={headingId}
+          tabIndex={-1}
+          className="break-words text-xl font-semibold text-foreground"
+        >
+          {detail.summary.name} 상세
+        </h3>
+        <p className="break-all text-sm text-muted-foreground">{detail.summary.owner_email}</p>
+      </div>
 
       <AdminMonthlyPanel
         key={workspaceId}
         workspaceId={workspaceId}
         refreshToken={reloadToken}
         month={month}
+        monthControls={monthControls}
+        operation={operation}
+        subscriptionPanel={
+          <SubscriptionCard
+            key={`${workspaceId}:${reloadToken}`}
+            workspaceId={workspaceId}
+            admin
+            hidePayments
+          />
+        }
         onMonthChange={onMonthChange}
         onChanged={() => {
           setReloadToken((token) => token + 1)
           onCreditsAdjusted()
         }}
       />
-      <SubscriptionCard
-        key={`${workspaceId}:${reloadToken}`}
-        workspaceId={workspaceId}
-        admin
-        hidePayments
-      />
       <div>
         <h4 className="mb-2 text-sm font-semibold text-foreground">세금계산서 요청</h4>
-        <table className="usage-table">
-          <caption>이 워크스페이스의 세금계산서 요청입니다.</caption>
-          <thead>
-            <tr>
-              <th scope="col">상호</th>
-              <th scope="col">상태</th>
-              <th scope="col">요청일</th>
-            </tr>
-          </thead>
-          <tbody>
-            {detail.invoice_requests.length === 0 ? (
+        <div className="overflow-x-auto">
+          <table className="usage-table">
+            <caption>이 워크스페이스의 세금계산서 요청입니다.</caption>
+            <thead>
               <tr>
-                <td colSpan={3} className="text-muted-foreground">
-                  요청이 없습니다.
-                </td>
+                <th scope="col">상호</th>
+                <th scope="col">상태</th>
+                <th scope="col">요청일</th>
               </tr>
-            ) : (
-              detail.invoice_requests.map((request) => (
-                <tr key={request.id}>
-                  <th scope="row">{request.company_name}</th>
-                  <td>{request.status}</td>
-                  <td>{new Date(request.requested_at).toLocaleString('ko-KR')}</td>
+            </thead>
+            <tbody>
+              {detail.invoice_requests.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="text-muted-foreground">
+                    요청이 없습니다.
+                  </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                detail.invoice_requests.map((request) => (
+                  <tr key={request.id}>
+                    <th scope="row">{request.company_name}</th>
+                    <td>{request.status}</td>
+                    <td>{new Date(request.requested_at).toLocaleString('ko-KR')}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div>
         <h4 className="mb-2 text-sm font-semibold text-foreground">최근 변환</h4>
         {/* 본문·프롬프트는 계약이 애초에 실어 보내지 않는다(x-admin-only 노트) —
         여기서도 상태·실패 사유만 보여준다. */}
-        <table className="usage-table">
-          <caption>최근 변환 20건입니다. 본문은 담지 않습니다.</caption>
-          <thead>
-            <tr>
-              <th scope="col">제목</th>
-              <th scope="col">상태</th>
-              <th scope="col">실패 사유</th>
-              <th scope="col">일시</th>
-            </tr>
-          </thead>
-          <tbody>
-            {detail.recent_conversions.length === 0 ? (
+        <div className="overflow-x-auto">
+          <table className="usage-table">
+            <caption>최근 변환 20건입니다. 본문은 담지 않습니다.</caption>
+            <thead>
               <tr>
-                <td colSpan={4} className="text-muted-foreground">
-                  변환 기록이 없습니다.
-                </td>
+                <th scope="col">제목</th>
+                <th scope="col">상태</th>
+                <th scope="col">실패 사유</th>
+                <th scope="col">일시</th>
               </tr>
-            ) : (
-              detail.recent_conversions.map((item) => (
-                <tr key={item.id}>
-                  <th scope="row">{item.title}</th>
-                  <td>{item.status}</td>
-                  <td>{item.failure_code ?? '—'}</td>
-                  <td>{new Date(item.created_at).toLocaleString('ko-KR')}</td>
+            </thead>
+            <tbody>
+              {detail.recent_conversions.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="text-muted-foreground">
+                    변환 기록이 없습니다.
+                  </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                detail.recent_conversions.map((item) => (
+                  <tr key={item.id}>
+                    <th scope="row">{item.title}</th>
+                    <td>{item.status}</td>
+                    <td>{item.failure_code ?? '—'}</td>
+                    <td>{new Date(item.created_at).toLocaleString('ko-KR')}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   )
 }
 
 /** 「워크스페이스」 탭 — 사용자 검색·목록·상세·크레딧 부여 (어드민 최소, 계약 2.25.0). */
-export function AdminWorkspacesTab() {
+export function AdminWorkspacesTab({
+  searchDraft,
+  onSearchDraftChange,
+  workspaceChoices,
+  onWorkspaceChoicesChange,
+}: {
+  searchDraft?: { applied: string; value: string }
+  onSearchDraftChange?: (draft: { applied: string; value: string }) => void
+  workspaceChoices?: Record<string, string>
+  onWorkspaceChoicesChange?: Dispatch<SetStateAction<Record<string, string>>>
+} = {}) {
   const [initialQuery, updateQuery] = useAdminQuery()
   const rawMonth = initialQuery.get('month')
   useEffect(() => {
-    if (rawMonth && !validMonth(rawMonth)) updateQuery({ month: currentMonth() })
-  }, [rawMonth, updateQuery])
+    if (rawMonth && !validMonth(rawMonth)) replaceAdminQuery({ month: currentMonth() })
+  }, [rawMonth])
   const month = validMonth(initialQuery.get('month')) ?? currentMonth()
-  const setMonth = useCallback((value: string) => updateQuery({ month: value }), [updateQuery])
   const [timezone, setTimezone] = useState('Asia/Seoul')
   const [hasChosenMonth, setHasChosenMonth] = useState(
     Boolean(validMonth(initialQuery.get('month'))),
   )
   const maximumMonth = currentMonth(timezone)
-  const [q, setQ] = useState(initialQuery.get('q') ?? '')
   const appliedQ = initialQuery.get('q') ?? ''
-  const setAppliedQ = (value: string) => updateQuery({ q: value || undefined, workspace_page: '1' })
+  const [q, setQ] = useState(searchDraft?.applied === appliedQ ? searchDraft.value : appliedQ)
+  const [renderedAppliedQ, setRenderedAppliedQ] = useState(appliedQ)
+  if (renderedAppliedQ !== appliedQ) {
+    setRenderedAppliedQ(appliedQ)
+    setQ(searchDraft?.applied === appliedQ ? searchDraft.value : appliedQ)
+  }
   const page = adminPageNumber(initialQuery.get('workspace_page'))
   const setPage = (value: number | ((current: number) => number)) =>
     updateQuery({ workspace_page: String(typeof value === 'function' ? value(page) : value) })
@@ -244,10 +294,22 @@ export function AdminWorkspacesTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const selectedId = initialQuery.get('workspace')
-  const setSelectedId = (value: string) => updateQuery({ workspace: value })
+  const setSelectedId = (workspace: string) =>
+    updateQuery({
+      tab: 'workspaces',
+      workspace,
+      origin: undefined,
+      operation: undefined,
+      operation_kind: undefined,
+      payment_page: undefined,
+      credit_page: undefined,
+      credit_kind: undefined,
+    })
   // 계정별로 「지금 고른 작업 공간」. 목록이 바뀌어 저장해 둔 id가 사라지면 아래에서
   // 그 계정의 첫 작업 공간으로 되돌려 쓴다 — 따로 초기화하지 않아도 된다.
-  const [selectedByOwner, setSelectedByOwner] = useState<Record<string, string>>({})
+  const [localChoices, setLocalChoices] = useState<Record<string, string>>({})
+  const selectedByOwner = workspaceChoices ?? localChoices
+  const setSelectedByOwner = onWorkspaceChoicesChange ?? setLocalChoices
   const [reloadToken, setReloadToken] = useState(0)
 
   const searchId = useId()
@@ -262,6 +324,7 @@ export function AdminWorkspacesTab() {
   }
 
   useEffect(() => {
+    if (selectedId) return
     const controller = new AbortController()
     listAdminWorkspaces(
       {
@@ -276,7 +339,7 @@ export function AdminWorkspacesTab() {
         if (controller.signal.aborted) return
         if (response.timezone) setTimezone(response.timezone)
         if (response.current_month && (!hasChosenMonth || month > response.current_month)) {
-          setMonth(response.current_month)
+          replaceAdminQuery({ month: response.current_month })
           setHasChosenMonth(true)
         }
         setItems(response.items)
@@ -294,66 +357,132 @@ export function AdminWorkspacesTab() {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [appliedQ, page, reloadToken, month, hasChosenMonth, setMonth])
+  }, [appliedQ, page, reloadToken, month, hasChosenMonth, selectedId])
 
   function changeMonth(value: string) {
     if (validMonth(value, maximumMonth)) {
       setHasChosenMonth(true)
-      updateQuery({ month: value, workspace_page: '1', credit_page: '1', payment_page: '1' })
+      updateQuery({
+        month: value,
+        ...(selectedId ? {} : { workspace_page: '1' }),
+        credit_page: '1',
+        payment_page: '1',
+      })
     }
   }
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault()
-    setPage(1)
-    setAppliedQ(q.trim())
+    const value = q.trim()
+    onSearchDraftChange?.({ applied: value, value })
+    updateQuery({
+      q: value || undefined,
+      workspace_page: '1',
+      workspace: undefined,
+      origin: undefined,
+      operation: undefined,
+      operation_kind: undefined,
+    })
   }
 
   const hasMore = page * PAGE_SIZE < total
   const groups = groupByOwner(items)
 
-  return (
-    <div className="flex flex-col gap-4">
-      <p className="rounded-[10px] border border-border bg-muted px-4 py-3 text-sm text-muted-foreground">
-        크레딧·구독·세금계산서는 계정이 아니라 작업 공간(워크스페이스) 단위입니다. 한 계정이 작업
-        공간을 여러 개 가지면 잔액도 각각 따로입니다. 사용자의 이메일을 검색한 뒤 작업 공간을 고르고
-        「관리」를 누르면 크레딧을 부여할 수 있습니다.
-      </p>
-      <div className="flex flex-wrap items-end gap-3" aria-label="월 선택">
-        <Button
-          disabled={month <= SERVICE_START_MONTH}
-          onClick={() => changeMonth(shiftMonth(month, -1))}
-        >
-          이전 달
-        </Button>
-        <label className="field">
-          조회 월
-          <input
-            type="month"
-            value={month}
-            min={SERVICE_START_MONTH}
-            max={maximumMonth}
-            onChange={(event) => changeMonth(event.target.value)}
-          />
-        </label>
-        <Button disabled={month >= maximumMonth} onClick={() => changeMonth(shiftMonth(month, 1))}>
-          다음 달
-        </Button>
-        <Button onClick={() => changeMonth(maximumMonth)}>이번 달</Button>
+  const monthControls = (
+    <div className="flex flex-wrap items-end gap-3" aria-label="월 선택">
+      <Button
+        disabled={month <= SERVICE_START_MONTH}
+        onClick={() => changeMonth(shiftMonth(month, -1))}
+      >
+        이전 달
+      </Button>
+      <label className="field">
+        조회 월
+        <input
+          type="month"
+          value={month}
+          min={SERVICE_START_MONTH}
+          max={maximumMonth}
+          onChange={(event) => changeMonth(event.target.value)}
+        />
+      </label>
+      <Button disabled={month >= maximumMonth} onClick={() => changeMonth(shiftMonth(month, 1))}>
+        다음 달
+      </Button>
+      <Button onClick={() => changeMonth(maximumMonth)}>이번 달</Button>
+    </div>
+  )
+
+  if (selectedId) {
+    const sourceTab =
+      adminDetailSourceTab(initialQuery) ??
+      (initialQuery.get('origin') === 'metrics' ? 'metrics' : 'workspaces')
+    const backLabels = new Map([
+      ['workspaces', '고객 목록으로 돌아가기'],
+      ['metrics', '월별 지표로 돌아가기'],
+      ['dashboard', '관리 개요로 돌아가기'],
+      ['operations', '처리할 일로 돌아가기'],
+      ['errors', '오류로 돌아가기'],
+    ])
+    const backLabel = backLabels.get(sourceTab) ?? '이전 화면으로 돌아가기'
+    return (
+      <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (returnFromAdminDetail()) return
+              updateQuery({
+                ...workspaceListQuery,
+                tab: sourceTab === 'metrics' ? 'metrics' : 'workspaces',
+              })
+            }}
+          >
+            {backLabel}
+          </Button>
+          {sourceTab !== 'workspaces' && (
+            <Button variant="ghost" onClick={() => updateQuery(workspaceListQuery)}>
+              고객 목록 보기
+            </Button>
+          )}
+        </div>
+        <WorkspaceDetailPanel
+          key={selectedId}
+          workspaceId={selectedId}
+          month={month}
+          monthControls={monthControls}
+          operation={readBillingFocus(initialQuery)}
+          onMonthChange={changeMonth}
+          onCreditsAdjusted={() => setReloadToken((token) => token + 1)}
+        />
       </div>
+    )
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        소유자 이메일 또는 워크스페이스 이름으로 검색하세요. 조회한 페이지에서 같은 이메일의
+        워크스페이스를 묶어 보여 줍니다.
+      </p>
+      {monthControls}
       <form
         className="flex flex-wrap items-end gap-3"
         role="search"
         aria-label="워크스페이스 검색"
+        autoComplete="off"
         onSubmit={handleSearchSubmit}
       >
-        <div className="field">
+        <div className="field min-w-0 max-sm:w-full">
           <label htmlFor={searchId}>이름·소유자 이메일 검색</label>
           <input
             id={searchId}
             type="search"
             value={q}
-            onChange={(event) => setQ(event.target.value)}
+            onChange={(event) => {
+              onSearchDraftChange?.({ applied: appliedQ, value: event.target.value })
+              setQ(event.target.value)
+            }}
           />
         </div>
         <Button type="submit">검색</Button>
@@ -372,7 +501,7 @@ export function AdminWorkspacesTab() {
       )}
 
       {!loading && error === null && (
-        <div className="rounded-[16px] border border-border bg-card px-5 pb-5 shadow-sm">
+        <div className="min-w-0 overflow-x-auto rounded-[16px] border border-border bg-card px-3 pb-5 shadow-sm sm:px-5">
           <table className="usage-table">
             <caption>
               이 쪽에 실린 워크스페이스를 계정별로 묶었습니다. 작업 공간이 여러 개인 계정은 골라서
@@ -404,7 +533,9 @@ export function AdminWorkspacesTab() {
                     ) ?? group.workspaces[0]
                   return (
                     <tr key={group.ownerEmail}>
-                      <th scope="row">{group.ownerEmail}</th>
+                      <th scope="row" className="break-all">
+                        {group.ownerEmail}
+                      </th>
                       <td>
                         {group.workspaces.length === 1 ? (
                           selected.name
@@ -419,15 +550,6 @@ export function AdminWorkspacesTab() {
                                 ...current,
                                 [group.ownerEmail]: nextId,
                               }))
-                              // 이 계정의 상세가 열려 있다면 상세·크레딧 폼도 새로 고른
-                              // 작업 공간으로 옮긴다 — 열려 있지 않으면 건드리지 않는다.
-                              if (
-                                group.workspaces.some(
-                                  (workspace) => workspace.workspace_id === selectedId,
-                                )
-                              ) {
-                                setSelectedId(nextId)
-                              }
                             }}
                           >
                             {group.workspaces.map((workspace) => (
@@ -468,6 +590,7 @@ export function AdminWorkspacesTab() {
                           variant="outline"
                           size="sm"
                           className="min-h-11"
+                          data-admin-focus={`workspace-${selected.workspace_id}`}
                           aria-label={`${group.ownerEmail}의 ${selected.name} 관리`}
                           onClick={() => setSelectedId(selected.workspace_id)}
                         >
@@ -501,16 +624,6 @@ export function AdminWorkspacesTab() {
             </Button>
           </div>
         </div>
-      )}
-
-      {selectedId !== null && (
-        <WorkspaceDetailPanel
-          key={selectedId}
-          workspaceId={selectedId}
-          month={month}
-          onMonthChange={changeMonth}
-          onCreditsAdjusted={() => setReloadToken((token) => token + 1)}
-        />
       )}
     </div>
   )

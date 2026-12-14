@@ -43,6 +43,9 @@ const payment = {
   refunded_amount: 0,
 }
 it('keeps the refund operation id when a response is lost', async () => {
+  vi.mocked(getAdminBillingRequest)
+    .mockRejectedValueOnce(new ApiError(422, '요청 결과를 조회할 수 없습니다.'))
+    .mockRejectedValue(new ApiError(404, '요청 없음'))
   vi.mocked(refundTossPayment).mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce({
     operation_id: 'op',
     workspace_id: 'workspace',
@@ -68,6 +71,16 @@ it('keeps the refund operation id when a response is lost', async () => {
   await user.click(screen.getByRole('button', { name: '테스트 환불 실행' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('결과를 확인하지 못했습니다')
   await user.click(screen.getByRole('button', { name: '같은 환불 요청 결과 확인' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청 결과를 조회할 수 없습니다.')
+  const storageKey = 'admin-operation:anonymous:workspace:refund:payment'
+  expect(sessionStorage.getItem(storageKey)).toContain(
+    vi.mocked(refundTossPayment).mock.calls[0]?.[2].operation_id,
+  )
+  expect(screen.queryByRole('button', { name: '테스트 환불 실행' })).not.toBeInTheDocument()
+  expect(refundTossPayment).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByRole('button', { name: '같은 환불 요청 결과 확인' }))
+  expect(refundTossPayment).toHaveBeenCalledTimes(1)
+  await user.click(await screen.findByRole('button', { name: '기존 환불 요청 다시 전송' }))
   expect(vi.mocked(refundTossPayment).mock.calls[1]).toEqual(
     vi.mocked(refundTossPayment).mock.calls[0],
   )

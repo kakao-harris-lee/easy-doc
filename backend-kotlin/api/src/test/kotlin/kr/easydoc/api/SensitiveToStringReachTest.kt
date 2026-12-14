@@ -196,7 +196,7 @@ class SensitiveToStringReachTest {
          * Conversion now retains the chosen response directly and removes Adoption (-1).
          * Document marker expansion adds bullet, section marker and section records (+3).
          */
-        const val EXPECTED_SOURCE_DECLARATIONS = 545
+        const val EXPECTED_SOURCE_DECLARATIONS = 554
 
         /** 민감 판정이 반드시 닿아야 하는 타입 — 바닥이다. */
         val KNOWN_SENSITIVE_TYPES =

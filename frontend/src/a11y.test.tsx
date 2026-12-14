@@ -35,7 +35,11 @@ import {
   listAdminAnnouncements,
   listAdminInvoiceRequests,
   listAdminWorkspaces,
+  listAdminFeedback,
+  listAdminNotifications,
+  listAdminRetainedTransactions,
   readAdminErrors,
+  readAdminMetrics,
 } from './api/admin'
 import { computeEasyTextFingerprint } from './review/fingerprint'
 import { AuthContext, type AuthContextValue } from './auth/context'
@@ -99,6 +103,10 @@ vi.mock('./api/admin', () => ({
   listAdminOperations: vi.fn(),
   listAdminErrorEvents: vi.fn(),
   listAdminAnnouncements: vi.fn(),
+  listAdminFeedback: vi.fn(),
+  listAdminNotifications: vi.fn(),
+  listAdminRetainedTransactions: vi.fn(),
+  readAdminMetrics: vi.fn(),
 }))
 
 const USER = {
@@ -397,31 +405,27 @@ const SCREENS: readonly {
     open: () => renderAt('/없는-주소'),
     settle: () => screen.findByRole('heading', { name: '찾을 수 없는 화면입니다' }),
   },
-  {
-    // 탭 넷이 전부 마운트된 채로 시작한다(`AdminPage`, `hidden`으로만 감춘다 — 검색어
-    // 등 로컬 상태가 탭 전환에도 살아남게 하려고) — 그래서 이 스윕도 네 탭의 조회를
-    // 모두 마련해 둬야 한다.
-    name: '관리자',
+  // 화면별로 처음 조회를 늦추므로 직접 링크로 모든 관리자 화면의 DOM을 따로 검사한다.
+  ...[
+    ['', '관리 개요'],
+    ['metrics', '월별 지표'],
+    ['operations', '처리할 일'],
+    ['notifications', '메일'],
+    ['invoices', '세금계산서'],
+    ['workspaces', '워크스페이스'],
+    ['retained-transactions', '보존 거래'],
+    ['feedback', '사용자 의견'],
+    ['errors', '오류'],
+    ['announcements', '공지'],
+  ].map(([tab, title]) => ({
+    name: `관리자 (${title})`,
     open: () => {
-      vi.mocked(listAdminWorkspaces).mockResolvedValue(
-        adminWorkspaceListResponse({ items: [adminWorkspaceSummary()] }),
-      )
-      vi.mocked(listAdminInvoiceRequests).mockResolvedValue({
-        items: [],
-        page: 1,
-        size: 20,
-        total: 0,
-      })
-      vi.mocked(readAdminErrors).mockResolvedValue({
-        counts: [],
-        recent: [],
-        provider_failures: [],
-      })
-      vi.mocked(listAdminAnnouncements).mockResolvedValue({ items: [] })
-      renderAt('/admin', 'authenticated', ADMIN_USER)
+      const entry = tab ? `/admin?tab=${tab}` : '/admin'
+      window.history.replaceState({}, '', entry)
+      renderAt(entry, 'authenticated', ADMIN_USER)
     },
-    settle: () => screen.findByRole('heading', { name: '처리할 일을 확인하고 고객을 관리합니다' }),
-  },
+    settle: () => screen.findByRole('heading', { name: title, level: 1 }),
+  })),
 ]
 
 /** 화면을 열고 다 그려질 때까지 기다린다. */
@@ -536,6 +540,30 @@ beforeEach(() => {
     size: 20,
     counts: {},
   })
+  const emptyAdminPage = { items: [], page: 1, size: 20, total: 0 }
+  vi.mocked(listAdminWorkspaces).mockResolvedValue(
+    adminWorkspaceListResponse({ items: [adminWorkspaceSummary()] }),
+  )
+  vi.mocked(listAdminInvoiceRequests).mockResolvedValue(emptyAdminPage)
+  vi.mocked(listAdminFeedback).mockResolvedValue(emptyAdminPage)
+  vi.mocked(listAdminNotifications).mockResolvedValue(emptyAdminPage)
+  vi.mocked(listAdminRetainedTransactions).mockResolvedValue({ ...emptyAdminPage, page: 0 })
+  vi.mocked(readAdminErrors).mockResolvedValue({ counts: [], recent: [], provider_failures: [] })
+  vi.mocked(listAdminAnnouncements).mockResolvedValue({ items: [] })
+  vi.mocked(readAdminMetrics).mockImplementation(async ({ month, workspace_id }) => ({
+    ...emptyAdminPage,
+    month,
+    timezone: 'Asia/Seoul',
+    as_of: '2026-12-14T00:00:00Z',
+    workspace_id: workspace_id ?? null,
+    months: [],
+    unknown_date_paid_krw: 0,
+    unknown_date_refund_krw: 0,
+    test_unknown_date_paid_krw: 0,
+    test_unknown_date_refund_krw: 0,
+    unknown_environment_unknown_date_paid_krw: 0,
+    unknown_environment_unknown_date_refund_krw: 0,
+  }))
   vi.mocked(listAdminErrorEvents).mockResolvedValue({ items: [], total: 0, page: 1, size: 20 })
   vi.mocked(getSubscription).mockResolvedValue({
     mock_enabled: false,
@@ -577,9 +605,23 @@ afterEach(() => {
   vi.mocked(listAdminInvoiceRequests).mockReset()
   vi.mocked(readAdminErrors).mockReset()
   vi.mocked(listAdminAnnouncements).mockReset()
+  vi.mocked(listAdminFeedback).mockReset()
+  vi.mocked(listAdminNotifications).mockReset()
+  vi.mocked(listAdminRetainedTransactions).mockReset()
+  vi.mocked(readAdminMetrics).mockReset()
 })
 
 describe('①  랜드마크와 건너뛰기 링크', () => {
+  it('관리 개요의 메뉴와 별도 본문 바로가기 대상이 연결되어 있다', async () => {
+    await openScreen('관리자 (관리 개요)')
+    expect(screen.getByRole('navigation', { name: '관리자 메뉴' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '관리 개요' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: '관리자 본문 바로가기' })).toHaveAttribute(
+      'href',
+      '#' + screen.getByRole('heading', { name: '관리 개요', level: 1 }).id,
+    )
+  })
+
   it.each(SCREENS.map((entry) => entry.name))(
     '%s 화면에 banner·main 랜드마크와 본문 건너뛰기 링크가 있다',
     async (name) => {

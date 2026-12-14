@@ -126,3 +126,52 @@ describe('AdminErrorsTab — 오류 (어드민 최소, 계약 2.25.0)', () => {
     expect(await screen.findByText('관리자 권한이 필요합니다')).toBeInTheDocument()
   })
 })
+
+it('제공자 호출 실패를 구분하고 집계에 없는 오류 코드로도 목록을 필터링한다', async () => {
+  const user = userEvent.setup()
+  vi.mocked(readAdminErrors).mockResolvedValue(adminErrorsResponse())
+  render(<AdminErrorsTab />)
+  expect(await screen.findByRole('heading', { name: '최종 변환 실패' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '제공자 호출 실패' })).toBeVisible()
+  await user.type(screen.getByLabelText('오류 코드'), 'LegacyFailure')
+  await user.click(screen.getByRole('button', { name: '필터 적용' }))
+  await waitFor(() =>
+    expect(listAdminErrorEvents).toHaveBeenLastCalledWith(
+      expect.objectContaining({ failure_code: 'LegacyFailure', page: 1 }),
+      expect.any(AbortSignal),
+    ),
+  )
+  expect(readAdminErrors).toHaveBeenCalledTimes(1)
+})
+
+it('다른 작업공간의 오류에서 이전 고객의 환불 상세 조건을 이어받지 않는다', async () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/admin?tab=errors&workspace=customer-a&operation=refund-a&operation_kind=refund&origin=metrics&month=2026-10&workspace_page=4&credit_page=3&credit_kind=consumption&payment_page=2&errors_code=LegacyFailure',
+  )
+  vi.mocked(readAdminErrors).mockResolvedValue(adminErrorsResponse())
+  vi.mocked(listAdminErrorEvents).mockResolvedValue({
+    items: [
+      {
+        conversion_id: 'conversion-b',
+        workspace_id: 'customer-b',
+        failure_code: 'LegacyFailure',
+        created_at: '2026-10-01T00:00:00Z',
+      },
+    ],
+    total: 1,
+    page: 1,
+    size: 20,
+  })
+
+  render(<AdminErrorsTab />)
+  const target = await screen.findByRole('link', { name: 'customer-b' })
+  await userEvent.click(target)
+
+  const expected = { tab: 'workspaces', workspace: 'customer-b', errors_code: 'LegacyFailure' }
+  expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual(expected)
+  expect(Object.fromEntries(new URL((target as HTMLAnchorElement).href).searchParams)).toEqual(
+    expected,
+  )
+})

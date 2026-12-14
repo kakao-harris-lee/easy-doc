@@ -20,6 +20,7 @@ import java.util.UUID
 @RestController
 @Profile("!migrate")
 class AdminOperationsController(private val query: AdminOperationsQuery) {
+    @Suppress("LongParameterList") // Independent HTTP list filters.
     @GetMapping("/admin/operations")
     fun operations(
         @RequestParam(defaultValue = "1") @Min(1) @Max(100000) page: Int,
@@ -27,8 +28,13 @@ class AdminOperationsController(private val query: AdminOperationsQuery) {
         @RequestParam(required = false) kind: String?,
         @RequestParam(required = false) state: String?,
         @RequestParam(required = false) environment: String?,
+        @RequestParam(required = false) @Min(1) @Max(2) severity: Int?,
     ): Map<String, Any?> =
-        query.operations(filters("kind" to kind, "state" to state, "environment" to environment), page, size)
+        query.operations(
+            filters("kind" to kind, "state" to state, "environment" to environment, "severity" to severity?.toString()),
+            page,
+            size,
+        )
 
     @Suppress("LongParameterList") // Independent HTTP list filters.
     @GetMapping("/admin/notifications")

@@ -51,10 +51,56 @@ it('replays exactly the original financial payload only when no request was foun
   const user = userEvent.setup()
   render(<AdminPendingRefunds workspaceId="workspace" onChanged={vi.fn()} />)
   await user.click(screen.getByRole('button', { name: '같은 환불 요청 결과 확인' }))
+  const resend = await screen.findByRole('button', { name: '기존 환불 요청 다시 전송' })
+  expect(refundTossPayment).not.toHaveBeenCalled()
+  expect(sessionStorage.getItem(key)).not.toBeNull()
+  await user.click(resend)
   await waitFor(() =>
     expect(refundTossPayment).toHaveBeenCalledWith('workspace', 'payment', request),
   )
   expect(sessionStorage.getItem(key)).toBeNull()
+})
+
+it('unlocks a stale refund only after a conflict and a second confirmed lookup miss', async () => {
+  vi.mocked(getAdminBillingRequest).mockRejectedValue(new ApiError(404, 'not found'))
+  vi.mocked(refundTossPayment).mockRejectedValue(new ApiError(409, 'stale revision'))
+  const user = userEvent.setup()
+  const changed = vi.fn()
+  render(<AdminPendingRefunds workspaceId="workspace" onChanged={changed} />)
+  await user.click(screen.getByRole('button', { name: '같은 환불 요청 결과 확인' }))
+  expect(refundTossPayment).not.toHaveBeenCalled()
+  await user.click(await screen.findByRole('button', { name: '기존 환불 요청 다시 전송' }))
+  expect(refundTossPayment).toHaveBeenCalledWith('workspace', 'payment', request)
+  expect(getAdminBillingRequest).toHaveBeenCalledTimes(3)
+  expect(sessionStorage.getItem(key)).toBeNull()
+  expect(await screen.findByRole('alert')).toHaveTextContent('환불 예상 내역을 다시 확인')
+  expect(changed).toHaveBeenCalledOnce()
+})
+
+it('keeps the request when either the resend or the lookup after a conflict is unavailable', async () => {
+  vi.mocked(getAdminBillingRequest)
+    .mockRejectedValueOnce(new ApiError(404, 'not found'))
+    .mockRejectedValueOnce(new ApiError(404, 'not found'))
+    .mockRejectedValueOnce(new ApiError(404, 'not found'))
+    .mockRejectedValueOnce(new ApiError(404, 'not found'))
+    .mockRejectedValueOnce(new ApiError(503, 'unavailable'))
+  vi.mocked(refundTossPayment)
+    .mockRejectedValueOnce(new ApiError(503, 'unavailable'))
+    .mockRejectedValueOnce(new ApiError(409, 'revision check'))
+  const user = userEvent.setup()
+  render(<AdminPendingRefunds workspaceId="workspace" onChanged={vi.fn()} />)
+  const check = screen.getByRole('button', { name: '같은 환불 요청 결과 확인' })
+  await user.click(check)
+  await user.click(await screen.findByRole('button', { name: '기존 환불 요청 다시 전송' }))
+  expect(sessionStorage.getItem(key)).not.toBeNull()
+  await user.click(check)
+  await user.click(await screen.findByRole('button', { name: '기존 환불 요청 다시 전송' }))
+  expect(getAdminBillingRequest).toHaveBeenCalledTimes(5)
+  expect(vi.mocked(refundTossPayment).mock.calls).toEqual([
+    ['workspace', 'payment', request],
+    ['workspace', 'payment', request],
+  ])
+  expect(sessionStorage.getItem(key)).not.toBeNull()
 })
 it('clears financial recovery data on logout but preserves unrelated browser state', () => {
   sessionStorage.setItem('unrelated', 'keep')

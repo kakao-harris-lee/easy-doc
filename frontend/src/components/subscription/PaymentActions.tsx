@@ -24,12 +24,14 @@ export function PaymentActions({
   admin,
   pending,
   onChanged,
+  expanded = false,
 }: {
   workspace: string
   payment: Payment
   admin: boolean
   pending?: boolean
   onChanged: (view?: SubscriptionOverview) => void
+  expanded?: boolean
 }) {
   const storageKey = useAdminOperationKey(workspace, `refund:${payment.id}`)
   const [restored] = useState(() =>
@@ -43,6 +45,8 @@ export function PaymentActions({
   const [reason, setReason] = useState(restored?.reason ?? '')
   const [confirmed, setConfirmed] = useState(Boolean(restored))
   const [submitted, setSubmitted] = useState(Boolean(restored))
+  const [requestAbsent, setRequestAbsent] = useState(false)
+  const acting = useRef(false)
   const operation = useRef<Parameters<typeof refundTossPayment>[2] | null>(
     restored
       ? {
@@ -63,6 +67,7 @@ export function PaymentActions({
         if (controller.signal.aborted) return
         if (['completed', 'failed'].includes(result.status)) {
           saveOperation(storageKey, null)
+          operation.current = null
           setMessage(
             result.status === 'completed'
               ? '환불 관리 작업이 완료되었습니다.'
@@ -71,32 +76,44 @@ export function PaymentActions({
           onChanged()
         }
       })
-      .catch(() => {
-        if (!controller.signal.aborted)
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 404) {
+          setRequestAbsent(true)
+        } else if (!controller.signal.aborted) {
           setError('이전 환불 요청의 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하세요.')
+        }
       })
     return () => controller.abort()
   }, [restored, workspace, storageKey, onChanged, message])
   const live = payment.provider === 'toss_live'
   async function review() {
+    if (acting.current || pending || operation.current) return
+    acting.current = true
     setBusy(true)
     setError(null)
     setConfirmed(false)
     try {
-      setPreview(await previewTossRefund(workspace, payment.id))
+      const candidate = await previewTossRefund(workspace, payment.id)
+      if (candidate.payment_id !== payment.id) throw new Error('환불 미리보기 대상이 다릅니다.')
+      setPreview(candidate)
     } catch (cause) {
       setPreview(null)
       setError(cause instanceof ApiError ? cause.message : '환불 예상 내역을 불러오지 못했습니다.')
     } finally {
+      acting.current = false
       setBusy(false)
     }
   }
-  async function act() {
+  async function act(resend = false) {
+    if (acting.current) return
+    acting.current = true
     setBusy(true)
     setError(null)
+    let posted = false
     try {
       if (admin) {
         let request = operation.current
+        const existing = Boolean(request)
         if (!request) {
           if (
             pending ||
@@ -118,8 +135,26 @@ export function PaymentActions({
         saveOperation(storageKey, { ...request, payment_id: payment.id })
         operation.current = request
         setSubmitted(true)
-        const result = await refundTossPayment(workspace, payment.id, request)
-        if (['completed', 'failed'].includes(result.status)) saveOperation(storageKey, null)
+        setRequestAbsent(false)
+        const sendRefund = () => {
+          posted = true
+          return refundTossPayment(workspace, payment.id, request)
+        }
+        const result = existing
+          ? await getAdminBillingRequest(workspace, request.operation_id).catch(
+              (cause: unknown) => {
+                if (!(cause instanceof ApiError) || cause.status !== 404) throw cause
+                if (resend && requestAbsent) return sendRefund()
+                setRequestAbsent(true)
+                return null
+              },
+            )
+          : await sendRefund()
+        if (!result) return
+        if (['completed', 'failed'].includes(result.status)) {
+          saveOperation(storageKey, null)
+          operation.current = null
+        }
         setMessage(
           result.status === 'completed'
             ? '환불 관리 작업이 완료되었습니다.'
@@ -135,11 +170,12 @@ export function PaymentActions({
       }
     } catch (cause) {
       let confirmedAbsent = false
-      if (admin && cause instanceof ApiError && cause.status === 409 && operation.current) {
+      if (posted && cause instanceof ApiError && cause.status === 409 && operation.current) {
         try {
           const result = await getAdminBillingRequest(workspace, operation.current.operation_id)
           if (['completed', 'failed'].includes(result.status)) {
             saveOperation(storageKey, null)
+            operation.current = null
             setMessage(
               result.status === 'completed'
                 ? '환불 관리 작업이 완료되었습니다.'
@@ -153,7 +189,7 @@ export function PaymentActions({
         }
         onChanged()
       }
-      if (admin && cause instanceof ApiError && (cause.status === 422 || confirmedAbsent)) {
+      if (posted && cause instanceof ApiError && (cause.status === 422 || confirmedAbsent)) {
         saveOperation(storageKey, null)
         operation.current = null
         setSubmitted(false)
@@ -169,87 +205,110 @@ export function PaymentActions({
             : '결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하세요.',
       )
     } finally {
+      acting.current = false
       setBusy(false)
     }
   }
   if (!['toss_test', 'toss_live'].includes(payment.provider ?? '') || payment.status === 'failed')
     return null
   const locked = busy || submitted
+  const adminControls = admin && payment.status !== 'refunded' && (
+    <div className="space-y-3">
+      <p>
+        원 결제 {(preview?.original_amount ?? payment.amount).toLocaleString('ko-KR')}원 · 누적 환불{' '}
+        {(payment.refunded_amount ?? 0).toLocaleString('ko-KR')}원
+      </p>
+      {expanded && (
+        <p className="break-all text-sm text-muted-foreground">
+          결제 {payment.id} · {payment.plan_id}
+        </p>
+      )}
+      {preview && (
+        <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-2 break-words rounded-lg bg-muted p-3">
+          <dt>지급 크레딧</dt>
+          <dd>{formatCredits(preview.granted_credits)}크레딧</dd>
+          <dt>사용 크레딧</dt>
+          <dd>{formatCredits(preview.used_credits)}크레딧</dd>
+          {preview.allowed && (
+            <>
+              <dt>예상 환불 금액</dt>
+              <dd>{preview.amount.toLocaleString('ko-KR')}원</dd>
+              <dt>회수 크레딧</dt>
+              <dd>{formatCredits(preview.recovery_credits)}크레딧</dd>
+              <dt>다음 갱신</dt>
+              <dd>{preview.stop_renewal ? '중단' : '유지'}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      {preview && !preview.allowed && (
+        <p role="status">{preview.blocked_reason ?? '이 결제는 수동 검토가 필요합니다.'}</p>
+      )}
+      {submitted && !message && (
+        <>
+          <p role="status">이전 환불 요청의 결과 확인이 필요합니다.</p>
+          <Button className="min-h-11" disabled={busy} onClick={() => void act()}>
+            같은 환불 요청 결과 확인
+          </Button>
+          {requestAbsent && (
+            <Button className="min-h-11" disabled={busy} onClick={() => void act(true)}>
+              기존 환불 요청 다시 전송
+            </Button>
+          )}
+        </>
+      )}
+      {!submitted && !preview?.allowed && (
+        <Button className="min-h-11" disabled={busy || pending} onClick={() => void review()}>
+          환불 예상 내역 확인
+        </Button>
+      )}
+      {preview?.allowed && !submitted && (
+        <>
+          <label className="field max-w-xl">
+            처리 사유
+            <input
+              maxLength={200}
+              autoComplete="off"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              disabled={locked}
+            />
+          </label>
+          <label className="flex min-h-11 items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-1 shrink-0"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+              disabled={locked}
+            />
+            환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.
+          </label>
+          <Button
+            className="min-h-11"
+            disabled={busy || pending || !confirmed || !reason.trim()}
+            onClick={() => void act()}
+          >
+            {live ? '실결제 환불 실행' : '테스트 환불 실행'}
+          </Button>
+        </>
+      )}
+    </div>
+  )
   return (
-    <div className="mt-2 space-y-2">
+    <div className="mt-2 min-w-0 space-y-2">
       {admin ? (
-        payment.status !== 'refunded' && (
-          <details>
-            <summary className="cursor-pointer">
-              {live ? '실결제 환불 관리' : '테스트 환불'}
-            </summary>
-            <p>
-              원 결제 {payment.amount.toLocaleString('ko-KR')}원 · 누적 환불{' '}
-              {(payment.refunded_amount ?? 0).toLocaleString('ko-KR')}원
-            </p>
-            {preview && (
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
-                <dt>지급 크레딧</dt>
-                <dd>{formatCredits(preview.granted_credits)}크레딧</dd>
-                <dt>사용 크레딧</dt>
-                <dd>{formatCredits(preview.used_credits)}크레딧</dd>
-                {preview.allowed && (
-                  <>
-                    <dt>예상 환불 금액</dt>
-                    <dd>{preview.amount.toLocaleString('ko-KR')}원</dd>
-                    <dt>회수 크레딧</dt>
-                    <dd>{formatCredits(preview.recovery_credits)}크레딧</dd>
-                    <dt>다음 갱신</dt>
-                    <dd>{preview.stop_renewal ? '중단' : '유지'}</dd>
-                  </>
-                )}
-              </dl>
-            )}
-            {preview && !preview.allowed && (
-              <p role="status">{preview.blocked_reason ?? '이 결제는 수동 검토가 필요합니다.'}</p>
-            )}
-            {submitted && !message && (
-              <>
-                <p role="status">이전 환불 요청의 결과 확인이 필요합니다.</p>
-                <Button disabled={busy} onClick={() => void act()}>
-                  같은 환불 요청 결과 확인
-                </Button>
-              </>
-            )}
-            {!submitted && !preview?.allowed && (
-              <Button disabled={busy || pending} onClick={() => void review()}>
-                환불 예상 내역 확인
-              </Button>
-            )}
-            {preview?.allowed && !submitted && (
-              <>
-                <label className="block">
-                  처리 사유
-                  <input
-                    maxLength={200}
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    disabled={locked}
-                  />
-                </label>
-                <label className="block">
-                  <input
-                    type="checkbox"
-                    checked={confirmed}
-                    onChange={(e) => setConfirmed(e.target.checked)}
-                    disabled={locked}
-                  />
-                  환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.
-                </label>
-                <Button
-                  disabled={busy || pending || !confirmed || !reason.trim()}
-                  onClick={() => void act()}
-                >
-                  {live ? '실결제 환불 실행' : '테스트 환불 실행'}
-                </Button>
-              </>
-            )}
-          </details>
+        expanded ? (
+          adminControls
+        ) : (
+          adminControls && (
+            <details>
+              <summary className="cursor-pointer">
+                {live ? '실결제 환불 관리' : '테스트 환불'}
+              </summary>
+              {adminControls}
+            </details>
+          )
         )
       ) : receipt ? (
         <a href={receipt} target="_blank" rel="noopener noreferrer" className="underline">

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { ApiError } from '../../api/client'
@@ -10,6 +10,7 @@ import {
 import type { AnnouncementResponse } from '../../api/types'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
+import './adminSecondaryTabs.css'
 
 /** `AnnouncementCreateRequest.body`·`AnnouncementUpdateRequest.body`와 같은 상한. */
 const MAX_BODY_LENGTH = 500
@@ -27,11 +28,13 @@ function CreateAnnouncementForm({
   const [body, setBody] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const createLock = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const bodyId = useId()
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
+    if (createLock.current) return
     setError(null)
     if (body.trim() === '') {
       setError('공지 내용을 입력해 주세요.')
@@ -41,6 +44,7 @@ function CreateAnnouncementForm({
       setError('미리보기를 확인하고 게시 확인을 선택해 주세요.')
       return
     }
+    createLock.current = true
     setSubmitting(true)
     try {
       const created = await createAdminAnnouncement({ body })
@@ -50,13 +54,14 @@ function CreateAnnouncementForm({
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : CREATE_ERROR_MESSAGE)
     } finally {
+      createLock.current = false
       setSubmitting(false)
     }
   }
 
   return (
     <form
-      className="flex flex-col gap-3 rounded-[12px] border border-border bg-card p-4"
+      className="admin-secondary-card flex flex-col gap-3"
       aria-label="공지 만들기"
       onSubmit={(event) => void handleSubmit(event)}
     >
@@ -65,31 +70,36 @@ function CreateAnnouncementForm({
           {error}
         </p>
       )}
+      <h2 className="font-semibold">새 공지</h2>
       <div className="field">
         <label htmlFor={bodyId}>공지 내용</label>
         <textarea
           id={bodyId}
           className="review-textarea min-h-24"
           maxLength={MAX_BODY_LENGTH}
+          disabled={submitting}
           value={body}
           onChange={(event) => {
             setBody(event.target.value)
             setConfirmed(false)
           }}
         />
-        <p className="field-hint">{MAX_BODY_LENGTH}자 이내. 만들면 바로 활성으로 게시됩니다.</p>
+        <p className="field-hint">
+          {body.length}/{MAX_BODY_LENGTH}자 · 게시 즉시 모든 사용자가 볼 수 있습니다.
+        </p>
       </div>
       {body.trim() && <AnnouncementPreview body={body} />}
-      <label>
+      <label className="admin-secondary-check">
         <input
           type="checkbox"
+          disabled={submitting || body.trim() === ''}
           checked={confirmed}
           onChange={(e) => setConfirmed(e.target.checked)}
         />
         미리보기를 확인했으며 모든 사용자에게 즉시 게시합니다.
       </label>
       <Button type="submit" loading={submitting} className="self-start">
-        {submitting ? '만드는 중…' : '공지 만들기'}
+        {submitting ? '게시 중…' : '즉시 게시'}
       </Button>
     </form>
   )
@@ -107,6 +117,7 @@ function AnnouncementRow({
   const [confirmed, setConfirmed] = useState(false)
   const [draft, setDraft] = useState(announcement.body)
   const [toggling, setToggling] = useState(false)
+  const rowLock = useRef(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const bodyId = useId()
@@ -115,26 +126,31 @@ function AnnouncementRow({
   const previewId = useId()
 
   async function handleToggleActive(): Promise<void> {
+    if (rowLock.current || editing) return
     setError(null)
     if (!announcement.active && !confirmed) {
       setError('미리보기를 확인하고 게시 확인을 선택해 주세요.')
       return
     }
+    rowLock.current = true
     setToggling(true)
     try {
       const updated = await updateAdminAnnouncement(announcement.id, {
         active: !announcement.active,
       })
       onUpdated(updated)
+      setConfirmed(false)
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : UPDATE_ERROR_MESSAGE)
     } finally {
+      rowLock.current = false
       setToggling(false)
     }
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
+    if (rowLock.current) return
     setError(null)
     if (draft.trim() === '') {
       setError('공지 내용을 입력해 주세요.')
@@ -144,20 +160,23 @@ function AnnouncementRow({
       setError('미리보기를 확인하고 게시 확인을 선택해 주세요.')
       return
     }
+    rowLock.current = true
     setSaving(true)
     try {
       const updated = await updateAdminAnnouncement(announcement.id, { body: draft })
       onUpdated(updated)
       setEditing(false)
+      setConfirmed(false)
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : UPDATE_ERROR_MESSAGE)
     } finally {
+      rowLock.current = false
       setSaving(false)
     }
   }
 
   return (
-    <li className="flex flex-col gap-3 rounded-[12px] border border-border bg-card p-4">
+    <li className="admin-secondary-card flex flex-col gap-3">
       {error !== null && (
         <p className="form-error" role="alert">
           {error}
@@ -179,12 +198,13 @@ function AnnouncementRow({
             {new Date(announcement.updated_at).toLocaleString('ko-KR')}
           </p>
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
             loading={toggling}
+            disabled={editing}
             onClick={() => void handleToggleActive()}
           >
             {announcement.active ? '비활성으로 전환' : '활성으로 전환'}
@@ -194,6 +214,7 @@ function AnnouncementRow({
               type="button"
               variant="outline"
               size="sm"
+              disabled={toggling}
               onClick={() => {
                 setDraft(announcement.body)
                 setEditing(true)
@@ -206,16 +227,17 @@ function AnnouncementRow({
         </div>
       </div>
 
-      {(!announcement.active || editing) && (
+      {(editing ? announcement.active : !announcement.active) && (
         <>
           <AnnouncementPreview body={editing ? draft : announcement.body} />
-          <label>
+          <label className="admin-secondary-check">
             <input
               type="checkbox"
               checked={confirmed}
+              disabled={saving || toggling}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
-            미리보기를 확인했으며 게시에 동의합니다.
+            미리보기를 확인했으며 모든 사용자에게 즉시 게시합니다.
           </label>
         </>
       )}
@@ -233,6 +255,7 @@ function AnnouncementRow({
               className="review-textarea min-h-24"
               maxLength={MAX_BODY_LENGTH}
               value={draft}
+              disabled={saving}
               onChange={(event) => {
                 setDraft(event.target.value)
                 setConfirmed(false)
@@ -246,7 +269,10 @@ function AnnouncementRow({
             <Button
               type="button"
               variant="ghost"
-              onClick={() => setEditing(false)}
+              onClick={() => {
+                setEditing(false)
+                setConfirmed(false)
+              }}
               disabled={saving}
             >
               취소
@@ -261,6 +287,8 @@ function AnnouncementRow({
 /** 「공지」 탭 — 작성·활성 토글·본문 고치기 (어드민 최소, 계약 2.25.0). */
 export function AdminAnnouncementsTab() {
   const [items, setItems] = useState<AnnouncementResponse[]>([])
+  const [reload, setReload] = useState(0)
+  const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -268,35 +296,62 @@ export function AdminAnnouncementsTab() {
     const controller = new AbortController()
     listAdminAnnouncements(controller.signal)
       .then((response) => {
+        if (controller.signal.aborted) return
         setItems(response.items)
         setError(null)
       })
       .catch((caught: unknown) => {
-        if (caught instanceof DOMException && caught.name === 'AbortError') {
+        if (
+          controller.signal.aborted ||
+          (caught instanceof DOMException && caught.name === 'AbortError')
+        ) {
           return
         }
         setError(caught instanceof ApiError ? caught.message : LIST_ERROR_MESSAGE)
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
     return () => controller.abort()
-  }, [])
+  }, [reload])
 
   function handleCreated(created: AnnouncementResponse): void {
     setItems((current) => [created, ...current])
+    setMessage('모든 사용자에게 공지를 게시했습니다.')
   }
 
   function handleUpdated(updated: AnnouncementResponse): void {
     setItems((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+    setMessage('공지 변경을 저장했습니다.')
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="admin-secondary-tab flex flex-col gap-4">
       <CreateAnnouncementForm onCreated={handleCreated} />
+      {message && (
+        <p role="status" className="text-sm text-success">
+          {message}
+        </p>
+      )}
+      <h2 className="font-semibold">기존 공지</h2>
 
       {error !== null && (
         <p className="form-error" role="alert">
           {error}
         </p>
+      )}
+      {error !== null && (
+        <Button
+          variant="outline"
+          className="self-start"
+          onClick={() => {
+            setLoading(true)
+            setError(null)
+            setReload((n) => n + 1)
+          }}
+        >
+          목록 다시 조회
+        </Button>
       )}
 
       {loading && (
@@ -325,7 +380,7 @@ function AnnouncementPreview({ body }: { body: string }) {
     <section aria-label="공지 노출 미리보기" className="border-b border-border bg-accent/40 p-4">
       <p className="mb-2 text-sm">게시 후 노출 미리보기</p>
       <div className="flex items-start justify-between gap-3 rounded-[10px] border border-border bg-card px-4 py-3">
-        <p className="m-0 text-sm text-foreground">{body}</p>
+        <p className="m-0 whitespace-pre-wrap text-sm text-foreground">{body}</p>
         <span className="shrink-0 text-sm">닫기</span>
       </div>
     </section>

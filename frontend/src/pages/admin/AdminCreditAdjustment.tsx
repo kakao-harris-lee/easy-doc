@@ -41,6 +41,7 @@ export function AdminCreditAdjustment({
   const [message, setMessage] = useState<string | null>(null)
   const [preview, setPreview] = useState<AdminCreditAdjustmentRequest | null>(pending)
   const attempt = useRef<AdminCreditAdjustmentRequest | null>(pending)
+  const applying = useRef(false)
   const signed = (kind === 'withdraw' ? -1 : 1) * Number(amount)
   function resetPreview() {
     setPreview(null)
@@ -81,7 +82,8 @@ export function AdminCreditAdjustment({
     setPreview(request)
   }
   async function apply() {
-    if (!preview || busy) return
+    if (!preview || applying.current) return
+    applying.current = true
     setBusy(true)
     setError(null)
     try {
@@ -133,21 +135,23 @@ export function AdminCreditAdjustment({
         onChanged()
       }
     } finally {
+      applying.current = false
       setBusy(false)
     }
   }
   return (
     <form
       aria-label="크레딧 부여 및 조정"
+      autoComplete="off"
       onSubmit={prepare}
-      className="flex flex-col gap-3 rounded-xl border border-border p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4"
     >
       <h4 className="font-semibold">크레딧 지급·회수·복구</h4>
       <p className="text-sm text-muted-foreground">
         조정은 현재 시각에 기록됩니다. 현금 결제·환불과 별개이며 처리 중 확보한 크레딧은 회수할 수
         없습니다.
       </p>
-      <fieldset disabled={busy || uncertain} className="flex flex-wrap gap-3">
+      <fieldset disabled={busy || uncertain} className="grid min-w-0 gap-3 sm:grid-cols-2">
         <label className="field">
           조정 종류
           <select
@@ -176,7 +180,7 @@ export function AdminCreditAdjustment({
             }}
           />
         </label>
-        <label className="field">
+        <label className="field sm:col-span-2">
           메모 (필수)
           <input
             required
@@ -202,22 +206,38 @@ export function AdminCreditAdjustment({
       )}
       {message && <p role="status">{message}</p>}
       {preview ? (
-        <div className="space-y-2" aria-label="조정 미리보기">
-          <p>
-            보유 {formatCredits(preview.expected_balance)} →{' '}
-            {formatCredits(preview.expected_balance + preview.credits)} · 처리 중 확보{' '}
-            {formatCredits(preview.expected_reserved)} (유지) · 사용 가능{' '}
-            {formatCredits(preview.expected_balance - preview.expected_reserved)} →{' '}
-            {formatCredits(preview.expected_balance + preview.credits - preview.expected_reserved)}
-          </p>
-          <p>
+        <section className="space-y-3 rounded-lg bg-muted p-3" aria-label="조정 미리보기">
+          <h5 className="font-semibold">조정 전후</h5>
+          <dl className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <dt className="text-sm">보유 크레딧</dt>
+              <dd className="tabular-nums">
+                {formatCredits(preview.expected_balance)} →{' '}
+                {formatCredits(preview.expected_balance + preview.credits)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-sm">처리 중 확보</dt>
+              <dd className="tabular-nums">{formatCredits(preview.expected_reserved)} (유지)</dd>
+            </div>
+            <div>
+              <dt className="text-sm">사용 가능</dt>
+              <dd className="tabular-nums">
+                {formatCredits(preview.expected_balance - preview.expected_reserved)} →{' '}
+                {formatCredits(
+                  preview.expected_balance + preview.credits - preview.expected_reserved,
+                )}
+              </dd>
+            </div>
+          </dl>
+          <p className="break-words">
             변동 {preview.credits > 0 ? '+' : ''}
             {formatCredits(preview.credits)} · {preview.note}
           </p>
           <Button type="button" loading={busy} onClick={() => void apply()}>
             확인 후 크레딧 반영
           </Button>
-        </div>
+        </section>
       ) : (
         <Button type="submit" className="self-start">
           변경 내용 확인
