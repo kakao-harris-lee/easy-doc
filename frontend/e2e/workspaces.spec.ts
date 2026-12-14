@@ -77,23 +77,46 @@ test.describe('작업 공간', () => {
 
   test('E5 작업 공간을 만들면 새 공간이 선택된다', async ({ page }) => {
     const log = new NetworkLog(page, API_BASE_URL)
+    const initialListPromise = listResponse(page)
+    const initialSuggestionPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === ROUTES.documentList.method &&
+        response.url().startsWith(api(`${ROUTES.documentList.path}?`)) &&
+        new URL(response.url()).searchParams.has('workspace_id'),
+    )
+    const initialCreditsPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === ROUTES.readWorkspaceCredits.method &&
+        /\/workspaces\/[^/]+\/credits$/.test(new URL(response.url()).pathname),
+    )
     await signUpAndLand(page, newAccount())
     await expect(workspaceMenu(page).locator('[aria-pressed]')).toHaveCount(1)
 
+    const initialList = (await initialListPromise).json() as Promise<WorkspaceListBody>
+    const [initialBody, initialSuggestion, initialCredits] = await Promise.all([
+      initialList,
+      initialSuggestionPromise,
+      initialCreditsPromise,
+    ])
+    expect(initialBody.items).toHaveLength(1)
+    const initialWorkspaceId = initialBody.items[0]?.id
+    expect(new URL(initialSuggestion.url()).searchParams.get('workspace_id')).toBe(
+      initialWorkspaceId,
+    )
+    expect(new URL(initialCredits.url()).pathname).toBe(`/workspaces/${initialWorkspaceId}/credits`)
+
     const created = uniqueWorkspaceName()
     // 현재 작업 공간이 새 공간으로 바뀌면 「다음 할 일」 제안이 그 공간의 문서 목록을
-    // 다시 읽는다(DESIGN.md §7·§6.2). 이 화면의 **최초** 제안 조회는 위 `toHaveCount(1)`
-    // 시점에 이미 끝났으므로, 지금 거는 이 약속이 잡는 것은 그 재조회다 — 아래 순서
-    // 단언이 재조회 도착 전에 돌지 않게 한다.
+    // 다시 읽는다(DESIGN.md §7·§6.2). 위에서 최초 제안과 크레딧 응답을 확인한 뒤에
+    // 약속을 걸어 새 공간으로 바뀐 뒤의 재조회를 잡는다.
     const suggestionPromise = page.waitForResponse(
       (response) =>
         response.request().method() === ROUTES.documentList.method &&
         response.url().startsWith(api(`${ROUTES.documentList.path}?`)) &&
         new URL(response.url()).searchParams.has('workspace_id'),
     )
-    // 가용 크레딧 재조회(C2) — 위 제안 재조회와 같은 이유로 새 작업 공간으로 옮긴
-    // 뒤 다시 나간다. 이 화면의 **최초** 조회는 위 `toHaveCount(1)` 시점에 이미
-    // 끝났으므로, 여기서 잡는 것은 새 작업 공간에 대한 재조회다.
+    // 가용 크레딧 재조회(C2) — 새 공간 생성 뒤 크레딧을 다시 읽는다. 최초 조회는
+    // 위에서 응답과 기존 작업 공간 ID를 확인했으므로, 여기서는 생성 후 재조회만 잡는다.
     const creditsPromise = page.waitForResponse(
       (response) =>
         response.request().method() === ROUTES.readWorkspaceCredits.method &&
