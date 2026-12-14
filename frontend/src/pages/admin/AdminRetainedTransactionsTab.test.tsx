@@ -60,6 +60,7 @@ describe('AdminRetainedTransactionsTab', () => {
     const button = await screen.findByRole('button', { name: '상세 보기' })
     await user.click(button)
     await screen.findByRole('button', { name: '환불 판단 기록' })
+    expect(screen.getByRole('heading', { name: '보존 거래 상세' })).toHaveFocus()
     await user.click(button)
     expect(screen.getByRole('button', { name: '환불 판단 기록' })).toBeInTheDocument()
     expect(getAdminRetainedTransaction).toHaveBeenCalledTimes(1)
@@ -110,7 +111,9 @@ describe('AdminRetainedTransactionsTab', () => {
     expect(await screen.findByText(/환경 미상/)).toBeInTheDocument()
     expect(screen.getByText('증빙 확인 필요')).toBeInTheDocument()
     expect(screen.getByText(/발생 기록 없음/)).toBeInTheDocument()
-    expect(screen.getByText(/결제 식별자 미상/)).toBeInTheDocument()
+    expect(screen.queryByText('결제 식별자')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '상세 보기' }))
+    expect(await screen.findByText('식별자 미상')).toBeInTheDocument()
     expect(screen.queryByText(/1970/)).not.toBeInTheDocument()
     expect(listAdminRetainedTransactions).toHaveBeenCalledWith(
       { page: 0, size: 20, type: '', from: undefined, to: undefined },
@@ -210,4 +213,35 @@ describe('AdminRetainedTransactionsTab', () => {
       firstRequest?.operation_id,
     )
   })
+})
+
+it('판단 이력은 증빙과 별개로 표시하고 상세 닫기 후 이전 거래로 돌아간다', async () => {
+  vi.mocked(getAdminRetainedTransaction).mockResolvedValue({
+    ...detail,
+    decisions: [
+      {
+        operation_id: 'decision-id',
+        actor_user_id: null,
+        type: 'refund',
+        status: 'approved',
+        amount: 1200,
+        recovery_credits: 2,
+        stop_renewal: false,
+        reason: '자료 확인',
+        received_at: '2026-10-01T00:00:00Z',
+        created_at: '2026-10-01T01:00:00Z',
+        updated_at: '2026-10-01T01:00:00Z',
+      },
+    ],
+  })
+  const user = userEvent.setup()
+  render(<AdminRetainedTransactionsTab />)
+  const trigger = await screen.findByRole('button', { name: '상세 보기' })
+  await user.click(trigger)
+  await user.click(await screen.findByText('판단 기록 1건'))
+  expect(screen.getByText('환불 판단 · 승인')).toBeVisible()
+  expect(screen.getByText('판단 환불액 1,200원')).toBeVisible()
+  expect(postAdminRefundDecision).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: '닫기' }))
+  expect(trigger).toHaveFocus()
 })

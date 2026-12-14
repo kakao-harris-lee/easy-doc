@@ -83,9 +83,9 @@ describe('AdminInvoicesTab — 세금계산서 (어드민 최소, 계약 2.25.0)
 
     render(<AdminInvoicesTab />)
     await screen.findByText('쉬운글 주식회사')
-    await user.click(screen.getByRole('button', { name: '쉬운글 주식회사' }))
+    await user.click(screen.getByRole('button', { name: /쉬운글 주식회사, 공급 기간 2026-08-01/ }))
 
-    const form = screen.getByRole('form', {
+    const form = await screen.findByRole('form', {
       name: '쉬운글 주식회사 요청 처리 (2026-08-01~2026-08-31)',
     })
     await user.selectOptions(form.querySelector('select') as HTMLSelectElement, 'issued')
@@ -97,6 +97,8 @@ describe('AdminInvoicesTab — 세금계산서 (어드민 최소, 계약 2.25.0)
       note: null,
     })
     await waitFor(() => expect(vi.mocked(listAdminInvoiceRequests)).toHaveBeenCalledTimes(3))
+    expect(await screen.findByText('처리 결과 확인')).toBeInTheDocument()
+    expect(screen.queryByRole('form')).not.toBeInTheDocument()
   })
 
   it('메모를 채워 처리하면 그 메모를 그대로 보낸다', async () => {
@@ -120,7 +122,7 @@ describe('AdminInvoicesTab — 세금계산서 (어드민 최소, 계약 2.25.0)
 
     render(<AdminInvoicesTab />)
     await screen.findByText('쉬운글 주식회사')
-    await user.click(screen.getByRole('button', { name: '쉬운글 주식회사' }))
+    await user.click(screen.getByRole('button', { name: /쉬운글 주식회사, 공급 기간 2026-08-01/ }))
 
     const form = screen.getByRole('form', {
       name: '쉬운글 주식회사 요청 처리 (2026-08-01~2026-08-31)',
@@ -147,7 +149,7 @@ describe('AdminInvoicesTab — 세금계산서 (어드민 최소, 계약 2.25.0)
 
     render(<AdminInvoicesTab />)
     await screen.findByText('쉬운글 주식회사')
-    await user.click(screen.getByRole('button', { name: '쉬운글 주식회사' }))
+    await user.click(screen.getByRole('button', { name: /쉬운글 주식회사, 공급 기간 2026-08-01/ }))
 
     expect(
       screen.queryByRole('form', { name: '쉬운글 주식회사 요청 처리 (2026-08-01~2026-08-31)' }),
@@ -173,7 +175,7 @@ describe('AdminInvoicesTab — 세금계산서 (어드민 최소, 계약 2.25.0)
 
     render(<AdminInvoicesTab />)
     await screen.findByText('쉬운글 주식회사')
-    await user.click(screen.getByRole('button', { name: '쉬운글 주식회사' }))
+    await user.click(screen.getByRole('button', { name: /쉬운글 주식회사, 공급 기간 2026-08-01/ }))
     await user.click(screen.getByRole('button', { name: '발급 완료로 기록' }))
 
     expect(await screen.findByText('이미 처리된 요청입니다')).toBeInTheDocument()

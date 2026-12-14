@@ -61,6 +61,11 @@ vi.mock('../api/admin', () => ({
   postAdminComplaintDecision: vi.fn(),
 }))
 
+vi.mock('../pages/admin/AdminMetricsTab', () => ({
+  AdminMetricsCard: () => <section aria-label="월별 지표 카드" />,
+  AdminMetricsTab: () => <section aria-label="월별 지표 조회" />,
+}))
+
 vi.mock('../api/subscriptions', () => ({
   resumeTossBilling: vi.fn(),
   getSubscription: vi.fn(),
@@ -86,7 +91,7 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   window.history.replaceState({}, '', '/')
-  vi.mocked(listAdminOperations).mockResolvedValue({
+  vi.mocked(listAdminOperations).mockReset().mockResolvedValue({
     items: [],
     total: 0,
     page: 1,
@@ -249,6 +254,7 @@ describe('관리자 가드 (어드민 최소, 계약 2.25.0)', () => {
     expect(screen.getByText('관리자 권한이 필요합니다')).toBeInTheDocument()
     // API를 부르지 않았어야 한다 — 서버에 물어보기 전에 화면이 미리 걸러야 한다.
     expect(vi.mocked(listAdminWorkspaces)).not.toHaveBeenCalled()
+    expect(listAdminOperations).not.toHaveBeenCalled()
   })
 
   it('관리자면 /admin 화면을 보여준다', async () => {
@@ -262,22 +268,10 @@ describe('관리자 가드 (어드민 최소, 계약 2.25.0)', () => {
       identities: [],
       is_admin: true,
     })
-    vi.mocked(listAdminWorkspaces).mockResolvedValue({ items: [], page: 1, size: 20, total: 0 })
-    // 탭 넷이 전부 마운트된 채로 시작한다(`AdminPage`) — 나머지 세 탭의 조회도
-    // 마련해 둬야 한다.
-    vi.mocked(listAdminInvoiceRequests).mockResolvedValue({
-      items: [],
-      page: 1,
-      size: 20,
-      total: 0,
-    })
-    vi.mocked(readAdminErrors).mockResolvedValue({ counts: [], recent: [], provider_failures: [] })
-    vi.mocked(listAdminAnnouncements).mockResolvedValue({ items: [] })
-
     renderAt('/admin')
 
-    expect(
-      await screen.findByRole('heading', { name: '처리할 일을 확인하고 고객을 관리합니다' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '관리 개요' })).toBeInTheDocument()
+    expect(listAdminOperations).toHaveBeenCalled()
+    expect(listAdminWorkspaces).not.toHaveBeenCalled()
   })
 })

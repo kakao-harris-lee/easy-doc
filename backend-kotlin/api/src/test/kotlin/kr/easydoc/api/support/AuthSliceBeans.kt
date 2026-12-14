@@ -145,6 +145,10 @@ class AuthSliceBeans {
         org.mockito.Mockito.mock(kr.easydoc.application.admin.AdminMonthlyReportService::class.java)
 
     @Bean
+    fun adminMetricsService(): kr.easydoc.application.admin.AdminMetricsService =
+        org.mockito.Mockito.mock(kr.easydoc.application.admin.AdminMetricsService::class.java)
+
+    @Bean
     fun guideWorkflowQuery(
         analyses: kr.easydoc.application.actionguide.ActionGuideAnalysisService,
         jobs: kr.easydoc.application.actionguide.ActionGuideJobService,

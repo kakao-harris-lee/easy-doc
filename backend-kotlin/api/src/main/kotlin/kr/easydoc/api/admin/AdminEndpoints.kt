@@ -14,6 +14,7 @@ object AdminEndpoints {
             "/admin/retained-transactions/{id}/refund-decision",
             "/admin/retained-transactions/{id}/complaint-decision",
             "/admin/operations",
+            "/admin/metrics",
             "/admin/notifications",
             "/admin/notifications/{id}/resolve",
             "/admin/notifications/{id}/retry",

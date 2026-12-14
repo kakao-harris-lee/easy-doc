@@ -1,4 +1,5 @@
 import { requestJson } from './client'
+import type { AdminMetrics } from './adminMonthlyTypes'
 import type {
   AdminComplaintDecisionRequest,
   AdminCreditAdjustmentRequest,
@@ -18,6 +19,8 @@ import type {
   InvoiceRequestStatus,
   WorkspaceCreditsResponse,
 } from './types'
+
+export type { AdminMetricMonth, AdminMetrics, AdminWorkspaceMetric } from './adminMonthlyTypes'
 
 export type {
   AdminComplaintDecisionRequest,
@@ -265,11 +268,28 @@ function adminQuery(params: Record<string, string | number | undefined>): string
   return query.size ? `?${query}` : ''
 }
 
+export function readAdminMetrics(
+  {
+    month,
+    workspace_id,
+    page,
+    size,
+  }: { month: string; workspace_id?: string; page?: number; size?: number },
+  signal?: AbortSignal,
+): Promise<AdminMetrics> {
+  const query = new URLSearchParams({ month })
+  if (workspace_id !== undefined) query.set('workspace_id', workspace_id)
+  if (page !== undefined) query.set('page', String(page))
+  if (size !== undefined) query.set('size', String(size))
+  return requestJson<AdminMetrics>(`/admin/metrics?${query}`, { signal })
+}
+
 export function listAdminOperations(
   params: {
     kind?: string
     state?: string
     environment?: string
+    severity?: number
     page?: number
     size?: number
   } = {},

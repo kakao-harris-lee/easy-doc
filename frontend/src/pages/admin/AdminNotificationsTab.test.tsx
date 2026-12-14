@@ -254,3 +254,34 @@ it('confirmed 404 clears the request and disables actions for the missing target
   expect(screen.getByRole('button', { name: '미전달 확인 기록' })).toBeDisabled()
   expect(screen.getByRole('button', { name: '전달 확인 기록' })).toBeDisabled()
 })
+
+it('재발송은 현재 수신처 확인 후 같은 메일에 예약한다', async () => {
+  vi.mocked(listAdminNotifications).mockResolvedValue({
+    items: [
+      {
+        ...item,
+        recipient_email: 'reader@example.test',
+        resolution: 'not_delivered',
+        revision: 3,
+        retry_allowed: true,
+        resolve_allowed: false,
+      },
+    ],
+    total: 1,
+    page: 1,
+    size: 20,
+  })
+  vi.mocked(retryAdminNotification).mockResolvedValue(item)
+  const user = userEvent.setup()
+  render(<AdminNotificationsTab />)
+  await user.type(await screen.findByLabelText('확인 사유'), '재발송 승인')
+  const retry = screen.getByRole('button', { name: '재발송 예약' })
+  expect(retry).toBeDisabled()
+  await user.click(screen.getByRole('checkbox', { name: /표시된 현재 수신처/ }))
+  await user.click(retry)
+  expect(retryAdminNotification).toHaveBeenCalledWith(42, {
+    operation_id: expect.any(String),
+    expected_revision: 3,
+    reason: '재발송 승인',
+  })
+})

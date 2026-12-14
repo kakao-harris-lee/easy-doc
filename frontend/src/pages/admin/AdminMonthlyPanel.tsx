@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   listAdminCreditTransactions,
   listAdminPayments,
@@ -21,6 +22,9 @@ import { SERVICE_START_MONTH } from './adminMonths'
 import { useAdminQuery, adminPageNumber } from './useAdminQuery'
 import { AdminBillingPanel } from './AdminBillingPanel'
 import { AdminCreditAdjustment } from './AdminCreditAdjustment'
+import { billingEnvironment, type BillingFocus } from './adminBillingFocusData'
+import type { AdminBillingView } from '../../api/adminBillingTypes'
+import './adminWorkspace.css'
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`
 const date = (value: string | null, timezone: string) =>
@@ -90,12 +94,18 @@ export function AdminMonthlyPanel({
   onChanged,
   onMonthChange,
   refreshToken = 0,
+  monthControls,
+  subscriptionPanel,
+  operation,
 }: {
   refreshToken?: number
   workspaceId: string
   month: string
   onChanged: () => void
   onMonthChange: (month: string) => void
+  monthControls?: ReactNode
+  subscriptionPanel?: ReactNode
+  operation?: BillingFocus
 }) {
   const [billingPending, setBillingPending] = useState(true)
   const [billingError, setBillingError] = useState(false)
@@ -106,6 +116,32 @@ export function AdminMonthlyPanel({
   const [error, setError] = useState<string | null>(null)
   const [creditError, setCreditError] = useState<string | null>(null)
   const [paymentError, setPaymentError] = useState<string | null>(null)
+  const [observedBilling, setObservedBilling] = useState<{
+    view: AdminBillingView
+    token: string | number
+  } | null>(null)
+  const onBillingLoaded = useCallback((view: AdminBillingView, token: string | number) => {
+    setObservedBilling({ view, token })
+  }, [])
+  const [refundSelection, setRefundSelection] = useState<{
+    payment: { month: string; page: number; id: string }
+    failed: boolean
+  } | null>(null)
+  const selectedPayment = refundSelection?.payment
+  const onRefundFailureChange = useCallback(
+    (failed: boolean) => {
+      setRefundSelection((current) =>
+        current && current.payment === selectedPayment && current.failed !== failed
+          ? { ...current, failed }
+          : current,
+      )
+    },
+    [selectedPayment],
+  )
+  const actionId = useId()
+  const actionTitle = useRef<HTMLHeadingElement>(null)
+  const shouldFocusPayment = useRef(false)
+  const paymentTriggers = useRef(new Map<string, HTMLButtonElement>())
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [query, updateQuery] = useAdminQuery()
   const creditPage = adminPageNumber(query.get('credit_page'))
@@ -125,6 +161,12 @@ export function AdminMonthlyPanel({
   } | null>(null)
   const creditKey = `${workspaceId}|${month}|${creditPage}|${kind}|${reload}`
   const paymentKey = `${workspaceId}|${month}|${paymentPage}|${reload}`
+  useEffect(() => {
+    if (selectedPayment && shouldFocusPayment.current && actionTitle.current) {
+      actionTitle.current.focus()
+      shouldFocusPayment.current = false
+    }
+  }, [selectedPayment])
   useEffect(() => {
     const controller = new AbortController()
     getSubscription(workspaceId, controller.signal, true)
@@ -212,21 +254,52 @@ export function AdminMonthlyPanel({
       })
     return () => controller.abort()
   }, [workspaceId, month, paymentPage, paymentKey])
-  function changed() {
+  const changed = useCallback(() => {
     setReload((value) => value + 1)
     onChanged()
-  }
+  }, [onChanged])
+  const paymentData = payments?.key === paymentKey ? payments.data : null
+  const refundPayment =
+    selectedPayment?.month === month && selectedPayment.page === paymentPage
+      ? paymentData?.items.find(
+          (item) =>
+            item.id === selectedPayment.id && ['paid', 'partially_refunded'].includes(item.status),
+        )
+      : undefined
+  const activeBilling = observedBilling?.token === reload ? observedBilling.view : null
+  const linkedRefund =
+    refundPayment &&
+    activeBilling?.operations.find(
+      (request) => request.payment_id === refundPayment.payment_id && request.status === 'pending',
+    )
+  const isTargetedRefund =
+    linkedRefund && operation?.kind === 'refund' && operation.id === linkedRefund.operation_id
+  const billing = (
+    <AdminBillingPanel
+      key="billing"
+      workspaceId={workspaceId}
+      onChanged={changed}
+      refreshToken={reload}
+      operation={operation}
+      onLoaded={onBillingLoaded}
+      openedRefundPaymentId={
+        refundPayment && !isTargetedRefund ? refundPayment.payment_id : undefined
+      }
+    />
+  )
   if (!summary || summary.month !== month)
     return (
-      <div>
-        <AdminBillingPanel workspaceId={workspaceId} onChanged={changed} refreshToken={reload} />
+      <div className="space-y-5">
+        {operation && billing}
+        {subscriptionPanel}
+        {!operation && billing}
+        {monthControls}
         <Button onClick={changed}>결산 다시 조회</Button>
         {error ? <p role="alert">{error}</p> : <p role="status">월별 결산을 불러오는 중입니다…</p>}
       </div>
     )
   const { current, credits: c, usage, payments: p, completeness } = summary
   const creditData = credits?.key === creditKey ? credits.data : null
-  const paymentData = payments?.key === paymentKey ? payments.data : null
   const rows: Array<[string, number]> = [
     ['월초 보유', c.opening],
     ['지급', c.granted],
@@ -238,10 +311,10 @@ export function AdminMonthlyPanel({
   ]
   return (
     <div className="space-y-5">
-      <AdminBillingPanel workspaceId={workspaceId} onChanged={changed} refreshToken={reload} />
+      {operation && billing}
       {error && <p role="alert">{error}</p>}
-      <section aria-label="현재 크레딧" className="rounded-xl border border-border p-4">
-        <h4 className="font-semibold">현재 크레딧</h4>
+      <section aria-label="현재 크레딧" className="rounded-xl border border-border bg-card p-4">
+        <h4 className="font-semibold">현재 구독 및 크레딧</h4>
         <p className="text-sm text-muted-foreground">
           {date(current.as_of, summary.timezone)} 기준 · {summary.timezone} · 조회 월과 별개인 현재
           상태
@@ -260,17 +333,9 @@ export function AdminMonthlyPanel({
             <dd className="text-xl">{formatCredits(current.reserved)}</dd>
           </div>
         </dl>
-        <p className="text-sm">
-          사용 가능 = 보유 − 처리 중 확보. 작업 시작 시 임시 확보하고, 성공하면 사용을 확정하며
-          실패하면 확보를 해제합니다.
+        <p className="text-sm text-muted-foreground">
+          진행 중인 작업이 확보한 크레딧은 사용 가능 크레딧과 별도로 표시됩니다.
         </p>
-        <details className="mt-2 text-sm">
-          <summary>확보 크레딧 계산 예시</summary>
-          <p>
-            보유 100에서 10 확보: 보유 100 · 확보 10 · 사용 가능 90. 성공: 보유 90 · 확보 0 · 사용
-            가능 90. 실패: 보유 100 · 확보 0 · 사용 가능 100.
-          </p>
-        </details>
         <p className="mt-3 text-sm">
           구독 상태{' '}
           {current.subscription_status
@@ -295,6 +360,8 @@ export function AdminMonthlyPanel({
           )}
         </p>
       </section>
+      {subscriptionPanel}
+      {!operation && billing}
       <AdminCreditAdjustment
         workspaceId={workspaceId}
         balance={current.balance}
@@ -302,6 +369,7 @@ export function AdminMonthlyPanel({
         revision={current.revision}
         onChanged={changed}
       />
+      {monthControls}
       <section aria-label="선택 월 크레딧 결산">
         <h4 className="font-semibold">{month} 크레딧 결산</h4>
         <p className="text-sm text-muted-foreground">
@@ -348,7 +416,7 @@ export function AdminMonthlyPanel({
           </div>
         )}
       </section>
-      <section aria-label="월별 크레딧 거래">
+      <section aria-label="월별 크레딧 거래" className="min-w-0">
         <h4 className="font-semibold">크레딧 거래 내역</h4>
         <label className="field">
           거래 종류
@@ -375,10 +443,10 @@ export function AdminMonthlyPanel({
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="usage-table">
+              <table role="table" className="usage-table admin-transaction-table">
                 <caption>{month} 전체 거래에서 종류별 조회</caption>
                 <thead>
-                  <tr>
+                  <tr role="row">
                     {[
                       '일시',
                       '종류',
@@ -388,7 +456,7 @@ export function AdminMonthlyPanel({
                       '처리자',
                       '연결 결제',
                     ].map((label) => (
-                      <th key={label} scope="col">
+                      <th key={label} scope="col" role="columnheader">
                         {label}
                       </th>
                     ))}
@@ -396,17 +464,21 @@ export function AdminMonthlyPanel({
                 </thead>
                 <tbody>
                   {creditData.items.length === 0 && (
-                    <tr>
+                    <tr role="row">
                       <td colSpan={7}>거래가 없습니다.</td>
                     </tr>
                   )}
                   {creditData.items.map((item) => (
-                    <tr key={item.id}>
-                      <td>{date(item.created_at, summary.timezone)}</td>
-                      <td>{kindLabels[item.kind] ?? item.kind}</td>
-                      <td>{formatCredits(item.balance_delta)}</td>
-                      <td>{formatCredits(item.reserved_delta)}</td>
-                      <td>
+                    <tr key={item.id} role="row">
+                      <td data-label="일시">{date(item.created_at, summary.timezone)}</td>
+                      <td data-label="종류">{kindLabels[item.kind] ?? item.kind}</td>
+                      <td data-label="보유 증감" className="tabular-nums">
+                        {formatCredits(item.balance_delta)}
+                      </td>
+                      <td data-label="확보 증감" className="tabular-nums">
+                        {formatCredits(item.reserved_delta)}
+                      </td>
+                      <td data-label="사유·메모">
                         {reasonLabels[item.reason] ?? item.reason}
                         <br />
                         {item.note}
@@ -441,8 +513,8 @@ export function AdminMonthlyPanel({
                           </details>
                         )}
                       </td>
-                      <td>{item.actor_user_id ?? '시스템'}</td>
-                      <td>{item.payment_id ?? '연결 없음'}</td>
+                      <td data-label="처리자">{item.actor_user_id ?? '시스템'}</td>
+                      <td data-label="연결 결제">{item.payment_id ?? '연결 없음'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -457,7 +529,10 @@ export function AdminMonthlyPanel({
           </>
         )}
       </section>
-      <section aria-label="결제·환불 내역">
+      <section
+        aria-label="결제·환불 내역"
+        className="min-w-0 space-y-2 rounded-xl border border-border bg-card p-4"
+      >
         <h4 className="font-semibold">{month} 결제·환불 내역</h4>
         {billingError && (
           <p role="alert">
@@ -492,10 +567,10 @@ export function AdminMonthlyPanel({
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="usage-table">
-                <caption>선택 월 확정 내역 및 발생 월 미상 과거 내역</caption>
+              <table role="table" className="usage-table admin-transaction-table">
+                <caption>선택 월 거래 및 발생 월 미상 과거 내역</caption>
                 <thead>
-                  <tr>
+                  <tr role="row">
                     {[
                       '발생일 / 원 주문일',
                       '구분',
@@ -504,7 +579,7 @@ export function AdminMonthlyPanel({
                       '식별자·크레딧 연결',
                       '관리',
                     ].map((label) => (
-                      <th key={label} scope="col">
+                      <th key={label} scope="col" role="columnheader">
                         {label}
                       </th>
                     ))}
@@ -512,19 +587,20 @@ export function AdminMonthlyPanel({
                 </thead>
                 <tbody>
                   {paymentData.items.length === 0 && (
-                    <tr>
+                    <tr role="row">
                       <td colSpan={6}>내역이 없습니다.</td>
                     </tr>
                   )}
                   {paymentData.items.map((item) => (
-                    <tr key={item.id}>
-                      <td>
+                    <tr key={item.id} role="row">
+                      <td data-label="발생일 / 원 주문일">
                         {date(item.occurred_at, summary.timezone)}
                         <br />
                         <small>주문 {date(item.original_created_at, summary.timezone)}</small>
                       </td>
-                      <td>
-                        {item.is_test ? '테스트 ' : '실제 '}
+                      <td data-label="환경 · 구분">
+                        <span className="font-semibold">{billingEnvironment(item.provider)}</span>
+                        {' · '}
                         {item.kind === 'refund'
                           ? '환불'
                           : item.kind === 'refund_attempt'
@@ -533,11 +609,13 @@ export function AdminMonthlyPanel({
                               ? '결제 시도'
                               : '결제'}
                       </td>
-                      <td>{won(item.amount_krw)}</td>
-                      <td>
+                      <td data-label="금액" className="tabular-nums">
+                        {won(item.amount_krw)}
+                      </td>
+                      <td data-label="현재 결제 상태 · 플랜">
                         {statusLabels[item.status] ?? item.status} · {item.plan_id}
                       </td>
-                      <td>
+                      <td data-label="식별자 · 크레딧 연결" className="break-all">
                         결제 {item.payment_id}
                         <br />
                         거래 {item.id}
@@ -548,27 +626,30 @@ export function AdminMonthlyPanel({
                           <>크레딧 {item.credit_transaction_id ?? '연결 없음'}</>
                         )}
                       </td>
-                      <td>
+                      <td data-label="관리">
                         {item.kind === 'payment' &&
+                          ['toss_test', 'toss_live'].includes(item.provider) &&
                           ['paid', 'partially_refunded'].includes(item.status) && (
-                            <PaymentActions
-                              key={`${item.payment_id}:${item.refunded_amount_krw}`}
-                              workspace={workspaceId}
-                              admin
-                              pending={billingPending}
-                              payment={{
-                                id: item.payment_id,
-                                plan_id: item.plan_id,
-                                amount: item.original_amount_krw,
-                                refunded_amount: item.refunded_amount_krw,
-                                created_at: item.original_created_at,
-                                status:
-                                  item.status as SubscriptionOverview['payments'][number]['status'],
-                                provider:
-                                  item.provider as SubscriptionOverview['payments'][number]['provider'],
+                            <Button
+                              ref={(button) => {
+                                if (button) paymentTriggers.current.set(item.id, button)
+                                else paymentTriggers.current.delete(item.id)
                               }}
-                              onChanged={changed}
-                            />
+                              variant="outline"
+                              className="min-h-11"
+                              aria-expanded={refundPayment?.id === item.id}
+                              aria-controls={refundPayment?.id === item.id ? actionId : undefined}
+                              aria-label={`${item.payment_id} 환불 관리`}
+                              onClick={() => {
+                                shouldFocusPayment.current = true
+                                setRefundSelection({
+                                  payment: { month, page: paymentPage, id: item.id },
+                                  failed: false,
+                                })
+                              }}
+                            >
+                              환불 관리
+                            </Button>
                           )}
                       </td>
                     </tr>
@@ -583,6 +664,64 @@ export function AdminMonthlyPanel({
               onChange={setPaymentPage}
             />
           </>
+        )}
+        {refundPayment && (
+          <section
+            id={actionId}
+            aria-labelledby={`${actionId}-title`}
+            className="admin-refund-panel space-y-3 rounded-xl border border-border bg-card p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h5
+                ref={actionTitle}
+                tabIndex={-1}
+                id={`${actionId}-title`}
+                className="font-semibold"
+              >
+                {billingEnvironment(refundPayment.provider)} 카드 환불 미리보기
+              </h5>
+              <Button
+                variant="outline"
+                className="min-h-11"
+                onClick={() => {
+                  setRefundSelection(null)
+                  paymentTriggers.current.get(refundPayment.id)?.focus()
+                }}
+              >
+                닫기
+              </Button>
+            </div>
+            {(billingPending || !activeBilling || linkedRefund) && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {linkedRefund
+                  ? '이 결제의 환불 요청이 미확정입니다. 결제 운영 관리에서 이전 결과를 확인하세요.'
+                  : '결제 또는 운영 상태를 확인한 뒤 환불을 검토할 수 있습니다.'}
+              </p>
+            )}
+            {!isTargetedRefund && (
+              <PaymentActions
+                key={`${refundPayment.payment_id}:${refundPayment.refunded_amount_krw}`}
+                workspace={workspaceId}
+                admin
+                expanded
+                pending={billingPending || !activeBilling || Boolean(linkedRefund)}
+                payment={{
+                  id: refundPayment.payment_id,
+                  plan_id: refundPayment.plan_id,
+                  amount: refundPayment.original_amount_krw,
+                  refunded_amount: refundPayment.refunded_amount_krw,
+                  created_at: refundPayment.original_created_at,
+                  status:
+                    refundPayment.status as SubscriptionOverview['payments'][number]['status'],
+                  provider:
+                    refundPayment.provider as SubscriptionOverview['payments'][number]['provider'],
+                }}
+                onChanged={changed}
+                refundFailed={refundSelection?.failed}
+                onRefundFailureChange={onRefundFailureChange}
+              />
+            )}
+          </section>
         )}
       </section>
       <details>

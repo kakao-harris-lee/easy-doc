@@ -1,9 +1,12 @@
 package kr.easydoc.api
 
 import kr.easydoc.api.support.ContractSpec
+import kr.easydoc.application.admin.AdminMetricsRepository
+import kr.easydoc.application.admin.AdminMetricsService
 import kr.easydoc.infrastructure.PostgresTestSupport
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -13,6 +16,8 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Clock
+import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.UUID
@@ -24,6 +29,10 @@ import java.util.UUID
 class AdminMonthlyReachTest {
     @LocalServerPort
     private var port: Int = 0
+
+    @Autowired
+    private lateinit var metricsRepository: AdminMetricsRepository
+
     private val json = ObjectMapper()
 
     @Suppress("LongMethod")
@@ -143,6 +152,156 @@ class AdminMonthlyReachTest {
         assertThat(billing.statusCode()).describedAs(billing.body()).isEqualTo(200)
         assertThat(body(billing).keys.map { it.toString() }).contains("revision", "allowed_actions", "audit")
         assertThat(billing.body()).doesNotContain("payload_encrypted", "billing_key", "provider_response")
+    }
+
+    @Test
+    fun `admin metrics enforce permissions and validate monthly period and pagination`() {
+        val admin = account(true)
+        val owner = account(false)
+        val path = "/admin/metrics?month=2024-01"
+
+        assertThat(get(null, path).statusCode()).isEqualTo(401)
+        assertThat(get(owner, path).statusCode()).isEqualTo(403)
+        assertThat(get(admin, "/admin/metrics").statusCode()).isEqualTo(422)
+        assertThat(get(admin, "/admin/metrics?month=0001-02").statusCode()).isEqualTo(422)
+        assertThat(get(admin, "/admin/metrics?month=9999-12").statusCode()).isEqualTo(422)
+        assertThat(get(admin, "$path&page=0").statusCode()).isEqualTo(422)
+        assertThat(get(admin, "$path&size=101").statusCode()).isEqualTo(422)
+        listOf("", "%20", "1-1-1-1-1", "invalid").forEach { invalid ->
+            val response = get(admin, "$path&workspace_id=$invalid")
+            assertThat(response.statusCode()).isEqualTo(422)
+            val error = (body(response)["detail"] as List<*>).single() as Map<*, *>
+            assertThat(error["loc"]).isEqualTo(listOf("query", "workspace_id"))
+        }
+        assertThat(get(admin, "$path&workspace_id=${UUID.randomUUID()}").statusCode()).isEqualTo(404)
+        assertThat(get(admin, "/admin/operations?severity=3").statusCode()).isEqualTo(422)
+
+        val response = get(admin, "$path&page=100000&size=1")
+        assertThat(response.statusCode()).describedAs(response.body()).isEqualTo(200)
+        assertThat(response.headers().firstValue("Cache-Control").orElse("")).contains("no-store")
+        val payload = body(response)
+        assertThat(payload.keys.map { it.toString() })
+            .containsExactlyInAnyOrderElementsOf(ContractSpec.schemaRequired("AdminMetricsResponse"))
+        assertThat(payload["timezone"]).isEqualTo("Asia/Seoul")
+        assertThat(payload["workspace_id"]).isNull()
+        assertThat(payload["items"] as List<*>).isEmpty()
+        assertThat((payload["total"] as Number).toLong()).isPositive()
+    }
+
+    @Test
+    fun `admin metrics count confirmed month events and distinct documents without multiplying ledger rows`() {
+        val admin = account(true)
+        val owner = account(false)
+        val workspace =
+            ((body(get(owner, "/workspaces"))["items"] as List<*>).single() as Map<*, *>)["id"].toString()
+        addMetricsFixture(workspace)
+        val path = "/admin/metrics?month=2024-01"
+        val response = get(admin, "$path&workspace_id=$workspace&size=1")
+        assertThat(response.statusCode()).describedAs(response.body()).isEqualTo(200)
+        val metrics = body(response)
+        assertThat(metrics["workspace_id"]).isEqualTo(workspace)
+        assertThat((metrics["total"] as Number).toLong()).isEqualTo(1)
+        assertThat(metrics["unknown_date_paid_krw"]).isEqualTo(290000)
+        assertThat(metrics["unknown_date_refund_krw"]).isEqualTo(0)
+        assertThat(metrics["test_unknown_date_paid_krw"]).isEqualTo(0)
+        assertThat(metrics["test_unknown_date_refund_krw"]).isEqualTo(0)
+        assertThat(metrics["unknown_environment_unknown_date_paid_krw"]).isEqualTo(70)
+        assertThat(metrics["unknown_environment_unknown_date_refund_krw"]).isEqualTo(0)
+        val months = (metrics["months"] as List<*>).map { it as Map<*, *> }
+        assertThat(months.map { it["month"] }).containsExactly("2024-01", "2023-12", "2023-11")
+        val january = months.first()
+        assertThat(january.keys.map { it.toString() })
+            .containsExactlyInAnyOrderElementsOf(ContractSpec.schemaRequired("AdminMetricMonth"))
+        assertThat(january["paid_krw"]).isEqualTo(0)
+        assertThat(january["refunded_krw"]).isEqualTo(99000)
+        assertThat(january["test_paid_krw"]).isEqualTo(190000)
+        assertThat(january["test_refunded_krw"]).isEqualTo(1000)
+        assertThat(january["unknown_environment_paid_krw"]).isEqualTo(80)
+        assertThat(january["unknown_environment_refunded_krw"]).isEqualTo(90)
+        assertThat(january["consumed"].toString().toBigDecimal()).isEqualByComparingTo("2.5")
+        assertThat(january["documents"]).isEqualTo(1)
+        assertThat(january["known_cost_usd"]).isInstanceOf(String::class.java)
+        assertThat(january["known_cost_usd"].toString().toBigDecimal()).isEqualByComparingTo("0.01")
+        assertThat(january["unknown_cost_calls"]).isEqualTo(1)
+        assertThat(months[1]["paid_krw"]).isEqualTo(99000)
+        assertThat(months[2]["known_cost_usd"]).isNull()
+        val item = (metrics["items"] as List<*>).single() as Map<*, *>
+        assertThat(item.keys.map { it.toString() })
+            .containsExactlyInAnyOrderElementsOf(ContractSpec.schemaRequired("AdminWorkspaceMetric"))
+        assertThat(item["workspace_id"]).isEqualTo(workspace)
+        assertThat(item["documents"]).isEqualTo(january["documents"])
+        val allJanuary = (body(get(admin, path))["months"] as List<*>).first() as Map<*, *>
+        assertThat(allJanuary["consumed"].toString().toBigDecimal()).isEqualByComparingTo("5.5")
+    }
+
+    @Test
+    fun `metrics cutoff excludes future events from both monthly totals and workspace rows`() {
+        val owner = account(false)
+        val workspace =
+            ((body(get(owner, "/workspaces"))["items"] as List<*>).single() as Map<*, *>)["id"].toString()
+        val zone = ZoneId.of("Asia/Seoul")
+        val asOf = Instant.parse("2022-02-01T15:00:00Z")
+        val future = asOf.plusSeconds(1)
+        database.execute(
+            """
+            INSERT INTO subscription_payment_events(payment_id,workspace_id,kind,amount_krw,is_test,occurred_at,operation_key)
+            VALUES(gen_random_uuid(),'$workspace','refund',90000,false,'$future',gen_random_uuid()::text);
+            INSERT INTO credit_transactions(id,workspace_id,owner_user_id,kind,reason,balance_delta,reserved_delta,created_at)
+            SELECT gen_random_uuid(),id,user_id,'consume','manual',-50,0,'$future' FROM workspaces WHERE id='$workspace';
+            INSERT INTO llm_calls(id,workspace_id,user_id,document_id,purpose,provider,model,input_tokens,
+                output_tokens,char_count,document_char_count,estimated_cost_usd,outcome,called_at)
+            SELECT gen_random_uuid(),id,user_id,gen_random_uuid(),'convert','fake','test',10,5,10,10,1,'completed','$future'
+            FROM workspaces WHERE id='$workspace';
+            """.trimIndent(),
+        )
+        val service = AdminMetricsService(metricsRepository, zone, Clock.fixed(asOf, zone))
+        val metrics = service.report("2022-02", UUID.fromString(workspace), 1, 20)
+        val selected = metrics.snapshot.months.first()
+        val item = metrics.snapshot.items.single()
+        assertThat(metrics.asOf).isEqualTo(asOf)
+        assertThat(selected.amounts.unknownEnvironmentRefundedKrw).isZero()
+        assertThat(selected.usage.consumed).isZero()
+        assertThat(selected.usage.documents).isZero()
+        assertThat(selected.usage.knownCostUsd).isNull()
+        assertThat(item.usage).isEqualTo(selected.usage)
+    }
+
+    private fun addMetricsFixture(workspace: String) {
+        val document = UUID.randomUUID()
+        database.execute(
+            """
+            INSERT INTO subscription_payments(workspace_id,id,plan_id,amount,status,provider,created_at,simulated_failure)
+            VALUES ('$workspace','00000000-0000-0000-0000-000000000001','start',99000,'failed','toss_live',now(),false),
+                   ('$workspace','00000000-0000-0000-0000-000000000002','basic',190000,'failed','toss_test',now(),false),
+                   ('$workspace','00000000-0000-0000-0000-000000000003','basic',290000,'failed','legacy',now(),false);
+            INSERT INTO subscription_payment_events(payment_id,workspace_id,kind,amount_krw,is_test,occurred_at,operation_key)
+            SELECT ('00000000-0000-0000-0000-00000000000'||payment)::uuid,'$workspace',kind,amount,
+                   is_test,occurred_at::timestamptz,gen_random_uuid()::text
+            FROM (VALUES
+                (1,'payment',99000,false,'2023-12-31 14:59:59+00'),
+                (1,'refund',99000,false,'2023-12-31 15:00:00+00'),
+                (2,'payment',190000,true,'2024-01-10 00:00:00+00'),
+                (2,'refund',1000,true,'2024-01-12 00:00:00+00'),
+                (1,'payment',290000,false,NULL),
+                (3,'payment',70,false,NULL),
+                (4,'payment',80,false,'2024-01-10 00:00:00+00'),
+                (2,'refund',90,false,'2024-01-12 00:00:00+00')
+            ) AS sample(payment,kind,amount,is_test,occurred_at);
+            INSERT INTO credit_transactions(id,workspace_id,owner_user_id,kind,reason,balance_delta,reserved_delta,created_at)
+            SELECT gen_random_uuid(),sample.workspace_id,w.user_id,sample.kind,'manual',sample.delta,0,'2024-01-10 00:00:00+00'
+            FROM workspaces w CROSS JOIN (VALUES
+                ('$workspace'::uuid,'consume',-2.5),
+                ('$workspace'::uuid,'grant',20),
+                (NULL::uuid,'consume',-3)
+            ) AS sample(workspace_id,kind,delta) WHERE w.id='$workspace';
+            INSERT INTO llm_calls(id,workspace_id,user_id,document_id,purpose,provider,model,input_tokens,
+                output_tokens,char_count,document_char_count,estimated_cost_usd,outcome,called_at)
+            SELECT gen_random_uuid(),w.id,w.user_id,'$document',sample.purpose,'fake','test',10,
+                5,10,10,sample.cost,'completed','2024-01-10 00:00:00+00'
+            FROM workspaces w CROSS JOIN (VALUES ('convert',0.01),('repair',NULL)) AS sample(purpose,cost)
+            WHERE w.id='$workspace';
+            """.trimIndent(),
+        )
     }
 
     @Test

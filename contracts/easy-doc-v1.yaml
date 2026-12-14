@@ -41,7 +41,7 @@ openapi: 3.1.0
 
 info:
   title: Easy-Read AI API
-  version: "2.57.0"
+  version: "2.58.0"
   x-baselined-at: "2026-08-12"       # 초판 기준선을 뜬 날 (동결일이 아니다)
   x-rebased-at: "2026-08-12"         # 계약의 성격을 "개선 대상"으로 다시 정의한 날
   x-source-runtime: "Python 3.12 / FastAPI (app/main.py) — 과거 참고 구현이었고 2026-08-24 저장소에서 제거됨(git 태그 pre-python-removal-20260824). 기준선 출처였을 뿐 정답이 아니었다"
@@ -49,7 +49,7 @@ info:
   description: |
     공공기관용 '쉬운 글' 자동 변환 서비스의 HTTP 계약 v1.
 
-    **HTTP 오퍼레이션은 120개다** — 제품 119개 + 헬스 체크 1개.
+    **HTTP 오퍼레이션은 121개다** — 제품 120개 + 헬스 체크 1개.
     2.53.0은 관리자 처리할 일·메일 복구·요청 상태·오류 페이지와 서버 필터를 추가한다.
     2.49.0은 관리자 월별 결산·결제 이벤트 조회와 동시성·멱등성 검증 크레딧 조정을 추가한다.
     2.48.0은 실제 행동 분석·항목별 검토·두 모드 보완·전체 반영과 이전 본문 조회를 추가한다.
@@ -1699,6 +1699,10 @@ paths:
         - name: environment
           in: query
           schema: { type: string }
+        - name: severity
+          in: query
+          description: 일반 작업(1) 또는 확인 필요 작업(2)만 조회한다.
+          schema: { type: integer, enum: [1, 2] }
         - name: page
           in: query
           schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
@@ -6561,6 +6565,61 @@ paths:
   # 403 「관리자 권한이 필요합니다」(`AuthenticationCoverageContractTest`의 관리자 축이
   # 이 표식과 `/admin/` 접두어를 대조한다).
   # ===========================================================================
+  /admin/metrics:
+    get:
+      tags: [admin]
+      operationId: readAdminMetrics
+      summary: 관리자 월별 결제 및 이용 지표
+      description: >-
+        사용량 시간대 기준으로 선택 월부터 직전 두 달까지의 지표를 최신순으로 반환한다.
+        현재 월은 응답의 as_of 시각 직전까지 집계한다.
+        월별 결제·환불은 운영, 테스트, 환경 미상을 구분하며 발생일을 모르는 금액은 선택 범위에서 별도 합산한다.
+        결제 환경을 확인할 수 없거나 환불과 원거래의 환경이 일치하지 않으면 환경 미상에 포함한다.
+        전체 지표는 현재 남아 있는 원장을 집계하며, 신원 연결 없이 남은 크레딧 원장과 LLM 호출을 포함한다.
+        삭제된 결제 이벤트를 보존 거래에서 재구성하지 않는다.
+        항목에는 활동이 없는 경우도 포함해 현재 존재하는 작업공간만 이름·UUID 순으로 페이지 처리한다.
+      security: [{ HTTPBearer: [] }]
+      x-admin-only: true
+      parameters:
+        - name: month
+          in: query
+          required: true
+          description: 사용량 시간대의 현재 월까지 조회 가능하며 가장 이른 선택 월은 0001-03이다.
+          schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        - name: workspace_id
+          in: query
+          description: 생략하면 전체, 지정하면 현재 존재하는 해당 작업공간의 지표를 조회한다. 빈 값은 422다.
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 관리자 지표 및 작업공간별 선택 월 이용량
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Content-Type-Options: { $ref: '#/components/headers/XContentTypeOptions' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMetricsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 관리자 권한 필요
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: 지정한 작업공간 없음
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /admin/workspaces/{workspace_id}/monthly-summary:
     get:
       tags: [admin]
@@ -7629,7 +7688,7 @@ components:
   schemas:
     AdminOperationsResponse:
       type: object
-      required: [items, total, page, size, counts]
+      required: [items, total, page, size, counts, review_count]
       properties:
         items:
           type: array
@@ -7641,6 +7700,11 @@ components:
           type: object
           description: 고객 수가 아닌 필터에 맞는 종류별 작업 건수
           additionalProperties: { type: integer, minimum: 0 }
+        review_count:
+          description: 종류·상태·환경·중요도 필터를 적용한 범위에서 페이지 분리 전 중요도 2인 작업 건수
+          type: integer
+          format: int64
+          minimum: 0
     AdminNotificationsResponse:
       type: object
       required: [items, total, page, size]
@@ -11292,6 +11356,62 @@ components:
         monthly_equation_matches: { type: boolean }
         warnings: { type: array, items: { type: string } }
 
+    AdminMetricsResponse:
+      type: object
+      required:
+        [month, timezone, as_of, workspace_id, months, items, page, size, total,
+         unknown_date_paid_krw, unknown_date_refund_krw, test_unknown_date_paid_krw, test_unknown_date_refund_krw,
+         unknown_environment_unknown_date_paid_krw, unknown_environment_unknown_date_refund_krw]
+      properties:
+        month: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        timezone: { type: string }
+        as_of: { type: string, format: date-time, description: 현재 월 집계 상한인 UTC 시각 }
+        workspace_id: { type: [string, 'null'], format: uuid }
+        months:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: { $ref: '#/components/schemas/AdminMetricMonth' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminWorkspaceMetric' }
+        page: { type: integer, minimum: 1, maximum: 100000 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, format: int64, minimum: 0 }
+        unknown_date_paid_krw: { type: integer, format: int64, minimum: 0 }
+        unknown_date_refund_krw: { type: integer, format: int64, minimum: 0 }
+        test_unknown_date_paid_krw: { type: integer, format: int64, minimum: 0 }
+        test_unknown_date_refund_krw: { type: integer, format: int64, minimum: 0 }
+        unknown_environment_unknown_date_paid_krw: { type: integer, format: int64, minimum: 0 }
+        unknown_environment_unknown_date_refund_krw: { type: integer, format: int64, minimum: 0 }
+    AdminMetricMonth:
+      type: object
+      required:
+        [month, paid_krw, refunded_krw, test_paid_krw, test_refunded_krw,
+         unknown_environment_paid_krw, unknown_environment_refunded_krw,
+         consumed, documents, known_cost_usd, unknown_cost_calls]
+      properties:
+        month: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        paid_krw: { type: integer, format: int64, minimum: 0 }
+        refunded_krw: { type: integer, format: int64, minimum: 0 }
+        test_paid_krw: { type: integer, format: int64, minimum: 0 }
+        test_refunded_krw: { type: integer, format: int64, minimum: 0 }
+        unknown_environment_paid_krw: { type: integer, format: int64, minimum: 0 }
+        unknown_environment_refunded_krw: { type: integer, format: int64, minimum: 0 }
+        consumed: { type: number, description: 월별 크레딧 차감 사용량 }
+        documents: { type: integer, format: int64, minimum: 0, description: 고유 변환 문서 수 }
+        known_cost_usd: { type: [string, 'null'], description: 집계 가능한 LLM 비용의 USD 십진수 문자열 }
+        unknown_cost_calls: { type: integer, format: int64, minimum: 0 }
+    AdminWorkspaceMetric:
+      type: object
+      required: [workspace_id, workspace_name, consumed, documents, known_cost_usd, unknown_cost_calls]
+      properties:
+        workspace_id: { type: string, format: uuid }
+        workspace_name: { type: string }
+        consumed: { type: number, description: 선택 월의 크레딧 차감 사용량 }
+        documents: { type: integer, format: int64, minimum: 0, description: 고유 변환 문서 수 }
+        known_cost_usd: { type: [string, 'null'], description: 집계 가능한 LLM 비용의 USD 십진수 문자열 }
+        unknown_cost_calls: { type: integer, format: int64, minimum: 0 }
     AdminMonthlySummary:
       type: object
       required: [workspace_id, month, timezone, is_current_month, current, credits, usage, payments, completeness]
@@ -11836,6 +11956,19 @@ components:
 # 변경 이력
 # =============================================================================
 x-changelog:
+  - version: "2.58.0"
+    date: "2026-12-14"
+    revision: "ADMIN-UX-METRICS"
+    author: codex
+    change: |
+      최근 세 달의 결제·이용 지표와 작업공간별 선택 월 이용량을 관리자에게 제공한다.
+      집계 기준 시각을 반환하고 결제 환경 또는 발생일이 미상인 금액을 별도로 분류한다.
+      처리할 일 조회에 선택 중요도 필터와 페이지 분리 전 확인 필요 건수를 추가한다.
+    ground: |
+      G2. docs/plans/2026-12-14-admin-ux/README.md의 관리자 개요·월별 지표 설계를 적용한다.
+    compatibility: |
+      기존 경로와 응답 필드를 유지한다. 이전 서버에서 확인 필요 건수를 제공하지 않으면 React는 해당 집계를 미상으로 처리한다.
+      Kotlin 관리자 계약 테스트와 React API 테스트에서 신규 경로, 권한 및 조회 형태를 검증한다.
   - version: "2.57.0"
     date: "2026-12-14"
     revision: "PAYMENT-REFUND-SETTLEMENT"

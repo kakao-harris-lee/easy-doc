@@ -65,6 +65,38 @@ export interface AdminReportPage<T> {
   size: number
   total: number
 }
+interface AdminMetricUsage {
+  consumed: number
+  documents: number
+  known_cost_usd: string | null
+  unknown_cost_calls: number
+}
+export interface AdminMetricMonth extends AdminMetricUsage {
+  month: string
+  paid_krw: number
+  refunded_krw: number
+  test_paid_krw: number
+  test_refunded_krw: number
+  unknown_environment_paid_krw: number
+  unknown_environment_refunded_krw: number
+}
+export interface AdminWorkspaceMetric extends AdminMetricUsage {
+  workspace_id: string
+  workspace_name: string
+}
+export interface AdminMetrics extends AdminReportPage<AdminWorkspaceMetric> {
+  month: string
+  timezone: string
+  as_of: string
+  workspace_id: string | null
+  months: AdminMetricMonth[]
+  unknown_date_paid_krw: number
+  unknown_date_refund_krw: number
+  test_unknown_date_paid_krw: number
+  test_unknown_date_refund_krw: number
+  unknown_environment_unknown_date_paid_krw: number
+  unknown_environment_unknown_date_refund_krw: number
+}
 export interface AdminCreditEvent {
   granted_amount: number | null
   expired_amount: number | null

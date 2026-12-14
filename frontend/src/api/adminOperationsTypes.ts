@@ -21,6 +21,8 @@ export interface AdminOperationItem {
 
 export interface AdminOperationsResponse extends AdminPageResult<AdminOperationItem> {
   counts: Record<string, number>
+  /** Absent on older servers. */
+  review_count?: number
 }
 
 export interface AdminNotification {

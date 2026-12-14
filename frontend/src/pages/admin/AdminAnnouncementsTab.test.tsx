@@ -51,7 +51,7 @@ describe('AdminAnnouncementsTab — 공지 (어드민 최소, 계약 2.25.0)', (
     await user.type(screen.getByLabelText('공지 내용'), '새 공지입니다.')
     expect(vi.mocked(createAdminAnnouncement)).not.toHaveBeenCalled()
     await user.click(screen.getByRole('checkbox'))
-    await user.click(screen.getByRole('button', { name: '공지 만들기' }))
+    await user.click(screen.getByRole('button', { name: '즉시 게시' }))
 
     expect(await screen.findByText('새 공지입니다.')).toBeInTheDocument()
     expect(vi.mocked(createAdminAnnouncement)).toHaveBeenCalledWith({ body: '새 공지입니다.' })
@@ -64,7 +64,7 @@ describe('AdminAnnouncementsTab — 공지 (어드민 최소, 계약 2.25.0)', (
     render(<AdminAnnouncementsTab />)
     await waitFor(() => expect(vi.mocked(listAdminAnnouncements)).toHaveBeenCalled())
 
-    await user.click(screen.getByRole('button', { name: '공지 만들기' }))
+    await user.click(screen.getByRole('button', { name: '즉시 게시' }))
 
     expect(await screen.findByText('공지 내용을 입력해 주세요.')).toBeInTheDocument()
     expect(vi.mocked(createAdminAnnouncement)).not.toHaveBeenCalled()
@@ -102,7 +102,7 @@ describe('AdminAnnouncementsTab — 공지 (어드민 최소, 계약 2.25.0)', (
     const textarea = textareas[textareas.length - 1] as HTMLTextAreaElement
     await user.clear(textarea)
     await user.type(textarea, '고친 내용')
-    await user.click(screen.getByLabelText('미리보기를 확인했으며 게시에 동의합니다.'))
+    await user.click(screen.getAllByRole('checkbox')[1]!)
     await user.click(screen.getByRole('button', { name: '저장' }))
 
     expect(vi.mocked(updateAdminAnnouncement)).toHaveBeenCalledWith('a1', { body: '고친 내용' })
@@ -118,4 +118,21 @@ describe('AdminAnnouncementsTab — 공지 (어드민 최소, 계약 2.25.0)', (
 
     expect(await screen.findByText('관리자 권한이 필요합니다')).toBeInTheDocument()
   })
+})
+
+it('미리보기 확인 후 공지 문구를 바꾸면 새 내용으로 다시 확인해야 게시할 수 있다', async () => {
+  vi.mocked(listAdminAnnouncements).mockResolvedValue({ items: [] })
+  const user = userEvent.setup()
+  render(<AdminAnnouncementsTab />)
+  const body = screen.getByLabelText('공지 내용')
+  await user.type(body, '첫 문구')
+  const confirmed = screen.getByRole('checkbox', { name: /모든 사용자에게 즉시 게시/ })
+  await user.click(confirmed)
+  await user.type(body, ' 변경')
+  expect(confirmed).not.toBeChecked()
+  await user.click(screen.getByRole('button', { name: '즉시 게시' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '미리보기를 확인하고 게시 확인을 선택해 주세요.',
+  )
+  expect(createAdminAnnouncement).not.toHaveBeenCalled()
 })

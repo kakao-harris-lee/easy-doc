@@ -299,15 +299,23 @@ class ValueSlotInvariantReachTest {
             "${slot.label}: 경로에 채우지 못한 변수가 남았다($path) — 그 자리를 채울 자원 fixture 가 필요하다. " +
                 "이 케이스를 건너뛰지 않는다."
         }
-        // The public provider return requires its state even when another query slot is
-        // under test. Supply that companion so validation can reach the targeted field.
-        val query =
-            if (slot.path == "/payments/toss/billing/callback" && slot.name != "state") {
-                listOfNotNull(rawQuery, "state=${"a".repeat(CALLBACK_STATE_LENGTH)}").joinToString("&")
-            } else {
-                rawQuery
+        // Supply required companions so validation can reach the targeted field.
+        val companion =
+            when {
+                slot.path == "/payments/toss/billing/callback" && slot.name != "state" -> {
+                    "state=${"a".repeat(CALLBACK_STATE_LENGTH)}"
+                }
+
+                slot.path == "/admin/metrics" && slot.name != "month" -> {
+                    "month=2024-01"
+                }
+
+                else -> {
+                    null
+                }
             }
-        val url = if (query == null) path else "$path?$query"
+        val query = listOfNotNull(rawQuery, companion).joinToString("&")
+        val url = if (query.isEmpty()) path else "$path?$query"
         val request = jsonRequest(url, token)
         val body = requestBodyFor(slot.path, method)
         val publisher =

@@ -40,14 +40,21 @@ open class JdbcAdminOperationsQuery(
                 }
             }
         }
+        filters["severity"]?.let { raw ->
+            val severity =
+                raw.toIntOrNull()?.takeIf { it in 1..2 }
+                    ?: throw InvalidInputException("우선순위는 1 또는 2여야 합니다")
+            conditions += "severity=:severity"
+            params["severity"] = severity
+        }
         val where = if (conditions.isEmpty()) "" else " WHERE " + conditions.joinToString(" AND ")
         val from = "FROM ($QUEUE_SQL) q LEFT JOIN workspaces w ON w.id=q.workspace_id"
         val countFrom = "FROM ($QUEUE_SQL) q$where"
-        val total =
+        val (total, reviewCount) =
             jdbc
-                .sql("SELECT count(*) $countFrom")
+                .sql("SELECT count(*),count(*) FILTER (WHERE severity=2) $countFrom")
                 .params(params)
-                .query(Long::class.java)
+                .query { rs, _ -> rs.getLong(1) to rs.getLong(2) }
                 .single()
         val counts =
             jdbc
@@ -60,19 +67,22 @@ open class JdbcAdminOperationsQuery(
             jdbc
                 .sql(
                     """
-                    SELECT q.*,w.name AS workspace_name $from$where ORDER BY severity DESC,created_at,id
+                    SELECT q.*,w.name AS workspace_name $from$where ORDER BY severity DESC,created_at,id,kind
                     LIMIT :size OFFSET :offset
                     """.trimIndent(),
                 ).params(params)
                 .param("size", size)
                 .param("offset", (page.toLong() - 1) * size)
-                .query {
-                    rs,
-                    _,
-                    ->
-                    row(rs)
-                }.list()
-        return mapOf("items" to items, "total" to total, "page" to page, "size" to size, "counts" to counts)
+                .query { rs, _ -> row(rs) }
+                .list()
+        return mapOf(
+            "items" to items,
+            "total" to total,
+            "page" to page,
+            "size" to size,
+            "counts" to counts,
+            "review_count" to reviewCount,
+        )
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)

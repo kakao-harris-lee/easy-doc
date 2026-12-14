@@ -94,7 +94,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(getAdminBilling).mockResolvedValue({ revision: 3, orders: [], operations: [] })
   sessionStorage.clear()
-  window.history.replaceState({}, '', '/admin')
+  window.history.replaceState({}, '', '/admin?tab=workspaces')
   vi.mocked(admin.listAdminWorkspaces).mockResolvedValue(
     adminWorkspaceListResponse({
       items: [
@@ -168,37 +168,92 @@ describe('월별 관리자 작업공간', () => {
     render(<AdminWorkspacesTab />)
     await screen.findByRole('form', { name: '크레딧 부여 및 조정' })
     expect(screen.getByLabelText('조회 월')).toHaveValue('2026-09')
-    expect(admin.listAdminWorkspaces).toHaveBeenCalledWith(
-      expect.objectContaining({ page: 2 }),
-      expect.anything(),
-    )
+    expect(admin.listAdminWorkspaces).not.toHaveBeenCalled()
     act(() => {
       window.history.replaceState({}, '', '/admin?month=2026-10&workspace_page=1')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
+    await waitFor(() =>
+      expect(admin.listAdminWorkspaces).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 1 }),
+        expect.anything(),
+      ),
+    )
     expect(screen.getByLabelText('조회 월')).toHaveValue('2026-10')
     expect(screen.queryByRole('form', { name: '크레딧 부여 및 조정' })).not.toBeInTheDocument()
   })
 
-  it('현재 가용과 선택 월 사용을 구분해 표시하고 월·검색·선택을 URL에 유지한다', async () => {
-    const user = await open()
+  it('고객 검색을 메모리에 두고 목록에서 선택하면 현재 상세를 먼저 표시한다', async () => {
+    const user = userEvent.setup()
+    render(<AdminWorkspacesTab />)
+    const manage = await screen.findByRole('button', { name: /의 .* 관리/ })
     expect(screen.getByRole('columnheader', { name: '가용/사용 크레딧' })).toBeInTheDocument()
     expect(screen.queryByText('가용/잔액/예약')).not.toBeInTheDocument()
-    expect(screen.getByText('처리 중 확보 크레딧')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('이름·소유자 이메일 검색'), 'owner')
+    await user.click(screen.getByRole('button', { name: '검색' }))
+    expect(new URLSearchParams(window.location.search).has('q')).toBe(false)
+    await waitFor(() =>
+      expect(admin.listAdminWorkspaces).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: 'owner' }),
+        expect.anything(),
+      ),
+    )
+    expect(manage).toHaveAttribute('data-admin-focus', 'workspace-w1')
+    await user.click(await screen.findByRole('button', { name: /의 .* 관리/ }))
+    expect(await screen.findByText('처리 중 확보 크레딧')).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: '가용/사용 크레딧' })).not.toBeInTheDocument()
     expect(new URLSearchParams(window.location.search).get('workspace')).toBe('w1')
     await user.click(screen.getByRole('button', { name: '이전 달' }))
     await waitFor(() =>
-      expect(admin.listAdminWorkspaces).toHaveBeenLastCalledWith(
-        expect.objectContaining({ month: shiftMonth(currentMonth(), -1) }),
+      expect(admin.readAdminMonthlySummary).toHaveBeenLastCalledWith(
+        'w1',
+        shiftMonth(currentMonth(), -1),
         expect.anything(),
       ),
     )
     expect(new URLSearchParams(window.location.search).get('month')).toBe(
       shiftMonth(currentMonth(), -1),
     )
-    await user.type(screen.getByLabelText('이름·소유자 이메일 검색'), 'owner')
-    await user.click(screen.getByRole('button', { name: '검색' }))
-    expect(new URLSearchParams(window.location.search).get('q')).toBe('owner')
+    await user.click(screen.getByRole('button', { name: '고객 목록으로 돌아가기' }))
+    expect(await screen.findByLabelText('이름·소유자 이메일 검색')).toHaveValue('owner')
+  })
+  it('출발 내역이 없는 지표 상세 링크는 방문 기록을 건드리지 않고 월별 지표를 연다', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/admin?tab=workspaces&workspace=w1&origin=metrics&metrics_month=2026-10&metrics_page=2',
+    )
+    const historyGo = vi.spyOn(window.history, 'go')
+    render(<AdminWorkspacesTab />)
+    await userEvent.click(await screen.findByRole('button', { name: '월별 지표로 돌아가기' }))
+    expect(historyGo).not.toHaveBeenCalled()
+    expect(window.location.search).toBe('?tab=metrics&metrics_month=2026-10&metrics_page=2')
+    historyGo.mockRestore()
+  })
+
+  it('직접 링크의 환불 작업을 현재 월 결제 페이지와 별도로 찾는다', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/admin?tab=workspaces&workspace=w1&month=2026-10&operation=refund-request&operation_kind=refund',
+    )
+    vi.mocked(getAdminBillingRequest).mockResolvedValue({
+      operation_id: 'refund-request',
+      kind: 'refund',
+      status: 'pending',
+      created_at: '2026-12-14T01:00:00Z',
+      updated_at: '2026-12-14T01:00:00Z',
+    })
+    const user = userEvent.setup()
+    render(<AdminWorkspacesTab />)
+    await user.click(await screen.findByRole('button', { name: '이전 요청 결과 조회' }))
+    expect(getAdminBillingRequest).toHaveBeenCalledWith(
+      'w1',
+      'refund-request',
+      expect.any(AbortSignal),
+    )
+    expect(screen.getByLabelText('조회 월')).toHaveValue('2026-10')
+    expect(refundTossPayment).not.toHaveBeenCalled()
   })
   it('기본 시작일이 있어도 종료일이 없으면 이용 주기가 없다고 표시한다', async () => {
     vi.mocked(admin.readAdminMonthlySummary).mockResolvedValue({
@@ -255,7 +310,9 @@ describe('월별 관리자 작업공간', () => {
     render(<AdminWorkspacesTab />)
     await screen.findByRole('form', { name: '크레딧 부여 및 조정' })
     expect(screen.getByRole('button', { name: '다음 달' })).toBeDisabled()
-    expect(screen.getByLabelText('이름·소유자 이메일 검색')).toHaveValue('owner')
+    expect(screen.queryByLabelText('이름·소유자 이메일 검색')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '고객 목록으로 돌아가기' }))
+    expect(await screen.findByLabelText('이름·소유자 이메일 검색')).toHaveValue('owner')
   })
   it('오래된 목록 응답이 새 월의 목록을 덮어쓰지 않는다', async () => {
     let resolveOld!: (value: ReturnType<typeof adminWorkspaceListResponse>) => void
@@ -329,7 +386,7 @@ describe('월별 관리자 작업공간', () => {
     await user.clear(screen.getByLabelText('크레딧 수량'))
     await user.type(screen.getByLabelText('크레딧 수량'), '0.1')
     await user.click(screen.getByRole('button', { name: '변경 내용 확인' }))
-    expect(screen.getByLabelText('조정 미리보기')).toHaveTextContent('사용 가능 90 → 89.9')
+    expect(within(screen.getByLabelText('조정 미리보기')).getByText('90 → 89.9')).toBeVisible()
     expect(admin.adjustAdminWorkspaceCredits).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: '확인 후 크레딧 반영' }))
     await waitFor(() =>
@@ -433,7 +490,8 @@ describe('월별 관리자 작업공간', () => {
     })
     const user = await open()
     expect(screen.getByText('실제 결제 5,000원 · 환불 1,000원 · 차액 4,000원')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '환불 예상 내역 확인', hidden: true })).toBeDisabled()
+    await user.click(await screen.findByRole('button', { name: 'payment-1 환불 관리' }))
+    expect(screen.getByRole('button', { name: '환불 예상 내역 확인' })).toBeDisabled()
     await user.click(
       within(screen.getByRole('navigation', { name: '결제 내역 페이지' })).getByRole('button', {
         name: '다음',
@@ -522,7 +580,14 @@ describe('월별 관리자 작업공간', () => {
       updated_at: '',
     })
     const user = await open()
-    await user.click(screen.getByText('테스트 환불', { selector: 'summary' }))
+    const refundTrigger = await screen.findByRole('button', { name: 'payment-1 환불 관리' })
+    await user.click(refundTrigger)
+    const refundRegion = screen.getByRole('region', { name: '테스트 카드 환불 미리보기' })
+    expect(refundRegion.closest('td')).toBeNull()
+    expect(within(refundRegion).getByRole('heading')).toHaveFocus()
+    await user.click(within(refundRegion).getByRole('button', { name: '닫기' }))
+    expect(refundTrigger).toHaveFocus()
+    await user.click(refundTrigger)
     await user.click(screen.getByRole('button', { name: '환불 예상 내역 확인' }))
     await user.type(await screen.findByLabelText('처리 사유'), '고객 요청')
     await user.click(screen.getByLabelText('환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.'))
@@ -545,6 +610,119 @@ describe('월별 관리자 작업공간', () => {
         expected_revision: 4,
       }),
     )
+  })
+  it('월별 환불이 최종 실패하면 열린 패널에서 새 예상 내역과 확인을 요구한다', async () => {
+    const payment = {
+      id: 'event-failed-refund',
+      payment_id: 'payment-failed-refund',
+      kind: 'payment' as const,
+      amount_krw: 2000,
+      is_test: true,
+      occurred_at: null,
+      original_created_at: '2026-08-01T00:00:00Z',
+      plan_id: 'start',
+      status: 'paid',
+      credit_transaction_id: null,
+      original_amount_krw: 2000,
+      refunded_amount_krw: 0,
+      provider: 'toss_test',
+    }
+    vi.mocked(admin.listAdminPayments).mockResolvedValue({
+      ...page,
+      items: [payment],
+      total: 1,
+    })
+    vi.mocked(previewTossRefund)
+      .mockResolvedValueOnce({
+        payment_id: payment.payment_id,
+        original_amount: 2000,
+        granted_credits: 50,
+        used_credits: 30,
+        recovery_credits: 20,
+        amount: 500,
+        stop_renewal: true,
+        expected_revision: 4,
+        allowed: true,
+        blocked_reason: null,
+      })
+      .mockResolvedValueOnce({
+        payment_id: payment.payment_id,
+        original_amount: 2000,
+        granted_credits: 50,
+        used_credits: 40,
+        recovery_credits: 10,
+        amount: 300,
+        stop_renewal: true,
+        expected_revision: 5,
+        allowed: true,
+        blocked_reason: null,
+      })
+    vi.mocked(refundTossPayment).mockResolvedValue({
+      operation_id: 'failed-refund-operation',
+      workspace_id: 'w1',
+      payment_id: payment.payment_id,
+      amount: 500,
+      recovery_credits: 20,
+      stop_renewal: true,
+      reason: '실패한 환불',
+      status: 'failed',
+      created_at: '',
+      updated_at: '',
+    })
+
+    const user = await open()
+    await user.click(await screen.findByRole('button', { name: `${payment.payment_id} 환불 관리` }))
+    const refundRegion = () => screen.getByRole('region', { name: '테스트 카드 환불 미리보기' })
+    await user.click(within(refundRegion()).getByRole('button', { name: '환불 예상 내역 확인' }))
+    await user.type(await within(refundRegion()).findByLabelText('처리 사유'), '실패한 환불')
+    await user.click(
+      within(refundRegion()).getByLabelText(
+        '환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.',
+      ),
+    )
+    const paymentReadsBeforeRefund = vi.mocked(admin.listAdminPayments).mock.calls.length
+    await user.click(within(refundRegion()).getByRole('button', { name: '테스트 환불 실행' }))
+
+    expect(refundTossPayment).toHaveBeenCalledTimes(1)
+    await waitFor(() =>
+      expect(vi.mocked(admin.listAdminPayments).mock.calls.length).toBeGreaterThan(
+        paymentReadsBeforeRefund,
+      ),
+    )
+    expect(
+      await screen.findByRole('button', { name: `${payment.payment_id} 환불 관리` }),
+    ).toBeVisible()
+    // The monthly summary refresh can remount this panel while the payment amount stays the
+    // same. Query the current DOM so this proves the open payment can be reviewed again.
+    expect(
+      await within(refundRegion()).findByRole('button', { name: '환불 예상 내역 확인' }),
+    ).toBeVisible()
+    expect(within(refundRegion()).getByText(/환불이 거절되었습니다/)).toBeVisible()
+
+    await user.click(within(refundRegion()).getByRole('button', { name: '환불 예상 내역 확인' }))
+    expect(await within(refundRegion()).findByText('300원')).toBeVisible()
+    expect(within(refundRegion()).queryByText(/환불이 거절되었습니다/)).toBeNull()
+    expect(previewTossRefund).toHaveBeenCalledTimes(2)
+    expect(
+      within(refundRegion()).getByLabelText(
+        '환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.',
+      ),
+    ).not.toBeChecked()
+    expect(within(refundRegion()).getByRole('button', { name: '테스트 환불 실행' })).toBeDisabled()
+    expect(refundTossPayment).toHaveBeenCalledTimes(1)
+
+    await user.type(within(refundRegion()).getByLabelText('처리 사유'), '재검토한 환불')
+    await user.click(
+      within(refundRegion()).getByLabelText(
+        '환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.',
+      ),
+    )
+    await user.click(within(refundRegion()).getByRole('button', { name: '테스트 환불 실행' }))
+    expect(await screen.findByText(/환불이 거절되었습니다/)).toBeVisible()
+    expect(refundTossPayment).toHaveBeenCalledTimes(2)
+    await user.click(within(refundRegion()).getByRole('button', { name: '닫기' }))
+    await user.click(await screen.findByRole('button', { name: `${payment.payment_id} 환불 관리` }))
+    expect(within(refundRegion()).queryByText(/환불이 거절되었습니다/)).toBeNull()
   })
   it('기본 조회 월과 시간대를 서버 응답으로 정한다', async () => {
     vi.mocked(admin.listAdminWorkspaces).mockResolvedValue({

@@ -431,6 +431,7 @@ class JdbcAdminBillingStoreTest {
         val filters = mapOf("kind" to "refund", "environment" to "toss_test")
         val first = query.operations(filters, 1, 1)
         assertThat(first["total"]).isEqualTo(2L)
+        assertThat(first["review_count"]).isEqualTo(1L)
         assertThat(first["counts"]).isEqualTo(mapOf("refund" to 2L))
         val uncertain = (first["items"] as List<*>).single() as Map<*, *>
         assertThat(uncertain["id"]).isEqualTo(requests.getValue("manual_review").operationId.toString())
@@ -441,6 +442,14 @@ class JdbcAdminBillingStoreTest {
         assertThat(pending["id"]).isEqualTo(requests.getValue("pending").operationId.toString())
         assertThat(pending["state"]).isEqualTo("pending")
         assertThat(pending["severity"]).isEqualTo(1)
+        val reviewOnly = query.operations(filters + ("severity" to "2"), 1, 20)
+        assertThat(reviewOnly["total"]).isEqualTo(1L)
+        assertThat(reviewOnly["review_count"]).isEqualTo(1L)
+        assertThat((reviewOnly["items"] as List<*>).single()).isEqualTo(uncertain)
+        val pendingOnly = query.operations(filters + ("severity" to "1"), 1, 20)
+        assertThat(pendingOnly["total"]).isEqualTo(1L)
+        assertThat(pendingOnly["review_count"]).isEqualTo(0L)
+        assertThat((pendingOnly["items"] as List<*>).single()).isEqualTo(pending)
         for (state in listOf("manual_review", "pending")) {
             val filtered = query.operations(filters + ("state" to state), 1, 20)
             assertThat(filtered["total"]).isEqualTo(1L)
