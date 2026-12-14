@@ -173,6 +173,8 @@ internal class RecordingGateway : TossGateway by NeverGateway {
     var payment: TossPayment? = null
     var decline = false
     var refundDeclines = false
+    var refunds = 0
+    var lastRefundExpectedRemaining: Int? = null
     var charges = 0
     var lookups = 0
     var lastCard: Secret? = null
@@ -188,7 +190,10 @@ internal class RecordingGateway : TossGateway by NeverGateway {
         paymentKey: Secret,
         amount: Int,
         operation: UUID,
+        expectedRemaining: Int,
     ): TossPayment {
+        refunds++
+        lastRefundExpectedRemaining = expectedRemaining
         if (refundDeclines) throw TossDeclined()
         error("gateway must not be called")
     }
@@ -231,6 +236,8 @@ internal class RecordingGateway : TossGateway by NeverGateway {
 internal class RecordingStore : TossBillingStore {
     var retryCutoff: Instant? = null
     val orders = mutableMapOf<UUID, BillingOrder>()
+    val authorizedRefunds = mutableSetOf<UUID>()
+    var recoveryPending = false
     val releases = mutableListOf<Pair<UUID, Instant>>()
     var currentSession: BillingSession? = null
     var claims = 0
@@ -247,6 +254,10 @@ internal class RecordingStore : TossBillingStore {
     }
 
     override fun order(id: UUID): BillingOrder? = orders[id]
+
+    override fun refundAuthorized(operation: UUID): Boolean = operation in authorizedRefunds
+
+    override fun refundRecoveryPending(workspace: UUID): Boolean = recoveryPending
 
     override fun latestOrder(workspace: UUID): BillingOrder? =
         orders.values
@@ -347,6 +358,7 @@ internal object NeverGateway : TossGateway {
         paymentKey: Secret,
         amount: Int,
         operation: UUID,
+        expectedRemaining: Int,
     ): TossPayment = error("gateway must not be called")
 
     override fun revoke(billingKey: Secret) = error("gateway must not be called")

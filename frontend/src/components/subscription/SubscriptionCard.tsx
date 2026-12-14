@@ -118,7 +118,9 @@ export function SubscriptionCard({
         result.payments.find((payment) => payment.id === order.current?.id)?.status === 'failed'
       setMessage(
         action.cancel
-          ? '현재 이용 기간이 끝나면 구독이 종료됩니다.'
+          ? result.subscription?.status === 'canceling'
+            ? '다음 자동결제가 중단되었습니다. 현재 이용 기간이 끝나면 구독이 종료됩니다.'
+            : '카드 등록이 취소되었습니다.'
           : declined
             ? '결제가 거절되었습니다. 이용량은 그대로입니다.'
             : '구독이 적용되었습니다. 실제 금액은 청구되지 않았습니다.',
@@ -137,7 +139,7 @@ export function SubscriptionCard({
   }
 
   async function changeCard() {
-    if (!view?.subscription) return
+    if (!view?.subscription || !['active', 'past_due'].includes(view.subscription.status)) return
     setBusy(true)
     setError(null)
     try {
@@ -218,9 +220,11 @@ export function SubscriptionCard({
             {view.current_period_start && (
               <p className="mt-2 text-sm">이용 시작일: {date(view.current_period_start)}</p>
             )}
-            {view.next_billing_at && view.auto_charge_enabled !== false && (
-              <p className="mt-1 text-sm">다음 청구 예정: {date(view.next_billing_at)}</p>
-            )}
+            {current?.status !== 'canceling' &&
+              view.next_billing_at &&
+              view.auto_charge_enabled !== false && (
+                <p className="mt-1 text-sm">다음 청구 예정: {date(view.next_billing_at)}</p>
+              )}
             {view.billing_state && (
               <p className="mt-1 text-sm">
                 카드 연결 상태:{' '}
@@ -238,7 +242,7 @@ export function SubscriptionCard({
                 }
               </p>
             )}
-            {view.billing_state === 'needs_card' && (
+            {view.billing_state === 'needs_card' && current?.status !== 'canceling' && (
               <p role="alert" className="mt-2 text-danger">
                 등록한 카드로 결제할 수 없습니다. 결제 카드 변경을 눌러 카드를 다시 등록해 주세요.
                 이미 결제한 이용 기간과 크레딧은 유지됩니다.
@@ -269,14 +273,20 @@ export function SubscriptionCard({
               </p>
             )}
             {!admin && current?.status === 'active' && (
-              <Button
-                variant="ghost"
-                className="mt-4"
-                disabled={busy}
-                onClick={() => void act({ cancel: true })}
-              >
-                구독 갱신 중단
-              </Button>
+              <div className="mt-4">
+                <p className="text-sm text-muted-foreground">
+                  갱신을 중단하면 다음 결제가 멈춥니다. 카드 환불은 고객 지원에서 신청할 수
+                  있습니다.
+                </p>
+                <Button
+                  variant="ghost"
+                  className="mt-4"
+                  disabled={busy}
+                  onClick={() => void act({ cancel: true })}
+                >
+                  구독 갱신 중단
+                </Button>
+              </div>
             )}
             {!admin && view.toss_enabled && !active && view.billing_state === 'authorizing' && (
               <Button
@@ -292,7 +302,7 @@ export function SubscriptionCard({
               (billingAvailable || live) &&
               view.toss_enabled &&
               current &&
-              current.status !== 'expired' && (
+              ['active', 'past_due'].includes(current.status) && (
                 <Button
                   variant="ghost"
                   className="mt-4"
@@ -337,7 +347,7 @@ export function SubscriptionCard({
                         : payment.status === 'failed'
                           ? date(payment.created_at)
                           : '승인 시각 미상'}{' '}
-                      · {won(payment.amount)} ·{' '}
+                      · {payment.status === 'failed' ? '결제 시도' : '승인'} {won(payment.amount)} ·{' '}
                       {
                         {
                           paid: '성공',
@@ -346,7 +356,15 @@ export function SubscriptionCard({
                           refunded: '환불 완료',
                         }[payment.status]
                       }
+                      {(payment.refunded_amount ?? 0) > 0 && (
+                        <p>
+                          {payment.provider === 'toss_live' ? '실제 환불' : '테스트 환불'}{' '}
+                          {won(payment.refunded_amount ?? 0)} · 차액{' '}
+                          {won(payment.amount - (payment.refunded_amount ?? 0))}
+                        </p>
+                      )}
                       <PaymentActions
+                        key={`${workspaceId}:${payment.id}`}
                         workspace={workspaceId}
                         payment={payment}
                         admin={admin}

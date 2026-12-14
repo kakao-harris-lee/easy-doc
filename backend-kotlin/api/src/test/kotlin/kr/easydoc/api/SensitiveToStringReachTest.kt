@@ -192,8 +192,9 @@ class SensitiveToStringReachTest {
          * GeneratedIllustrationUpdateRequest added for review edits and soft discard (+1).
          * Abbreviated-year dual reading for quoted section numbers (#203) (+1).
          * Toss callback capture outcome — staged resume bearer and failure category (+2).
+         * Refund cycle/policy previews, JDBC cycle mapping and admin preview response (+4).
          */
-        const val EXPECTED_SOURCE_DECLARATIONS = 539
+        const val EXPECTED_SOURCE_DECLARATIONS = 543
 
         /** 민감 판정이 반드시 닿아야 하는 타입 — 바닥이다. */
         val KNOWN_SENSITIVE_TYPES =

@@ -3,11 +3,12 @@ import { ApiError } from '../../api/client'
 import {
   getTossReceipt,
   getAdminBillingRequest,
+  previewTossRefund,
   refundTossPayment,
   type SubscriptionOverview,
 } from '../../api/subscriptions'
-import { readAdminMonthlySummary } from '../../api/admin'
-import type { AdminMonthlySummary } from '../../api/adminMonthlyTypes'
+import type { AdminRefundPreview } from '../../api/adminBillingTypes'
+import { formatCredits } from '../../lib/credits'
 import { Button } from '../ui/Button'
 
 import {
@@ -38,12 +39,7 @@ export function PaymentActions({
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [account, setAccount] = useState<AdminMonthlySummary['current'] | null>(null)
-  const [amount, setAmount] = useState(
-    restored?.amount ?? payment.amount - (payment.refunded_amount ?? 0),
-  )
-  const [credits, setCredits] = useState(restored?.recovery_credits ?? 0)
-  const [stop, setStop] = useState(restored?.stop_renewal ?? true)
+  const [preview, setPreview] = useState<AdminRefundPreview | null>(null)
   const [reason, setReason] = useState(restored?.reason ?? '')
   const [confirmed, setConfirmed] = useState(Boolean(restored))
   const [submitted, setSubmitted] = useState(Boolean(restored))
@@ -85,15 +81,12 @@ export function PaymentActions({
   async function review() {
     setBusy(true)
     setError(null)
+    setConfirmed(false)
     try {
-      const month = new Intl.DateTimeFormat('sv-SE', {
-        timeZone: 'Asia/Seoul',
-        year: 'numeric',
-        month: '2-digit',
-      }).format(new Date())
-      setAccount((await readAdminMonthlySummary(workspace, month)).current)
-    } catch {
-      setError('현재 크레딧과 계정 버전을 불러오지 못했습니다.')
+      setPreview(await previewTossRefund(workspace, payment.id))
+    } catch (cause) {
+      setPreview(null)
+      setError(cause instanceof ApiError ? cause.message : '환불 예상 내역을 불러오지 못했습니다.')
     } finally {
       setBusy(false)
     }
@@ -102,18 +95,30 @@ export function PaymentActions({
     setBusy(true)
     setError(null)
     try {
-      if (admin && (account || operation.current)) {
-        operation.current ??= {
-          operation_id: crypto.randomUUID(),
-          amount,
-          recovery_credits: credits,
-          stop_renewal: stop,
-          reason: reason.trim(),
-          expected_revision: account!.revision,
+      if (admin) {
+        let request = operation.current
+        if (!request) {
+          if (
+            pending ||
+            !preview?.allowed ||
+            preview.payment_id !== payment.id ||
+            !confirmed ||
+            !reason.trim()
+          )
+            return
+          request = {
+            operation_id: crypto.randomUUID(),
+            amount: preview.amount,
+            recovery_credits: preview.recovery_credits,
+            stop_renewal: preview.stop_renewal,
+            reason: reason.trim(),
+            expected_revision: preview.expected_revision,
+          }
         }
+        saveOperation(storageKey, { ...request, payment_id: payment.id })
+        operation.current = request
         setSubmitted(true)
-        saveOperation(storageKey, { ...operation.current, payment_id: payment.id })
-        const result = await refundTossPayment(workspace, payment.id, operation.current)
+        const result = await refundTossPayment(workspace, payment.id, request)
         if (['completed', 'failed'].includes(result.status)) saveOperation(storageKey, null)
         setMessage(
           result.status === 'completed'
@@ -123,7 +128,7 @@ export function PaymentActions({
               : null,
         )
         onChanged()
-      } else if (!admin) {
+      } else {
         const { receipt_url: url } = await getTossReceipt(workspace, payment.id)
         if (new URL(url).protocol !== 'https:') throw new Error('Invalid receipt URL')
         setReceipt(url)
@@ -152,13 +157,16 @@ export function PaymentActions({
         saveOperation(storageKey, null)
         operation.current = null
         setSubmitted(false)
-        setAccount(null)
+        setPreview(null)
+        setConfirmed(false)
         onChanged()
       }
       setError(
-        cause instanceof ApiError
-          ? cause.message
-          : '결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하세요.',
+        confirmedAbsent
+          ? '결제 또는 사용 내역이 변경되었습니다. 환불 예상 내역을 다시 확인해 주세요.'
+          : cause instanceof ApiError
+            ? cause.message
+            : '결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하세요.',
       )
     } finally {
       setBusy(false)
@@ -176,56 +184,45 @@ export function PaymentActions({
               {live ? '실결제 환불 관리' : '테스트 환불'}
             </summary>
             <p>
-              원 결제 {payment.amount.toLocaleString('ko-KR')}원 · 환불 가능{' '}
-              {(payment.amount - (payment.refunded_amount ?? 0)).toLocaleString('ko-KR')}원
+              원 결제 {payment.amount.toLocaleString('ko-KR')}원 · 누적 환불{' '}
+              {(payment.refunded_amount ?? 0).toLocaleString('ko-KR')}원
             </p>
-            {submitted && !message && <p role="status">이전 환불 요청의 결과 확인이 필요합니다.</p>}
-            {submitted && !account && !message && (
-              <Button disabled={busy} onClick={() => void act()}>
-                같은 환불 요청 결과 확인
+            {preview && (
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
+                <dt>지급 크레딧</dt>
+                <dd>{formatCredits(preview.granted_credits)}크레딧</dd>
+                <dt>사용 크레딧</dt>
+                <dd>{formatCredits(preview.used_credits)}크레딧</dd>
+                {preview.allowed && (
+                  <>
+                    <dt>예상 환불 금액</dt>
+                    <dd>{preview.amount.toLocaleString('ko-KR')}원</dd>
+                    <dt>회수 크레딧</dt>
+                    <dd>{formatCredits(preview.recovery_credits)}크레딧</dd>
+                    <dt>다음 갱신</dt>
+                    <dd>{preview.stop_renewal ? '중단' : '유지'}</dd>
+                  </>
+                )}
+              </dl>
+            )}
+            {preview && !preview.allowed && (
+              <p role="status">{preview.blocked_reason ?? '이 결제는 수동 검토가 필요합니다.'}</p>
+            )}
+            {submitted && !message && (
+              <>
+                <p role="status">이전 환불 요청의 결과 확인이 필요합니다.</p>
+                <Button disabled={busy} onClick={() => void act()}>
+                  같은 환불 요청 결과 확인
+                </Button>
+              </>
+            )}
+            {!submitted && !preview?.allowed && (
+              <Button disabled={busy || pending} onClick={() => void review()}>
+                환불 예상 내역 확인
               </Button>
             )}
-            {!account ? (
-              <Button disabled={busy || pending} onClick={() => void review()}>
-                현재 크레딧 확인
-              </Button>
-            ) : (
+            {preview?.allowed && !submitted && (
               <>
-                <p>
-                  보유 {account.balance} · 확보 {account.reserved} · 가용 {account.available}크레딧
-                </p>
-                <label className="block">
-                  환불 금액 (원)
-                  <input
-                    type="number"
-                    min="1"
-                    max={payment.amount - (payment.refunded_amount ?? 0)}
-                    value={amount}
-                    onChange={(e) => setAmount(Number(e.target.value))}
-                    disabled={locked}
-                  />
-                </label>
-                <label className="block">
-                  회수 크레딧
-                  <input
-                    type="number"
-                    min="0"
-                    max={account.available}
-                    step="0.1"
-                    value={credits}
-                    onChange={(e) => setCredits(Number(e.target.value))}
-                    disabled={locked}
-                  />
-                </label>
-                <label className="block">
-                  <input
-                    type="checkbox"
-                    checked={stop}
-                    onChange={(e) => setStop(e.target.checked)}
-                    disabled={locked}
-                  />
-                  다음 갱신 중단
-                </label>
                 <label className="block">
                   처리 사유
                   <input
@@ -245,26 +242,10 @@ export function PaymentActions({
                   환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.
                 </label>
                 <Button
-                  disabled={
-                    busy ||
-                    (pending && !submitted) ||
-                    !!message ||
-                    !confirmed ||
-                    !reason.trim() ||
-                    !Number.isInteger(amount) ||
-                    amount <= 0 ||
-                    amount > payment.amount - (payment.refunded_amount ?? 0) ||
-                    !Number.isFinite(credits) ||
-                    credits < 0 ||
-                    credits > account.available
-                  }
+                  disabled={busy || pending || !confirmed || !reason.trim()}
                   onClick={() => void act()}
                 >
-                  {submitted
-                    ? '같은 환불 요청 결과 확인'
-                    : live
-                      ? '실결제 환불 실행'
-                      : '테스트 환불 실행'}
+                  {live ? '실결제 환불 실행' : '테스트 환불 실행'}
                 </Button>
               </>
             )}

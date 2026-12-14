@@ -40,27 +40,32 @@ internal fun validateRegistrationSubscription(
     environment: String,
     now: Instant,
 ) {
-    if (subscription?.status == "active" && purpose != "replace_card") throw ConflictException("이미 이용 중인 구독입니다")
-    if (purpose == "replace_card") requireReplaceableSubscription(subscription, planId, environment)
+    if (purpose == "replace_card") {
+        if (!subscription.allowsCardReplacement(planId, environment)) {
+            throw ConflictException("카드를 변경할 구독이 없습니다")
+        }
+        return
+    }
+    validatePurchaseSubscription(subscription, planId, environment, now)
+}
+
+private fun validatePurchaseSubscription(
+    subscription: Subscription?,
+    planId: String,
+    environment: String,
+    now: Instant,
+) {
+    if (subscription?.status == "active") throw ConflictException("이미 이용 중인 구독입니다")
     val samePlan = subscription?.planId == planId && subscription.provider == environment
-    // 여기에 닿는 것은 신규 구매뿐이다 — `replace_card` 의 다른 플랜은 위
-    // `requireReplaceableSubscription` 이 「카드를 변경할 구독이 없습니다」로 먼저 거절한다.
-    // 플랜을 바꾸는 길은 갱신 중단 뒤 이용 기간이 끝나고 새로 결제하는 것 하나다.
     if (subscription?.status == "canceling" && subscription.cycleEndsAt > now && !samePlan) {
         throw ConflictException("현재 이용 기간이 끝난 뒤 다른 플랜을 결제할 수 있습니다")
     }
 }
 
-private fun requireReplaceableSubscription(
-    subscription: Subscription?,
+internal fun Subscription?.allowsCardReplacement(
     planId: String,
     environment: String,
-) {
-    val samePlan = subscription?.provider == environment && subscription.planId == planId
-    if (!samePlan || subscription.status !in listOf("active", "canceling", "past_due")) {
-        throw ConflictException("카드를 변경할 구독이 없습니다")
-    }
-}
+): Boolean = this?.provider == environment && this.planId == planId && status in listOf("active", "past_due")
 
 @Suppress("ThrowsCount") // Each persisted state has a distinct recovery instruction.
 internal fun validatePreviousSession(previous: BillingSession?, purpose: String, environment: String) {

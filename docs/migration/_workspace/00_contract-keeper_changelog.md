@@ -1,5 +1,13 @@
 # 외부 계약 변경 기록
 
+## 2026-12-14 · 2.57.0 · 관리자 환불 정산
+
+- G2를 적용했다. [결제 환불과 크레딧 정산 개선 계획](../../plans/2026-12-14-payment-refund-settlement.md)에 근거한다.
+- 관리자 전용 `GET /admin/workspaces/{workspace_id}/payments/{id}/refund-preview`를 추가했다. 환불 실행은 기존 요청 필드를 미리보기 확인값으로 받고, 서버 산정 결과와 다르면 409로 응답한다.
+- 종료 예정 구독의 새 카드 변경은 409로 거절한다. 이미 시작된 카드 등록은 갱신을 재개하지 않는다.
+- Kotlin `AdminBillingController`와 React `src/api/subscriptions.ts`, `PaymentActions.tsx`를 같은 변경에 적용한다. 기존 화면과 함께 배포하면 환불 실행 요청이 거절될 수 있다.
+- `AuthenticationCoverageContractTest`와 `TossReachTest`에서 경로, 접근 권한 및 환불 동작을 검증한다.
+
 ## 2026-10-07 · 2.51.0 · 관리자 운영 복구
 
 - 근거: G2, [승인된 구현 계획](../../plans/2026-10-07-admin-operations-improvements.md).

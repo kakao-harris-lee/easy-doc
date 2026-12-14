@@ -20,6 +20,7 @@ object AdminEndpoints {
             "/admin/errors/events",
             "/admin/workspaces/{workspace_id}/billing/requests/{operation_id}",
             "/admin/workspaces/{workspace_id}/subscription",
+            "/admin/workspaces/{workspace_id}/payments/{id}/refund-preview",
             "/admin/workspaces/{workspace_id}/payments/{id}/refund",
             "/admin/workspaces/{workspace_id}/billing",
             "/admin/workspaces/{workspace_id}/billing/orders/{id}/sync",

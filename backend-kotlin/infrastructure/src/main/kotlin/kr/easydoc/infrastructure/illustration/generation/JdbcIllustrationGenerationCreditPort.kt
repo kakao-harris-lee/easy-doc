@@ -4,6 +4,8 @@ import kr.easydoc.application.illustration.generation.IllustrationGenerationCred
 import kr.easydoc.application.illustration.generation.IllustrationGenerationCreditReservation
 import kr.easydoc.application.illustration.generation.StoredIllustrationGenerationJob
 import kr.easydoc.core.credit.Credits
+import kr.easydoc.infrastructure.credit.CREDIT_RESERVATIONS_ALLOWED_SQL
+import kr.easydoc.infrastructure.credit.availableCredits
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.math.BigDecimal
 import java.util.UUID
@@ -15,20 +17,7 @@ class JdbcIllustrationGenerationCreditPort(
     override fun available(
         ownerId: UUID,
         workspaceId: UUID,
-    ): BigDecimal =
-        jdbc
-            .sql(
-                """
-                SELECT account.balance - account.reserved
-                FROM workspace_credit_accounts account
-                JOIN workspaces workspace ON workspace.id = account.workspace_id
-                WHERE account.workspace_id = :workspaceId AND workspace.user_id = :ownerId
-                """.trimIndent(),
-            ).param("workspaceId", workspaceId)
-            .param("ownerId", ownerId)
-            .query { rs, _ -> rs.getBigDecimal(1) }
-            .optional()
-            .orElse(BigDecimal.ZERO)
+    ): BigDecimal = availableCredits(jdbc, ownerId, workspaceId) ?: BigDecimal.ZERO
 
     @Suppress("ReturnCount")
     override fun reserve(
@@ -39,7 +28,9 @@ class JdbcIllustrationGenerationCreditPort(
         amount: Credits,
     ): IllustrationGenerationCreditReservation {
         if (amount.amount.signum() == 0) {
-            return IllustrationGenerationCreditReservation.Reserved(available(ownerId, workspaceId))
+            return availableCredits(jdbc, ownerId, workspaceId, lock = true)
+                ?.let { IllustrationGenerationCreditReservation.Reserved(it) }
+                ?: IllustrationGenerationCreditReservation.Insufficient(BigDecimal.ZERO)
         }
         val updated =
             jdbc
@@ -128,6 +119,7 @@ class JdbcIllustrationGenerationCreditPort(
             WHERE workspace_id = :workspaceId
               AND EXISTS (SELECT 1 FROM workspaces workspace
                           WHERE workspace.id = account.workspace_id AND workspace.user_id = :ownerId)
+              AND ($CREDIT_RESERVATIONS_ALLOWED_SQL)
               AND ((:enforced = false AND refund_reserved = 0) OR balance - reserved >= :amount)
             """.trimIndent()
 

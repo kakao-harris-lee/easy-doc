@@ -125,6 +125,7 @@ class TossBillingService(
                     store.pending(workspace)
                 }
             if (blocked) conflict("처리 중인 결제가 있습니다. 결과를 먼저 확인하세요")
+            if (store.refundRecoveryPending(workspace)) conflict("환불된 이용 기간의 작업이 끝난 뒤 결제하세요")
             val subscription = subscriptions.find(workspace)
             validateRegistrationSubscription(subscription, purpose, planId, environment, clock.instant())
             var previous = store.session(workspace)
@@ -163,6 +164,11 @@ class TossBillingService(
                 requireEnabled()
                 val current = store.session(workspace) ?: conflict("카드 등록을 다시 시작하세요")
                 val next = validateBillingCallback(current, id, customer, auth, fail, environment, clock.instant())
+                if (current.purpose == "replace_card" && current.state == "authorizing" &&
+                    !subscriptions.find(workspace).allowsCardReplacement(current.planId, environment)
+                ) {
+                    conflict("카드를 변경할 구독이 없습니다")
+                }
                 if (next != current) store.saveSession(next)
                 next
             }
@@ -184,14 +190,11 @@ class TossBillingService(
             val current = store.session(workspace) ?: conflict("카드 등록을 다시 시작하세요")
             if (current.id != id || current.state !in listOf("issuing", "active")) conflict("카드 등록 상태가 바뀌었습니다")
             if (current.state == "active") return@owned
-            store.saveSession(
-                current.copy(billingKey = key.key, cardLastFour = key.lastFour, state = "active", authKey = null),
-            )
-            val subscription = subscriptions.find(workspace)
-            if (current.purpose == "replace_card" && subscription != null) {
-                replaceSubscriptionCard(current, subscription)
-                return@owned // A paid period is preserved; a suspended subscription waits for a new approval.
+            if (current.purpose == "replace_card") {
+                replaceSubscriptionCard(current, key)
+                return@owned
             }
+            store.saveSession(current.withIssuedCard(key, "active"))
             val selected = plan(current.planId)
             val now = clock.instant()
             store.saveOrder(
@@ -210,10 +213,23 @@ class TossBillingService(
         process(id)
     }
 
+    private fun BillingSession.withIssuedCard(
+        key: IssuedBillingCard,
+        state: String,
+    ): BillingSession = copy(billingKey = key.key, cardLastFour = key.lastFour, state = state, authKey = null)
+
     private fun replaceSubscriptionCard(
         session: BillingSession,
-        subscription: Subscription,
+        key: IssuedBillingCard,
     ) {
+        val subscription = subscriptions.find(session.workspaceId)
+        if (subscription == null || !subscription.allowsCardReplacement(session.planId, session.environment)) {
+            // The subscription can close while Toss is issuing the replacement key.
+            store.saveSession(session.withIssuedCard(key, "revoking"))
+            return
+        }
+
+        store.saveSession(session.withIssuedCard(key, "active"))
         if (subscription.status == "past_due") {
             val now = clock.instant()
             store.saveOrder(
@@ -229,7 +245,6 @@ class TossBillingService(
                 ),
             )
         } else {
-            subscriptions.save(subscription.copy(status = "active"))
             store.latestOrder(session.workspaceId)?.takeIf { it.status == "scheduled" }?.let {
                 store.saveOrder(it.copy(nextAttemptAt = clock.instant()))
             }
@@ -389,6 +404,10 @@ class TossBillingService(
             if (current.id == id && current.previousBillingKey != null &&
                 current.state in listOf("authorizing", "issuing")
             ) {
+                if (!subscriptions.find(workspace).allowsCardReplacement(current.planId, current.environment)) {
+                    store.saveSession(current.copy(state = "revoking", authKey = null))
+                    return@owned
+                }
                 store.saveSession(
                     current.copy(
                         billingKey = current.previousBillingKey,
@@ -597,12 +616,15 @@ class TossBillingService(
      * 걸지 않고 자동 청구 플래그만 본다.
      */
     private fun chargeAllowed(order: BillingOrder): Boolean =
-        enabled &&
+        enabled && !store.refundRecoveryPending(order.workspaceId) &&
             when (order.kind) {
-                "renewal" -> autoChargeEnabled
+                "renewal" -> autoChargeEnabled && !renewalStopped(order.workspaceId)
                 "charge" -> purchaseAllowed(order.workspaceId) && sellable(order.planId)
                 else -> false
             }
+
+    private fun renewalStopped(workspace: UUID): Boolean =
+        subscriptions.find(workspace)?.status in listOf("canceling", "expired")
 
     @Suppress("ThrowsCount") // Missing durable credentials must stop an external charge.
     private fun chargeResult(order: BillingOrder): TossPayment {
@@ -637,13 +659,16 @@ class TossBillingService(
         validate(original, payment)
         val remaining = order.previousRemaining - order.amount
         if (payment.remainingAmount == remaining) return payment
-        if (payment.remainingAmount != order.previousRemaining ||
-            retryWindowElapsed(order.createdAt)
-        ) {
+        if (payment.remainingAmount != order.previousRemaining || !refundRequestAllowed(order)) {
             throw TossUncertain()
         }
-        return gateway.refund(payment.key, order.amount, order.id)
+        return gateway.refund(payment.key, order.amount, order.id, expectedRemaining = payment.remainingAmount)
     }
+
+    private fun refundRequestAllowed(order: BillingOrder): Boolean =
+        !retryWindowElapsed(order.createdAt) &&
+            order.status in FAILURE_SOURCE_STATUSES &&
+            store.refundAuthorized(order.id)
 
     private fun paymentEvent(
         owner: UUID,
@@ -729,6 +754,9 @@ class TossBillingService(
                 if (order.kind in listOf("charge", "renewal") &&
                     latestOriginal.status in UNSETTLED_ORDER_STATUSES && payment.status == "DONE"
                 ) {
+                    if (store.refundRecoveryPending(order.workspaceId)) {
+                        return@owned deferApproval(latestOriginal, payment, owner)
+                    }
                     grantApprovedPeriod(original, payment, owner)
                     events += paymentEvent(owner, savedOriginal, approvedKind(savedOriginal))
                 }
@@ -750,6 +778,21 @@ class TossBillingService(
                 events
             }
         notifyAll(events)
+    }
+
+    private fun deferApproval(
+        order: BillingOrder,
+        payment: TossPayment,
+        owner: UUID,
+    ): List<OperatorNotificationEvent.Payment> {
+        // The approval is recorded on the order without overwriting credits held by earlier work.
+        val review = order.copy(status = "manual_review", payment = payment)
+        store.saveOrder(review)
+        return if (order.status == "manual_review") {
+            emptyList()
+        } else {
+            listOf(paymentEvent(owner, review, OperatorPaymentKind.PAYMENT_MANUAL_REVIEW))
+        }
     }
 
     private fun grantApprovedPeriod(
@@ -809,7 +852,8 @@ class TossBillingService(
                 val event = failedOrderEvent(owner, current)
                 store.saveOrder(current.copy(status = "failed"))
                 if (order.kind in listOf("charge", "renewal")) {
-                    if (requiresCard) {
+                    val stoppedRenewal = order.kind == "renewal" && renewalStopped(order.workspaceId)
+                    if (requiresCard && !stoppedRenewal) {
                         store.session(order.workspaceId)?.let {
                             store.saveSession(it.copy(state = "needs_card"))
                         }
@@ -832,7 +876,13 @@ class TossBillingService(
                         }
                         return@owned listOfNotNull(event)
                     }
-                    scheduleRenewalFailure(order)
+                    if (stoppedRenewal) {
+                        store.session(order.workspaceId)?.takeIf { it.state == "cancel_requested" }?.let {
+                            store.saveSession(it.copy(state = "revoking", authKey = null))
+                        }
+                    } else {
+                        scheduleRenewalFailure(order)
+                    }
                 }
                 listOfNotNull(event)
             }
@@ -923,12 +973,13 @@ class TossBillingService(
         ) {
             throw TossUncertain()
         }
-        if (
-            payment.key.reveal().isBlank() ||
-            payment.status !in listOf("DONE", "CANCELED", "PARTIAL_CANCELED")
-        ) {
-            throw TossUncertain()
-        }
+        val expectedStatus =
+            when (payment.remainingAmount) {
+                order.amount -> "DONE"
+                0 -> "CANCELED"
+                else -> "PARTIAL_CANCELED"
+            }
+        if (payment.key.reveal().isBlank() || payment.status != expectedStatus) throw TossUncertain()
     }
 
     @Suppress("ReturnCount") // Unsupported and unchanged transitions are notification no-ops.

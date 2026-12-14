@@ -61,6 +61,7 @@ data class CreditAccountRow(
     val allowance: BigDecimal = BigDecimal.ZERO,
     val cycleStartedAt: Instant = Instant.EPOCH,
     val cycleEndsAt: Instant? = null,
+    val reservationsBlocked: Boolean = false,
 )
 
 /**

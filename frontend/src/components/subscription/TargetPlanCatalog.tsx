@@ -198,8 +198,7 @@ export function TargetPlanCatalog({
         )}
         {subscribed ? (
           <p className="mt-3 text-sm text-muted-foreground">
-            이미 이용 중인 구독이 있습니다. 구독 상태와 결제 카드는 위 구독 정보에서 확인·변경할 수
-            있습니다.
+            이미 이용 중인 구독이 있습니다. 위 구독 정보에서 구독 상태와 결제 카드를 확인하세요.
           </p>
         ) : checkoutEnabled ? (
           <Button

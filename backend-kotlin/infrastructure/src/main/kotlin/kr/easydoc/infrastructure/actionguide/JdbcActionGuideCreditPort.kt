@@ -4,6 +4,8 @@ import kr.easydoc.application.actionguide.ActionGuideCreditPort
 import kr.easydoc.application.actionguide.ActionGuideCreditReservation
 import kr.easydoc.application.actionguide.StoredActionGuideJob
 import kr.easydoc.core.credit.Credits
+import kr.easydoc.infrastructure.credit.CREDIT_RESERVATIONS_ALLOWED_SQL
+import kr.easydoc.infrastructure.credit.availableCredits
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.math.BigDecimal
 import java.util.UUID
@@ -16,20 +18,7 @@ class JdbcActionGuideCreditPort(
     override fun available(
         ownerId: UUID,
         workspaceId: UUID,
-    ): BigDecimal =
-        jdbc
-            .sql(
-                """
-                SELECT account.balance - account.reserved
-                FROM workspace_credit_accounts account
-                JOIN workspaces workspace ON workspace.id = account.workspace_id
-                WHERE account.workspace_id = :workspaceId AND workspace.user_id = :ownerId
-                """.trimIndent(),
-            ).param("workspaceId", workspaceId)
-            .param("ownerId", ownerId)
-            .query { rs, _ -> rs.getBigDecimal(1) }
-            .optional()
-            .orElse(BigDecimal.ZERO)
+    ): BigDecimal = availableCredits(jdbc, ownerId, workspaceId) ?: BigDecimal.ZERO
 
     override fun reserve(
         ownerId: UUID,
@@ -132,6 +121,7 @@ class JdbcActionGuideCreditPort(
                   SELECT 1 FROM workspaces workspace
                   WHERE workspace.id = account.workspace_id AND workspace.user_id = :ownerId
               )
+              AND ($CREDIT_RESERVATIONS_ALLOWED_SQL)
               AND ((:enforced = false AND refund_reserved = 0) OR balance - reserved >= :amount)
             """.trimIndent()
 

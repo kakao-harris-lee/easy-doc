@@ -227,3 +227,34 @@ it('backs off persistent deletion polling to thirty seconds without polling manu
     vi.useRealTimers()
   }
 })
+
+it('결제 원 승인과 환불 확인을 주문 종류별로 표시한다', async () => {
+  vi.mocked(getAdminBilling).mockResolvedValue({
+    orders: [
+      {
+        id: 'renewed',
+        kind: 'renewal',
+        status: 'paid',
+        amount: 99000,
+        created_at: '',
+        environment: 'toss_test',
+        needs_review: false,
+      },
+      {
+        id: 'recovered',
+        kind: 'refund',
+        status: 'paid',
+        amount: 99000,
+        created_at: '',
+        environment: 'toss_test',
+        needs_review: false,
+      },
+    ],
+    operations: [],
+  })
+  render(<AdminBillingPanel workspaceId="w" onChanged={vi.fn()} />)
+  expect(
+    await screen.findByText('테스트 · 갱신 결제 · renewed · 99,000원 · 원 승인 확인'),
+  ).toBeVisible()
+  expect(screen.getByText('테스트 · 환불 · recovered · 99,000원 · 카드 환불 확인')).toBeVisible()
+})

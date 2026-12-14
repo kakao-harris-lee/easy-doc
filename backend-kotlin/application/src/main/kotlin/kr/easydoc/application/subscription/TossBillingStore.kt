@@ -70,6 +70,12 @@ interface TossBillingStore {
 
     fun pending(workspace: UUID): Boolean
 
+    /** Only a pending refund approved against current policy can create a provider cancellation. */
+    fun refundAuthorized(operation: UUID): Boolean = false
+
+    /** In-flight credit reservations still belong to a refunded cycle. */
+    fun refundRecoveryPending(workspace: UUID): Boolean = false
+
     fun claim(
         id: UUID,
         now: Instant,

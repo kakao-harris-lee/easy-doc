@@ -13,6 +13,7 @@ import kr.easydoc.application.admin.AdminMonthlyUsage
 import kr.easydoc.application.admin.AdminPaymentEventItem
 import kr.easydoc.application.admin.AdminPaymentEventPage
 import kr.easydoc.core.exceptions.NotFoundException
+import kr.easydoc.infrastructure.credit.CREDIT_RESERVATIONS_ALLOWED_SQL
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -54,15 +55,17 @@ class JdbcAdminMonthlyReportRepository(
             jdbc
                 .sql(
                     """
-            SELECT a.*, s.status AS subscription_status FROM workspace_credit_accounts a
-            LEFT JOIN workspace_subscriptions s ON s.workspace_id = a.workspace_id WHERE a.workspace_id = :id
+            SELECT account.*, s.status AS subscription_status,
+              CASE WHEN ($CREDIT_RESERVATIONS_ALLOWED_SQL) THEN account.balance-account.reserved ELSE 0 END AS available
+            FROM workspace_credit_accounts account
+            LEFT JOIN workspace_subscriptions s ON s.workspace_id=account.workspace_id WHERE account.workspace_id=:id
         """,
                 ).param("id", id)
                 .query { rs, _ ->
                     AdminCurrentCredits(
                         rs.getBigDecimal("balance"),
                         rs.getBigDecimal("reserved"),
-                        rs.getBigDecimal("balance") - rs.getBigDecimal("reserved"),
+                        rs.getBigDecimal("available"),
                         rs.getBigDecimal("allowance"),
                         rs.instant("cycle_started_at"),
                         rs.instant("cycle_ends_at"),
@@ -155,20 +158,31 @@ class JdbcAdminMonthlyReportRepository(
                 credits.opening + credits.granted - credits.consumed - credits.expired + credits.adjustment +
                     credits.cycleNet
             ).compareTo(credits.closing) == 0
-        val missingPaymentLinks =
+        val (missingPaymentLinks, missingRefundLinks) =
             rangeQuery(
                 """
-            SELECT count(*) FROM subscription_payment_events e
-            WHERE e.workspace_id=:id AND e.kind='payment' AND NOT e.historical
+            SELECT count(*) FILTER (WHERE e.kind='payment' AND NOT EXISTS (
+                       SELECT 1 FROM credit_transactions c WHERE $PAYMENT_GRANT_LINK
+                   )) AS missing_payments,
+                   count(*) FILTER (WHERE e.kind='refund' AND NOT EXISTS (
+                       SELECT 1 FROM credit_transactions c WHERE $REFUND_RECOVERY_LINK
+                   )) AS missing_refunds
+            FROM subscription_payment_events e
+            WHERE e.workspace_id=:id AND NOT e.historical
               AND e.occurred_at>=:from AND e.occurred_at<:until
-              AND NOT EXISTS (SELECT 1 FROM credit_transactions c WHERE c.workspace_id=e.workspace_id AND c.payment_id=e.payment_id)
         """,
                 id,
                 period,
-            ).query(Int::class.java).single()
+            ).query { rs, _ -> rs.getLong("missing_payments") to rs.getLong("missing_refunds") }.single()
         val warnings =
             buildList {
                 if (missingPaymentLinks > 0) add("결제 ${missingPaymentLinks}건의 크레딧 연결을 확인해야 합니다.")
+                if (missingRefundLinks > 0) {
+                    add("환불 ${missingRefundLinks}건의 크레딧 회수 여부를 확인해야 합니다.")
+                }
+                if (current.available.compareTo(current.balance - current.reserved) != 0) {
+                    add("환불 또는 이용 기간 종료로 현재 크레딧을 사용할 수 없습니다.")
+                }
                 if (!matches) add("원장 합계와 현재 계정이 일치하지 않습니다. 과거 잔액 확인이 필요합니다.")
                 if (!equation) add("월별 증감 합계 확인이 필요합니다.")
                 if (credits.legacyCycleCount > 0) add("과거 주기 변경은 지급·소멸 분해 없이 순증감으로 표시합니다.")
@@ -363,13 +377,26 @@ class JdbcAdminMonthlyReportRepository(
     )
 
     private companion object {
+        // A payment ID identifies the original grant. Each refund needs its own recovery evidence.
+        const val PAYMENT_GRANT_LINK =
+            "c.workspace_id=e.workspace_id AND c.payment_id=e.payment_id AND c.kind='cycle_set' " +
+                "AND c.reason='plan_monthly' AND coalesce(c.granted_amount,c.balance_delta)>0"
+        const val REFUND_RECOVERY_LINK =
+            "c.workspace_id=e.workspace_id AND c.payment_id=e.payment_id " +
+                "AND c.refund_event_id=e.id AND (c.balance_delta<0 OR " +
+                "(c.kind='adjust' AND c.reason='refund' AND c.balance_delta=0 AND c.reserved_delta=0))"
+
         val PAYMENT_ROWS =
             """
             WITH payment_rows AS (
               SELECT e.id,e.payment_id,e.kind,e.amount_krw,e.is_test,e.occurred_at,
                 p.created_at AS original_created_at,p.plan_id,p.status,p.amount,p.refunded_amount,p.provider,
-                (SELECT c.id FROM credit_transactions c WHERE c.workspace_id=e.workspace_id AND c.payment_id=e.payment_id
-                 ORDER BY c.created_at,c.id LIMIT 1) AS credit_transaction_id
+                CASE e.kind
+                  WHEN 'payment' THEN (SELECT c.id FROM credit_transactions c WHERE $PAYMENT_GRANT_LINK
+                    ORDER BY c.created_at,c.id LIMIT 1)
+                  WHEN 'refund' THEN (SELECT c.id FROM credit_transactions c WHERE $REFUND_RECOVERY_LINK
+                    ORDER BY (c.balance_delta<0) DESC,c.created_at,c.id LIMIT 1)
+                END AS credit_transaction_id
               FROM subscription_payment_events e JOIN subscription_payments p ON p.workspace_id=e.workspace_id AND p.id=e.payment_id
               WHERE e.workspace_id=:id
               UNION ALL

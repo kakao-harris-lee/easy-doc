@@ -31,13 +31,14 @@ class JdbcTossBillingStore(
         this(jdbc, cipher, NoopRetainedTransactionArchiver())
 
     private val codec = BillingPayloadCodec(cipher)
+    private val refundSettlement = JdbcTossRefundSettlement(jdbc)
 
     override fun stopScheduled(workspace: UUID) {
         jdbc
             .sql(
                 """
                 UPDATE toss_billing_orders SET status='canceled' WHERE workspace_id=:workspace
-                    AND status IN ('scheduled','suspend_pending')
+                    AND (status IN ('scheduled','suspend_pending') OR (kind='renewal' AND status='pending'))
                 """.trimIndent(),
             ).param("workspace", workspace)
             .update()
@@ -306,10 +307,37 @@ class JdbcTossBillingStore(
             .update()
     }
 
+    override fun refundAuthorized(operation: UUID): Boolean =
+        jdbc
+            .sql(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM admin_billing_operations
+                    WHERE operation_id=:operation AND status='pending' AND policy_checked
+                )
+                """.trimIndent(),
+            ).param("operation", operation)
+            .query(Boolean::class.java)
+            .single()
+
+    override fun refundRecoveryPending(workspace: UUID): Boolean =
+        jdbc
+            .sql(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM workspace_credit_accounts
+                    WHERE workspace_id=:workspace AND refund_closed_payment_id IS NOT NULL AND reserved > 0
+                )
+                """.trimIndent(),
+            ).param("workspace", workspace)
+            .query(Boolean::class.java)
+            .single()
+
     override fun savePayment(
         order: BillingOrder,
         payment: TossPayment,
     ) {
+        val refunded = payment.amount - payment.remainingAmount
         val status =
             when {
                 payment.remainingAmount == 0 -> "refunded"
@@ -357,8 +385,9 @@ class JdbcTossBillingStore(
             ).param("created", (payment.approvedAt ?: order.createdAt).atOffset(ZoneOffset.UTC))
             .param("provider", order.environment)
             .param("fail", order.simulateFailure)
-            .param("refunded", payment.amount - payment.remainingAmount)
+            .param("refunded", refunded)
             .update()
+        if (refunded > previousRefundedAmount) refundSettlement.apply(order, previousRefundedAmount, refunded)
     }
 
     override fun cleanupCandidates(): List<UUID> =

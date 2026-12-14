@@ -458,6 +458,7 @@ class OwnershipPredicateGuardTest {
                 // Administrator-only billing operations and their durable worker replay; no user-facing raw store.
                 "$ADMIN/JdbcAdminBillingStore.kt | UPDATE [toss_billing_sessions]",
                 "$ADMIN/JdbcAdminBillingStore.kt | SELECT [toss_billing_orders]",
+                "$ADMIN/JdbcAdminBillingStore.kt | SELECT [toss_billing_orders]",
                 "$ADMIN/JdbcAdminBillingStore.kt | SELECT [toss_billing_orders, toss_billing_sessions]",
                 "$ADMIN/JdbcAdminBillingStore.kt | INSERT [toss_billing_sessions]",
                 "$ADMIN/JdbcAdminBillingStore.kt | UPDATE [toss_billing_sessions]",
@@ -762,6 +763,10 @@ class OwnershipPredicateGuardTest {
                 "$BILLING/JdbcTossBillingStore.kt | UPDATE [toss_billing_orders]",
                 "$BILLING/JdbcTossBillingStore.kt | SELECT [toss_billing_sessions]",
                 "$BILLING/JdbcTossBillingStore.kt | SELECT [toss_billing_sessions]",
+                // A verified refund stops renewal and card reuse under the locked workspace owner's predicate.
+                "$BILLING/JdbcTossRefundSettlement.kt | SELECT [toss_billing_orders]",
+                "$BILLING/JdbcTossRefundSettlement.kt | UPDATE [toss_billing_orders]",
+                "$BILLING/JdbcTossRefundSettlement.kt | UPDATE [toss_billing_sessions]",
             )
         // 사용량 집계(2.20.0, U2, `JdbcUsageReadRepository`)는 이 인구조사에 없다 —
         // 2026-09-08 리뷰로 `documents` 표 대신 `llm_calls`(V14)에서 문서 수·문자 수·
@@ -803,6 +808,7 @@ class OwnershipPredicateGuardTest {
                 // 가로지른다) — `AdminConversionQueryRepository` KDoc.
                 // Administrator-only billing operations and their durable worker replay; no user-facing raw store.
                 "$ADMIN/JdbcAdminBillingStore.kt | UPDATE [toss_billing_sessions]",
+                "$ADMIN/JdbcAdminBillingStore.kt | SELECT [toss_billing_orders]",
                 "$ADMIN/JdbcAdminBillingStore.kt | SELECT [toss_billing_orders]",
                 "$ADMIN/JdbcAdminBillingStore.kt | SELECT [toss_billing_orders, toss_billing_sessions]",
                 "$ADMIN/JdbcAdminBillingStore.kt | INSERT [toss_billing_sessions]",

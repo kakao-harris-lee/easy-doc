@@ -4,6 +4,8 @@ import kr.easydoc.application.illustration.suggestion.IllustrationSuggestionCred
 import kr.easydoc.application.illustration.suggestion.IllustrationSuggestionCreditReservation
 import kr.easydoc.application.illustration.suggestion.StoredIllustrationSuggestionJob
 import kr.easydoc.core.credit.Credits
+import kr.easydoc.infrastructure.credit.CREDIT_RESERVATIONS_ALLOWED_SQL
+import kr.easydoc.infrastructure.credit.availableCredits
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.math.BigDecimal
 import java.util.UUID
@@ -22,20 +24,7 @@ class JdbcIllustrationSuggestionCreditPort(
     override fun available(
         ownerId: UUID,
         workspaceId: UUID,
-    ): BigDecimal =
-        jdbc
-            .sql(
-                """
-                SELECT account.balance - account.reserved
-                FROM workspace_credit_accounts account
-                JOIN workspaces workspace ON workspace.id = account.workspace_id
-                WHERE account.workspace_id = :workspaceId AND workspace.user_id = :ownerId
-                """.trimIndent(),
-            ).param("workspaceId", workspaceId)
-            .param("ownerId", ownerId)
-            .query { rs, _ -> rs.getBigDecimal(1) }
-            .optional()
-            .orElse(BigDecimal.ZERO)
+    ): BigDecimal = availableCredits(jdbc, ownerId, workspaceId) ?: BigDecimal.ZERO
 
     // 무과금·잔액 부족·정상 예약은 서로 다른 결과라 갈래마다 끊는다.
     @Suppress("ReturnCount")
@@ -47,7 +36,9 @@ class JdbcIllustrationSuggestionCreditPort(
         amount: Credits,
     ): IllustrationSuggestionCreditReservation {
         if (amount.amount.signum() == 0) {
-            return IllustrationSuggestionCreditReservation.Reserved(available(ownerId, workspaceId))
+            return availableCredits(jdbc, ownerId, workspaceId, lock = true)
+                ?.let { IllustrationSuggestionCreditReservation.Reserved(it) }
+                ?: IllustrationSuggestionCreditReservation.Insufficient(BigDecimal.ZERO)
         }
         val updated =
             jdbc
@@ -146,6 +137,7 @@ class JdbcIllustrationSuggestionCreditPort(
                   SELECT 1 FROM workspaces workspace
                   WHERE workspace.id = account.workspace_id AND workspace.user_id = :ownerId
               )
+              AND ($CREDIT_RESERVATIONS_ALLOWED_SQL)
               AND ((:enforced = false AND refund_reserved = 0) OR balance - reserved >= :amount)
             """.trimIndent()
 

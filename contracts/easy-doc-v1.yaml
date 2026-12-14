@@ -41,7 +41,7 @@ openapi: 3.1.0
 
 info:
   title: Easy-Read AI API
-  version: "2.56.0"
+  version: "2.57.0"
   x-baselined-at: "2026-08-12"       # 초판 기준선을 뜬 날 (동결일이 아니다)
   x-rebased-at: "2026-08-12"         # 계약의 성격을 "개선 대상"으로 다시 정의한 날
   x-source-runtime: "Python 3.12 / FastAPI (app/main.py) — 과거 참고 구현이었고 2026-08-24 저장소에서 제거됨(git 태그 pre-python-removal-20260824). 기준선 출처였을 뿐 정답이 아니었다"
@@ -49,7 +49,7 @@ info:
   description: |
     공공기관용 '쉬운 글' 자동 변환 서비스의 HTTP 계약 v1.
 
-    **HTTP 오퍼레이션은 105개다** — 제품 104개 + 헬스 체크 1개.
+    **HTTP 오퍼레이션은 120개다** — 제품 119개 + 헬스 체크 1개.
     2.53.0은 관리자 처리할 일·메일 복구·요청 상태·오류 페이지와 서버 필터를 추가한다.
     2.49.0은 관리자 월별 결산·결제 이벤트 조회와 동시성·멱등성 검증 크레딧 조정을 추가한다.
     2.48.0은 실제 행동 분석·항목별 검토·두 모드 보완·전체 반영과 이전 본문 조회를 추가한다.
@@ -1942,7 +1942,9 @@ paths:
       tags: [subscriptions]
       security: [{ HTTPBearer: [] }]
       summary: beginTossBilling
-      description: 저장된 결제 환경의 토스 자격증명을 사용한다. 인증·소유권·이메일 인증·휴대폰 인증을 먼저 검사한다. 승인 확인 후 이용량을 한 번만 반영한다.
+      description: |
+        저장된 결제 환경의 토스 자격증명을 사용한다. 인증·소유권·이메일 인증·휴대폰 인증을 먼저 검사한다.
+        승인 확인 후 이용량을 한 번만 반영한다. 종료 예정인 구독에서 새 카드 변경 요청은 409로 거절한다.
       requestBody:
         required: true
         content:
@@ -2091,7 +2093,10 @@ paths:
       tags: [subscriptions]
       security: [{ HTTPBearer: [] }]
       summary: 로그인 후 원래 카드 등록과 결제 세션 완료
-      description: 사용자·작업공간·결제 환경을 검사한다. 인증값은 10분 동안 유효하며 완료 시 즉시 제거하고 만료 자료는 1분 주기 정리로 제거한다. 완료된 복구 식별자는 24시간 동안 같은 소유자의 결과 재조회에만 사용한다. 재요청은 새 주문을 만들지 않는다.
+      description: |
+        사용자·작업공간·결제 환경을 검사한다. 인증값은 10분 동안 유효하며 완료 시 즉시 제거하고 만료 자료는 1분 주기 정리로 제거한다.
+        완료된 복구 식별자는 24시간 동안 같은 소유자의 결과 재조회에만 사용한다. 재요청은 새 주문을 만들지 않는다.
+        카드 변경이 이미 시작된 뒤 구독 갱신을 중단했다면 콜백 처리로 갱신이 재개되지 않는다.
       requestBody:
         required: true
         content:
@@ -2119,7 +2124,9 @@ paths:
       tags: [subscriptions]
       security: [{ HTTPBearer: [] }]
       summary: completeTossBilling
-      description: 저장된 결제 환경의 토스 자격증명을 사용한다. 인증과 소유권을 먼저 검사한다. 승인 확인 후 이용량을 한 번만 반영한다.
+      description: |
+        저장된 결제 환경의 토스 자격증명을 사용한다. 인증과 소유권을 먼저 검사한다. 승인 확인 후 이용량을 한 번만 반영한다.
+        카드 변경이 이미 시작된 뒤 구독 갱신을 중단했다면 카드 등록 완료로 갱신이 재개되지 않는다.
       requestBody:
         required: true
         content:
@@ -2330,6 +2337,47 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/workspaces/{workspace_id}/payments/{id}/refund-preview:
+    parameters:
+      - name: workspace_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: previewTossRefund
+      tags: [admin]
+      security: [{ HTTPBearer: [] }]
+      x-admin-only: true
+      summary: 관리자 카드 환불 미리보기
+      description: |
+        관리자 확인 후 해당 작업 공간의 결제를 조회한다. 서버가 원거래의 지급·사용 내역과 환불 정책에 따라
+        환불액, 회수 크레딧, 갱신 중단 여부를 산정한다. 자동 환불을 진행할 수 없는 결제는 allowed=false,
+        환불액과 회수량 0, 제한 사유를 반환한다. 미리보기는 카드 취소나 크레딧 회수를 실행하지 않는다.
+      responses:
+        '200':
+          description: 환불 산정 결과와 확인 버전
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Content-Type-Options: { $ref: '#/components/headers/XContentTypeOptions' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminRefundPreview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 관리자 권한 필요
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: 작업 공간에 해당 결제가 없음
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
   /admin/workspaces/{workspace_id}/payments/{id}/refund:
     parameters:
       - name: workspace_id
@@ -2346,7 +2394,11 @@ paths:
       security: [{ HTTPBearer: [] }]
       x-admin-only: true
       summary: refundTossPayment
-      description: 저장된 결제 환경의 토스 자격증명을 사용한다. 인증과 소유권을 먼저 검사한다. 승인 확인 후 이용량을 한 번만 반영한다.
+      description: |
+        관리자 확인 후 해당 작업 공간의 결제를 검증한다. 서버가 환불액·회수 크레딧·갱신 중단 여부를
+        다시 산정한다. 자동 환불 제한 또는 확인값 불일치는 카드 취소 요청 전에 409를 반환한다.
+        저장된 결제 환경으로 카드 취소를 요청하고 확정 후 해당 결제의 크레딧 회수와 갱신 중단을 한 번 반영한다.
+        같은 작업 ID와 내용으로 재요청하면 기존 작업의 결과를 반환하고 내용이 다르면 409를 반환한다.
       requestBody:
         required: true
         content:
@@ -7810,17 +7862,31 @@ components:
         customer_key: { type: string, format: uuid }
         auth_key: { type: string, minLength: 1, maxLength: 300 }
         simulate_failure: { type: [boolean, 'null'], default: false }
+    AdminRefundPreview:
+      type: object
+      required: [payment_id, original_amount, granted_credits, used_credits, recovery_credits, amount, stop_renewal, expected_revision, allowed, blocked_reason]
+      properties:
+        payment_id: { type: string, format: uuid }
+        original_amount: { type: integer, minimum: 0, description: 원 승인 금액(원) }
+        granted_credits: { type: number, minimum: 0 }
+        used_credits: { type: number, minimum: 0 }
+        recovery_credits: { type: number, minimum: 0, multipleOf: 0.1 }
+        amount: { type: integer, minimum: 0, description: 산정 환불액(원) }
+        stop_renewal: { type: boolean }
+        expected_revision: { type: integer, format: int64, minimum: 0 }
+        allowed: { type: boolean }
+        blocked_reason: { type: [string, 'null'], description: 자동 환불이 제한될 때 표시할 사유 }
     TossRefundRequest:
       type: object
       additionalProperties: false
       required: [operation_id, amount, recovery_credits, stop_renewal, reason, expected_revision]
       properties:
         operation_id: { type: string, format: uuid }
-        amount: { type: integer, minimum: 1 }
-        recovery_credits: { type: number, minimum: 0, multipleOf: 0.1 }
-        stop_renewal: { type: boolean }
+        amount: { type: integer, minimum: 1, description: 미리보기에서 확인한 환불액(원) }
+        recovery_credits: { type: number, minimum: 0, multipleOf: 0.1, description: 미리보기에서 확인한 회수량 }
+        stop_renewal: { type: boolean, description: 미리보기에서 확인한 갱신 중단 여부 }
         reason: { type: string, minLength: 1, maxLength: 200 }
-        expected_revision: { type: integer, format: int64, minimum: 0 }
+        expected_revision: { type: integer, format: int64, minimum: 0, description: 미리보기에서 확인한 버전 }
     TossSession:
       type: object
       required: [session_id, customer_key, client_key, billing_environment]
@@ -11770,6 +11836,20 @@ components:
 # 변경 이력
 # =============================================================================
 x-changelog:
+  - version: "2.57.0"
+    date: "2026-12-14"
+    revision: "PAYMENT-REFUND-SETTLEMENT"
+    author: codex
+    change: |
+      관리자 환불 미리보기를 추가한다. 환불 실행은 서버 산정값과 버전을 확인한다.
+      종료 예정 구독의 새 카드 변경은 409로 거절하고, 이미 시작된 카드 등록은 갱신을 재개하지 않는다.
+    ground: |
+      G2. 환불 완료 후 크레딧이 남거나 다음 청구가 유지되는 결함을 해결한다.
+      docs/plans/2026-12-14-payment-refund-settlement.md에 정책과 회귀 검증을 기록했다.
+    compatibility: |
+      기존 환불 요청 필드는 유지한다. 클라이언트는 직접 값을 정하는 대신 미리보기 결과를 보내야 한다.
+      Kotlin 관리자 API와 React 환불 화면을 함께 적용한다.
+      AuthenticationCoverageContractTest와 TossReachTest가 경로, 권한 및 환불 동작을 확인한다.
   - version: "2.56.0"
     date: "2026-12-11"
     revision: "CALLBACK-ALWAYS-REDIRECTS"

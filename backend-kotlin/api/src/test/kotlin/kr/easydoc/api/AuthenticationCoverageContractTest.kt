@@ -1,6 +1,7 @@
 package kr.easydoc.api
 
 import kr.easydoc.api.admin.AdminEndpoints
+import kr.easydoc.api.admin.AdminOperationCatalog
 import kr.easydoc.api.auth.AuthenticatedEndpoints
 import kr.easydoc.api.config.PrivateResponseHeadersConfig
 import kr.easydoc.api.support.AuthSliceBeans
@@ -152,6 +153,17 @@ class AuthenticationCoverageContractTest {
     }
 
     @Test
+    fun `환불 미리보기 경로는 관리자 전용이고 계약 이름으로 접속을 기록한다`() {
+        val method = "get"
+        assertThat(servedOperations()).contains(REFUND_PREVIEW_PATH to method)
+        assertThat(ContractSpec.adminOnly(REFUND_PREVIEW_PATH, method)).isTrue()
+        assertThat(requiresAuth(REFUND_PREVIEW_PATH, method)).isTrue()
+        assertThat(ContractSpec.responseStatuses(REFUND_PREVIEW_PATH, method)).contains("401", "403", "404", "422")
+        assertThat(AdminOperationCatalog.operationIdFor(method, REFUND_PREVIEW_PATH))
+            .isEqualTo(ContractSpec.text("paths", REFUND_PREVIEW_PATH, method, "operationId"))
+    }
+
+    @Test
     @DisplayName("서블릿 오류 디스패치 경로만 제외되며, 그 값은 설정에서 온다")
     fun `제외 경로가 설정에서 온다`() {
         val errorPath = servletErrorPath()
@@ -187,6 +199,7 @@ class AuthenticationCoverageContractTest {
 
     private companion object {
         const val ME_PATH = "/auth/me"
+        const val REFUND_PREVIEW_PATH = "/admin/workspaces/{workspace_id}/payments/{id}/refund-preview"
 
         /** `server.error.path` 가 비었을 때 서블릿 컨테이너가 쓰는 값. */
         const val DEFAULT_ERROR_PATH = "/error"

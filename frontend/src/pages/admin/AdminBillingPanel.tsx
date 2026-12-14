@@ -10,6 +10,26 @@ import { useAdminOperationKey, readOperation, saveOperation } from './adminOpera
 import { AdminPendingRefunds } from './AdminPendingRefunds'
 import { Button } from '../../components/ui/Button'
 
+const orderKinds: Record<string, string> = {
+  charge: '최초 결제',
+  renewal: '갱신 결제',
+  refund: '환불',
+}
+const orderStatuses: Record<string, string> = {
+  pending: '대기',
+  processing: '처리 중',
+  scheduled: '예약',
+  manual_review: '확인 필요',
+  failed: '실패',
+  canceled: '취소',
+  suspend_pending: '이용 정지 대기',
+}
+const refundStatuses: Record<string, string> = {
+  pending: '처리 중',
+  completed: '완료',
+  failed: '실패',
+}
+
 export function AdminBillingPanel({
   workspaceId,
   onChanged,
@@ -221,8 +241,14 @@ export function AdminBillingPanel({
           <ul className="space-y-2">
             {view.orders.map((order) => (
               <li key={order.id}>
-                {order.environment === 'toss_live' ? '실결제' : '테스트'} · {order.id} ·{' '}
-                {order.amount.toLocaleString('ko-KR')}원 · {order.status}
+                {order.environment === 'toss_live' ? '실결제' : '테스트'} ·{' '}
+                {orderKinds[order.kind] ?? order.kind} · {order.id} ·{' '}
+                {order.amount.toLocaleString('ko-KR')}원 ·{' '}
+                {order.status === 'paid'
+                  ? order.kind === 'refund'
+                    ? '카드 환불 확인'
+                    : '원 승인 확인'
+                  : (orderStatuses[order.status] ?? order.status)}
                 {order.needs_review && (
                   <strong className="ml-2 text-danger">관리자 확인 필요</strong>
                 )}
@@ -284,8 +310,8 @@ export function AdminBillingPanel({
                 <li key={operation.operation_id}>
                   {operation.operation_id} · {operation.amount.toLocaleString('ko-KR')}원 · 회수{' '}
                   {operation.recovery_credits}크레딧 ·{' '}
-                  {operation.stop_renewal ? '갱신 중단' : '갱신 유지'} · {operation.status} ·{' '}
-                  {operation.reason}
+                  {operation.stop_renewal ? '갱신 중단' : '갱신 유지'} ·{' '}
+                  {refundStatuses[operation.status] ?? operation.status} · {operation.reason}
                 </li>
               ))}
             </ul>

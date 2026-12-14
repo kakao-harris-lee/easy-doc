@@ -299,6 +299,7 @@ class TossBillingCallbackRedirectReachTest {
                 amount,
                 amount,
                 Secret("https://example.test/receipt"),
+                approvedAt = java.time.Instant.now(),
             ).also { payments[order] = it }
 
         override fun find(order: UUID): TossPayment? = payments[order]
@@ -307,7 +308,14 @@ class TossBillingCallbackRedirectReachTest {
             paymentKey: Secret,
             amount: Int,
             operation: UUID,
-        ): TossPayment = payments.values.single { it.key == paymentKey }
+            expectedRemaining: Int,
+        ): TossPayment {
+            val payment = payments.values.single { it.key == paymentKey }
+            return payment.copy(
+                status = if (expectedRemaining == amount) "CANCELED" else "PARTIAL_CANCELED",
+                remainingAmount = expectedRemaining - amount,
+            )
+        }
 
         override fun revoke(billingKey: Secret) = Unit
     }

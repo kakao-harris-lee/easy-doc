@@ -19,7 +19,8 @@ class JdbcSubscriptionStore(private val jdbc: JdbcClient) : SubscriptionStore {
     ) {
         val found =
             jdbc
-                .sql("SELECT id FROM workspaces WHERE id = :workspace AND user_id = :owner FOR UPDATE")
+                // Serialize subscription writers and deletion while allowing credit ledger foreign-key checks.
+                .sql("SELECT id FROM workspaces WHERE id = :workspace AND user_id = :owner FOR NO KEY UPDATE")
                 .param("workspace", workspaceId)
                 .param("owner", ownerId)
                 .query(UUID::class.java)

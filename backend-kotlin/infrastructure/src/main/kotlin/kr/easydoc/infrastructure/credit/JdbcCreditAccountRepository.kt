@@ -8,6 +8,7 @@ import kr.easydoc.application.credit.ReservationResult
 import kr.easydoc.core.credit.CreditReason
 import kr.easydoc.core.credit.CreditTransactionKind
 import kr.easydoc.core.credit.Credits
+import kr.easydoc.core.exceptions.ConflictException
 import kr.easydoc.core.exceptions.NotFoundException
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.math.BigDecimal
@@ -16,6 +17,42 @@ import java.sql.Timestamp
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
+
+// Every new credit reservation and its balance read use the same account alias and eligibility.
+internal const val CREDIT_RESERVATIONS_ALLOWED_SQL =
+    """
+    account.refund_closed_payment_id IS NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM workspace_subscriptions subscription
+        WHERE subscription.workspace_id = account.workspace_id
+          AND subscription.status IN ('active', 'canceling')
+          AND subscription.cycle_ends_at <= statement_timestamp()
+    )
+    """
+
+internal fun availableCredits(
+    jdbc: JdbcClient,
+    ownerId: UUID,
+    workspaceId: UUID,
+    lock: Boolean = false,
+): BigDecimal? {
+    val rowLock = if (lock) "FOR UPDATE OF account" else ""
+    return jdbc
+        .sql(
+            """
+            SELECT account.balance - account.reserved
+            FROM workspace_credit_accounts account
+            JOIN workspaces workspace ON workspace.id = account.workspace_id
+            WHERE account.workspace_id = :workspaceId AND workspace.user_id = :ownerId
+              AND ($CREDIT_RESERVATIONS_ALLOWED_SQL)
+            $rowLock
+            """.trimIndent(),
+        ).param("workspaceId", workspaceId)
+        .param("ownerId", ownerId)
+        .query { rs, _ -> rs.getBigDecimal(1) }
+        .optional()
+        .orElse(null)
+}
 
 /**
  * `workspace_credit_accounts`·`credit_transactions` 접근. 스키마는 `V15__credit_accounts.sql`
@@ -73,15 +110,7 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
             // 가용량은 **음수일 수 있다**(집행이 꺼진 이전 요청들이 잔액을 이미 음수로
             // 만들어 둔 상태) — `coerceAtLeast(0)` 로 바닥을 씌우면 402 헤더
             // `X-Credit-Balance` 가 거짓 낙관값을 낸다(리뷰 지적).
-            val available =
-                jdbc
-                    .sql(AVAILABLE_SQL)
-                    .param("workspaceId", workspaceId)
-                    .param("ownerId", ownerId)
-                    .query { rs, _ -> rs.getBigDecimal("balance") - rs.getBigDecimal("reserved") }
-                    .optional()
-                    .orElse(BigDecimal.ZERO)
-            return ReservationResult.Insufficient(available)
+            return ReservationResult.Insufficient(availableCredits(jdbc, ownerId, workspaceId) ?: BigDecimal.ZERO)
         }
 
         val (balance, reservedTotal) = reserved.get()
@@ -180,13 +209,19 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
                     UPDATE workspace_credit_accounts
                     SET balance = balance + :credits, updated_at = now()
                     WHERE workspace_id = :workspaceId
+                      AND refund_reserved = 0
+                      AND (refund_closed_payment_id IS NULL OR reserved = 0)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM admin_billing_operations
+                          WHERE workspace_id = :workspaceId AND status = 'pending'
+                      )
                     RETURNING balance
                     """.trimIndent(),
                 ).param("workspaceId", workspaceId)
                 .param("credits", credits)
                 .query { rs, _ -> rs.getBigDecimal("balance") }
                 .optional()
-                .orElseThrow { NotFoundException(WORKSPACE_NOT_FOUND_MESSAGE) }
+                .orElseGet { rejectGrant(workspaceId) }
         val kind = if (credits.signum() >= 0) CreditTransactionKind.GRANT else CreditTransactionKind.ADJUST
         insertTransaction(
             workspaceId = workspaceId,
@@ -200,6 +235,17 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
             actorUserId = actorUserId,
         )
         return balance
+    }
+
+    private fun rejectGrant(workspaceId: UUID): Nothing {
+        val accountExists =
+            jdbc
+                .sql("SELECT EXISTS(SELECT 1 FROM workspace_credit_accounts WHERE workspace_id=:id)")
+                .param("id", workspaceId)
+                .query(Boolean::class.java)
+                .single()
+        if (!accountExists) throw NotFoundException(WORKSPACE_NOT_FOUND_MESSAGE)
+        throw ConflictException("처리 중인 환불의 크레딧 정산을 먼저 완료하세요")
     }
 
     /**
@@ -250,11 +296,17 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
     ): BigDecimal {
         // Serialize allowance replacement with refund credit reservation. A pending refund must
         // finish against the balance confirmed by its administrator, not a later paid cycle.
-        jdbc
-            .sql("SELECT workspace_id FROM workspace_credit_accounts WHERE workspace_id=:id FOR UPDATE")
-            .param("id", workspaceId)
-            .query(UUID::class.java)
-            .optional()
+        val (refundClosed, hasReservations) =
+            jdbc
+                .sql(
+                    "SELECT refund_closed_payment_id IS NOT NULL AS closed, reserved > 0 AS has_reservations " +
+                        "FROM workspace_credit_accounts WHERE workspace_id=:id FOR UPDATE",
+                ).param("id", workspaceId)
+                .query { rs, _ -> rs.getBoolean("closed") to rs.getBoolean("has_reservations") }
+                .optional()
+                .orElseThrow { NotFoundException(WORKSPACE_NOT_FOUND_MESSAGE) }
+        // Preserve the closed cycle until outstanding jobs settle against its reservations.
+        if (refundClosed && reason == CreditReason.CYCLE_END && allowance.signum() == 0) return BigDecimal.ZERO
         val refundPending =
             jdbc
                 .sql(
@@ -262,9 +314,8 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
                 ).param("id", workspaceId)
                 .query(Boolean::class.java)
                 .single()
-        if (refundPending) {
-            throw kr.easydoc.core.exceptions
-                .ConflictException("처리 중인 환불의 크레딧 정산을 먼저 완료하세요")
+        if (refundPending || (refundClosed && hasReservations)) {
+            throw ConflictException("처리 중인 환불의 크레딧 정산을 먼저 완료하세요")
         }
         val oldBalance =
             jdbc
@@ -273,6 +324,7 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
                 .param("allowance", allowance)
                 .param("cycleEndsAt", Timestamp.from(cycleEndsAt))
                 .param("renews", renews)
+                .param("opensPaidCycle", paymentId != null && allowance.signum() > 0)
                 .query { rs, _ -> rs.getBigDecimal("old_balance") }
                 .optional()
                 .orElseThrow { NotFoundException(WORKSPACE_NOT_FOUND_MESSAGE) }
@@ -304,13 +356,14 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
             jdbc
                 .sql(
                     """
-                    SELECT a.workspace_id, a.balance, a.reserved, a.signup_grant_skipped,
-                           a.allowance, a.cycle_started_at, a.cycle_ends_at,
+                    SELECT account.workspace_id, account.balance, account.reserved, account.signup_grant_skipped,
+                           account.allowance, account.cycle_started_at, account.cycle_ends_at,
+                           NOT ($CREDIT_RESERVATIONS_ALLOWED_SQL) AS reservations_blocked,
                            u.email_verified_at IS NOT NULL AS email_verified
-                    FROM workspace_credit_accounts a
-                    JOIN workspaces w ON w.id = a.workspace_id
+                    FROM workspace_credit_accounts account
+                    JOIN workspaces w ON w.id = account.workspace_id
                     JOIN users u ON u.id = w.user_id
-                    WHERE a.workspace_id = :workspaceId AND w.user_id = :ownerId
+                    WHERE account.workspace_id = :workspaceId AND w.user_id = :ownerId
                     """.trimIndent(),
                 ).param("workspaceId", workspaceId)
                 .param("ownerId", ownerId)
@@ -343,6 +396,7 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
             allowance = account.allowance,
             cycleStartedAt = account.cycleStartedAt,
             cycleEndsAt = account.cycleEndsAt,
+            reservationsBlocked = account.reservationsBlocked,
         )
     }
 
@@ -355,6 +409,7 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
         val allowance: BigDecimal,
         val cycleStartedAt: Instant,
         val cycleEndsAt: Instant?,
+        val reservationsBlocked: Boolean,
     )
 
     private fun toAccountSnapshot(rs: ResultSet): AccountSnapshot =
@@ -366,6 +421,7 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
             allowance = rs.getBigDecimal("allowance"),
             cycleStartedAt = rs.getObject("cycle_started_at", OffsetDateTime::class.java).toInstant(),
             cycleEndsAt = rs.getObject("cycle_ends_at", OffsetDateTime::class.java)?.toInstant(),
+            reservationsBlocked = rs.getBoolean("reservations_blocked"),
         )
 
     /**
@@ -483,21 +539,13 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
          */
         val RESERVE_SQL =
             """
-            UPDATE workspace_credit_accounts
+            UPDATE workspace_credit_accounts account
             SET reserved = reserved + :amount, updated_at = now()
             WHERE workspace_id = :workspaceId
               AND EXISTS (SELECT 1 FROM workspaces WHERE id = :workspaceId AND user_id = :ownerId)
+              AND ($CREDIT_RESERVATIONS_ALLOWED_SQL)
               AND ((:enforced = false AND refund_reserved = 0) OR balance - reserved >= :amount)
             RETURNING balance, reserved
-            """.trimIndent()
-
-        /** 예약 실패 뒤 잔여 가용량을 계산하려고 다시 읽는 질의. 예약과 같은 소유 술어다. */
-        val AVAILABLE_SQL =
-            """
-            SELECT a.balance, a.reserved
-            FROM workspace_credit_accounts a
-            WHERE a.workspace_id = :workspaceId
-              AND EXISTS (SELECT 1 FROM workspaces WHERE id = :workspaceId AND user_id = :ownerId)
             """.trimIndent()
 
         /**
@@ -517,6 +565,8 @@ class JdbcCreditAccountRepository(private val jdbc: JdbcClient) : CreditAccountR
                 cycle_started_at = now(),
                 cycle_ends_at = :cycleEndsAt,
                 cycle_renews = :renews,
+                refund_closed_payment_id = CASE WHEN :opensPaidCycle THEN NULL ELSE a.refund_closed_payment_id END,
+                refund_closed_event_id = CASE WHEN :opensPaidCycle THEN NULL ELSE a.refund_closed_event_id END,
                 updated_at = now()
             FROM old
             WHERE a.workspace_id = :workspaceId
