@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>관리자 UX 화면 비교</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #18283b;
+      --muted: #4e5e70;
+      --line: #ccd6e0;
+      --surface: #fff;
+      --background: #f3f6fa;
+      --accent: #124f8f;
+      --tint: #e8f1fd;
+      --warning: #784000;
+      --warning-bg: #fff2dc;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 1rem; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--background);
+      font-family: system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+      font-size: 1rem;
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:focus-visible, .scroll-capture:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+    h1, h2, h3, p, figure { margin: 0; }
+    h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.2; }
+    h2 { font-size: clamp(1.5rem, 4vw, 2.15rem); line-height: 1.25; }
+    h3 { font-size: 1.125rem; }
+    strong { font-weight: 750; }
+    ul { padding-inline-start: 1.2rem; margin: .5rem 0 0; }
+    li + li { margin-block-start: .55rem; }
+    .container { width: min(100% - 2rem, 78rem); margin-inline: auto; }
+    .skip { position: absolute; top: .5rem; left: .5rem; translate: 0 -150%; }
+    .skip:focus { translate: 0; z-index: 1; }
+    .header { background: var(--surface); border-bottom: 1px solid var(--line); padding: 2.25rem 0 1.25rem; }
+    .header p { max-width: 74ch; margin-block-start: .8rem; color: var(--muted); }
+    .jump { display: flex; flex-wrap: wrap; gap: .55rem; margin-block-start: 1.1rem; }
+    .jump a, .button {
+      display: inline-flex; align-items: center; min-height: 2.75rem;
+      padding: .35rem .75rem; border-radius: .55rem;
+      border: 1px solid var(--line); background: var(--surface);
+    }
+    .button { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 700; }
+    main { padding: 1.5rem 0 2.5rem; }
+    section + section { margin-top: 2.6rem; }
+    .section-intro { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin-bottom: .875rem; }
+    .tag { display: inline-block; padding: .1rem .55rem; font-size: .875rem; font-weight: 700; border-radius: .375rem; }
+    .priority { color: var(--warning); background: var(--warning-bg); }
+    .proposal { color: var(--accent); background: var(--tint); }
+    .capture { color: var(--ink); background: #e9eef4; }
+    .compare, .mobile-compare { display: grid; gap: 1rem; align-items: start; }
+    .compare, .mobile-compare { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .compare + .compare { margin-block-start: 1rem; }
+    .card { min-width: 0; padding: .9rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
+    figcaption { margin-block-end: .6rem; }
+    figcaption h3 { margin-block-start: .2rem; }
+    figure a { display: block; border-radius: .4rem; }
+    img { display: block; max-width: 100%; height: auto; margin-inline: auto; border: 1px solid var(--line); border-radius: .4rem; }
+    .original { display: block; margin-block-start: .35rem; text-align: center; font-size: .95rem; font-weight: 650; }
+    .scroll-capture {
+      max-height: min(25rem, 60vh); overflow: auto;
+      border: 1px solid var(--line); border-radius: .4rem;
+    }
+    .scroll-capture img { border: 0; border-radius: 0; }
+    .note { margin-block-start: .9rem; color: var(--muted); }
+    .phone img { width: 390px; border: 0; }
+    .source { margin-block-start: .8rem; color: var(--muted); font-size: .95rem; }
+    .footer { border-top: 1px solid var(--line); padding: 1.25rem 0 2rem; background: var(--surface); }
+    .footer p { color: var(--muted); margin-block-start: .7rem; }
+    @media (max-width: 40rem) {
+      .compare, .mobile-compare { grid-template-columns: 1fr; }
+      .header { padding-block-start: 1.5rem; }
+      .card { padding: .65rem; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip button" href="#main">본문 바로가기</a>
+  <header class="header">
+    <div class="container">
+      <h1>관리자 UX 화면 비교</h1>
+      <p>현행 프런트엔드와 개선 시안을 로컬 모의 데이터로 캡처했다. 작업 건수, 고객, 상품, 금액은 서로 다른 가상 사례다. 이 자료에서는 화면과 조치 경로를 비교하며 운영 지표와 환불 정책의 정확성은 검증하지 않았다.</p>
+      <nav class="jump" aria-label="비교 항목">
+        <a href="#tasks">처리할 일</a>
+        <a href="#customer">고객 상세</a>
+        <a href="#billing">환불과 크레딧</a>
+        <a href="#mobile">모바일</a>
+        <a href="prototype.html">시안 열기</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container" id="main">
+    <section id="tasks" aria-labelledby="tasks-heading">
+      <div class="section-intro">
+        <h2 id="tasks-heading">1. 처리할 일</h2>
+        <span class="tag priority">우선 1 · 업무 시작점</span>
+      </div>
+      <div class="compare">
+        <figure class="card">
+          <figcaption><span class="tag capture">현행 코드 · 로컬</span><h3>가로 탭과 작업 카드</h3></figcaption>
+          <a href="screens/01-tasks-desktop.png"><img width="1440" height="960" src="screens/01-tasks-desktop.png" alt="현행 처리할 일. 상단 가로 탭 아래에 상태 입력란과 환불 원시 코드가 포함된 작업 카드가 있다."><span class="original">현행 데스크톱 전체 이미지 열기</span></a>
+          <ul>
+            <li><strong>장점</strong> 기본 화면에 판단할 업무와 다음 조치가 바로 보인다.</li>
+            <li><strong>관찰</strong> 환불·확인 상태·실결제가 각각 원시 코드로 나오고, 고객을 별도 탭에서 찾는다.</li>
+          </ul>
+        </figure>
+        <figure class="card">
+          <figcaption><span class="tag proposal">개선 시안 · 합성</span><h3>고객 검색과 업무 목록</h3></figcaption>
+          <a href="screens/desktop-operations.png"><img width="1440" height="1000" src="screens/desktop-operations.png" alt="제안 화면. 왼쪽 관리자 탐색과 상단 고객 검색이 있으며, 업무 목록의 열마다 한국어 상태와 다음 행동을 표시한다."><span class="original">개선 데스크톱 전체 이미지 열기</span></a>
+          <ul>
+            <li><strong>개선</strong> 상단 검색을 유지하고 종류·상태·환경을 한글 선택 목록으로 제공한다.</li>
+            <li><strong>접근성 확인</strong> 행 제목과 버튼의 목적을 명확히 읽게 하고, 상태를 색과 텍스트로 함께 구별한다.</li>
+          </ul>
+        </figure>
+      </div>
+    </section>
+
+    <section id="customer" aria-labelledby="customer-heading">
+      <div class="section-intro">
+        <h2 id="customer-heading">2. 고객 상세</h2>
+        <span class="tag priority">우선 2 · 작업공간 확인</span>
+      </div>
+      <div class="compare">
+        <figure class="card">
+          <figcaption><span class="tag capture">현행 코드 · 로컬</span><h3>목록 뒤에 이어지는 상세</h3></figcaption>
+          <div class="scroll-capture" role="region" aria-label="스크롤 가능한 현행 고객 상세 캡처" tabindex="0">
+            <img width="1440" height="3971" src="screens/09-workspace-detail-desktop.png" loading="lazy" alt="현행 고객 상세. 검색 결과 3건과 페이지 이동 버튼 다음으로 첫 960px 화면 하단에 상세가 시작되며 월별 내역은 더 아래에 있다.">
+          </div>
+          <a class="original" href="screens/09-workspace-detail-desktop.png">현행 고객 상세 전체 이미지 열기</a>
+        </figure>
+        <figure class="card">
+          <figcaption><span class="tag proposal">개선 시안 · 합성</span><h3>현재 상태와 선택 월 거래</h3></figcaption>
+          <a href="screens/desktop-workspace.png"><img width="1440" height="1000" src="screens/desktop-workspace.png" loading="lazy" alt="고객 상세 시안. 선택한 Basic 워크스페이스의 현재 사용 가능·보유·확보를 위에, 선택 월 결제 내역과 환불 미리보기 버튼을 아래에 표시한다."><span class="original">고객 상세 전체 이미지 열기</span></a>
+        </figure>
+      </div>
+      <aside class="card note">
+        <h3>현행에서 확인한 흐름과 개선점</h3>
+        <ul>
+          <li><strong>장점</strong> 작업공간마다 현재 보유·확보·사용 가능과 선택 월 결산 값을 제공한다.</li>
+          <li><strong>관찰</strong> 검색 결과 3건과 페이지 이동 버튼 뒤로, 첫 960px 화면 하단에서 워크스페이스 상세가 시작된다. 결제 내역은 더 내려가야 보인다.</li>
+          <li><strong>개선</strong> 현재 상태와 선택 월 거래를 나누고, 상세에서 돌아오면 검색·선택·초점을 복원한다.</li>
+          <li><strong>접근성 확인</strong> 작업공간 이름과 금액 단위를 함께 읽고, 월 변경과 일부 조회 실패가 다른 정보까지 바꾸지 않게 한다.</li>
+        </ul>
+        <p class="source"><a href="../../../frontend/src/pages/admin/AdminWorkspacesTab.tsx">워크스페이스 코드</a> · <a href="../../../frontend/src/pages/admin/AdminMonthlyPanel.tsx">월별 결산 코드</a></p>
+      </aside>
+    </section>
+
+    <section id="billing" aria-labelledby="billing-heading">
+      <div class="section-intro">
+        <h2 id="billing-heading">3. 환불 확인과 크레딧</h2>
+        <span class="tag priority">우선 1 · 중복 처리 방지</span>
+      </div>
+      <div class="compare">
+        <figure class="card">
+          <figcaption><span class="tag capture">현행 코드 · 로컬</span><h3>결제 표의 마지막 관리 셀</h3></figcaption>
+          <a href="screens/10-refund-preview-desktop.png"><img width="1440" height="960" src="screens/10-refund-preview-desktop.png" loading="lazy" alt="현행 환불 미리보기. 선택 월 결제 표의 마지막 관리 셀에 예상 환불액, 회수량, 사유 입력과 실행 버튼이 집중되어 있다."><span class="original">현행 환불 전체 이미지 열기</span></a>
+        </figure>
+        <figure class="card">
+          <figcaption><span class="tag proposal">개선 시안 · 합성</span><h3>별도 환불 확인 화면</h3></figcaption>
+          <a href="screens/desktop-refund-preview.png"><img width="1440" height="1000" src="screens/desktop-refund-preview.png" loading="lazy" alt="Basic 환불 시안. 취소 예상액 19만 원과 200크레딧 회수 및 갱신 중단, 사유와 확인 항목이 보인다."><span class="original">환불 미리보기 전체 이미지 열기</span></a>
+        </figure>
+      </div>
+      <div class="compare">
+        <figure class="card">
+          <figcaption><span class="tag proposal">개선 시안만 있음</span><h3>미확정 요청 확인</h3></figcaption>
+          <a href="screens/desktop-pending-refund.png"><img width="1440" height="1000" src="screens/desktop-pending-refund.png" loading="lazy" alt="미확정 환불 시안. 원 결제와 기존 요청 번호, 조회 버튼 및 여전히 대기 중이라는 안내가 표시된다."><span class="original">미확정 요청 전체 이미지 열기</span></a>
+        </figure>
+        <figure class="card">
+          <figcaption><span class="tag proposal">개선 시안만 있음</span><h3>크레딧 조정 미리보기</h3></figcaption>
+          <a href="screens/desktop-credit-adjustment.png"><img width="1440" height="1000" src="screens/desktop-credit-adjustment.png" loading="lazy" alt="크레딧 조정 시안. 회수 후 보유와 사용 가능 잔액은 줄고 확보 20크레딧은 유지되는 예시다."><span class="original">크레딧 조정 전체 이미지 열기</span></a>
+        </figure>
+      </div>
+      <div class="card note">
+        <h3>현행 코드와 개선 방향</h3>
+        <ul>
+          <li><strong>장점</strong> 현행 코드는 서버 환불 미리보기, 계정 버전 검증, 이전 요청 ID 복구를 이미 지원한다.</li>
+          <li><strong>관찰</strong> 승인액과 원거래는 표에 있으며 예상 환불액·회수량·사유·확인 버튼은 마지막 관리 셀에 집중되어 있다. 미확정 요청 조회는 별도 영역에 있다.</li>
+          <li><strong>개선</strong> 미확정은 기존 요청 조회만 제공하고, 새 환불에서는 원 결제·환경·예상액·회수·갱신 중단·사유를 한 번에 확인한다. 크레딧 조정은 별도 화면에서 확보분을 유지하며 전후 잔액을 보여 준다.</li>
+          <li><strong>접근성 확인</strong> 금지 사유와 오류를 버튼 주변에 읽을 수 있게 두고, 조치 뒤 결과를 알리며 기존 초점을 유지한다.</li>
+        </ul>
+        <p class="source"><a href="../../../frontend/src/components/subscription/PaymentActions.tsx">환불 코드</a> · <a href="../../../frontend/src/pages/admin/AdminPendingRefunds.tsx">미확정 요청 코드</a> · <a href="../../../frontend/src/pages/admin/AdminCreditAdjustment.tsx">크레딧 조정 코드</a></p>
+      </div>
+    </section>
+
+    <section id="mobile" aria-labelledby="mobile-heading">
+      <div class="section-intro">
+        <h2 id="mobile-heading">4. 모바일 화면</h2>
+        <span class="tag priority">우선 1 · 390px 재배치</span>
+      </div>
+      <div class="mobile-compare">
+        <figure class="card phone">
+          <figcaption><span class="tag capture">현행 코드 · 390px</span><h3>세로로 깨지는 관리자 탭</h3></figcaption>
+          <ul>
+            <li><strong>장점</strong> 작업 카드는 큰 가로 스크롤 없이 내용을 읽을 수 있다.</li>
+            <li><strong>관찰</strong> 탭 이름이 글자 단위로 줄바꿈되어 상단 제목·설명 영역과 겹친다.</li>
+          </ul>
+          <a class="note" href="screens/05-tasks-mobile-390.png"><img width="390" height="1056" src="screens/05-tasks-mobile-390.png" loading="lazy" alt="너비 390px 현행 화면. 관리자 탭 이름의 글자들이 세로로 분리되어 설명 영역에 침범한다."><span class="original">현행 모바일 원본 열기</span></a>
+        </figure>
+        <figure class="card phone">
+          <figcaption><span class="tag proposal">개선 시안 · 390px</span><h3>접이식 메뉴와 작업별 행동</h3></figcaption>
+          <ul>
+            <li><strong>개선</strong> 메뉴와 고객 찾기를 상단에 두고, 각 행을 작업 상태·환경·행동이 함께 보이는 카드로 배치한다.</li>
+            <li><strong>접근성 확인</strong> 메뉴 닫기 후 초점 복원, 버튼 누름 영역, 320px 및 확대 시 줄바꿈을 별도 점검한다.</li>
+          </ul>
+          <a class="note" href="screens/mobile-operations.png"><img width="390" height="2128" src="screens/mobile-operations.png" loading="lazy" alt="너비 390px 개선 시안. 상단 메뉴와 고객 검색 아래에 한글 필터와 카드형 작업 목록 6개가 이어진다."><span class="original">개선 모바일 원본 열기</span></a>
+        </figure>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">
+    <div class="container">
+      <a class="button" href="prototype.html">관리자 시안 직접 열기</a>
+      <p>캡처는 운영 접속 없이 로컬에서 만들었다. 전체 WCAG 적합성과 실제 결제·환불은 검증하지 않았다. <a href="README.md">설계와 수용 기준 보기</a></p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,975 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>EasyDoc 관리 · 관리자 UX 시안</title>
+  <style>
+    :root {
+      --canvas: #f5f7fa; --surface: #fff; --ink: #17273b; --muted: #516174;
+      --line: #dce3eb; --light-line: #e9eef3; --blue: #1764b5; --blue-dark: #144f90;
+      --blue-wash: #edf5ff; --orange: #8e490b; --orange-wash: #fff1df;
+      --green: #16644a; --green-wash: #e8f6ef; --red: #9e3038; --red-wash: #fcecef;
+      --soft: #eef2f6; --radius: 12px; --top: 68px; --rail: 218px;
+      color: var(--ink); background: var(--canvas);
+      font: 15px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      font-synthesis: none;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 0; word-break: keep-all; }
+    a { color: var(--blue-dark); }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .55; }
+    :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; margin: -1px; clip: rect(0,0,0,0);
+      overflow: hidden; white-space: nowrap;
+    }
+    .skip { position: fixed; z-index: 9; top: 7px; left: 10px; transform: translateY(-150%); }
+    .skip:focus { transform: translateY(0); }
+    .icon { flex: none; width: 19px; height: 19px; vertical-align: middle; }
+    .top {
+      position: sticky; top: 0; z-index: 4; min-height: var(--top);
+      display: grid; grid-template-columns: var(--rail) minmax(0,1fr) auto;
+      align-items: center; gap: 22px; padding: 0 32px 0 22px; background: var(--surface);
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; gap: 10px; align-items: center; font-size: 19px; white-space: nowrap; }
+    .brand-mark {
+      display: grid; place-items: center; width: 36px; height: 36px;
+      color: #fff; background: var(--blue); border-radius: 9px;
+    }
+    .brand small { color: var(--muted); margin-left: 4px; font-size: 13px; font-weight: 650; }
+    .top-status { display: flex; gap: 10px; align-items: center; justify-content: flex-end; white-space: nowrap; }
+    .badge {
+      display: inline-flex; gap: 5px; align-items: center; width: max-content; max-width: 100%;
+      border-radius: 6px; padding: 3px 8px; background: var(--soft); color: #405367;
+      font-size: 12px; line-height: 1.5; font-weight: 680; white-space: nowrap;
+    }
+    .badge.live { color: var(--blue-dark); background: var(--blue-wash); }
+    .badge.review { color: var(--orange); background: var(--orange-wash); }
+    .badge.good { color: var(--green); background: var(--green-wash); }
+    .badge.danger { color: var(--red); background: var(--red-wash); }
+    .global-search { position: relative; display: flex; max-width: 510px; align-items: stretch; isolation: isolate; }
+    .global-search .search-icon { position: absolute; left: 13px; top: 12px; color: var(--muted); pointer-events: none; }
+    .global-search input {
+      min-width: 0; width: 100%; height: 43px; padding: 0 12px 0 40px;
+      border: 1px solid var(--line); border-radius: 8px 0 0 8px; background: #f7f9fc;
+    }
+    .global-search button {
+      padding: 0 14px; border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0;
+      color: var(--blue-dark); background: #fff; font-weight: 700; white-space: nowrap;
+    }
+    .global-search button:hover { background: var(--blue-wash); }
+    .menu-toggle { display: none !important; }
+    .shell { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); min-height: calc(100dvh - var(--top)); }
+    .sidebar {
+      position: sticky; top: var(--top); align-self: start; height: calc(100dvh - var(--top));
+      display: flex; flex-direction: column; overflow-y: auto; background: var(--surface);
+      border-right: 1px solid var(--line); padding: 24px 14px 16px;
+    }
+    .nav-group + .nav-group { margin-top: 22px; }
+    .nav-group p { margin: 0 0 6px 11px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    .nav-link {
+      display: flex; text-align: left; align-items: center; gap: 10px; width: 100%; min-height: 42px;
+      color: #34475c; border: 0; border-radius: 8px; background: transparent; padding: 8px 10px; font-weight: 610;
+    }
+    .nav-link:hover { background: var(--canvas); }
+    .nav-link[aria-current="page"] { background: var(--blue-wash); color: var(--blue-dark); font-weight: 780; }
+    .nav-count { margin-left: auto; color: var(--blue-dark); font-size: 12px; background: #d9eaff; border-radius: 5px; padding: 0 6px; }
+    .side-note { padding: 13px 10px 0; margin-top: auto; color: var(--muted); font-size: 12px; }
+    .side-note div { border-top: 1px solid var(--line); padding-top: 13px; }
+    main { min-width: 0; padding: 30px clamp(24px, 3vw, 48px) 45px; scroll-margin-top: calc(var(--top) + 12px); }
+    .page { width: 100%; max-width: 1280px; margin: 0 auto; }
+    .heading {
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin: 0 0 22px;
+    }
+    .heading-info { min-width: 0; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: 4px; font-size: clamp(28px, 3vw, 35px); line-height: 1.25; letter-spacing: -.045em; }
+    h2 { margin-bottom: 4px; font-size: 19px; line-height: 1.35; letter-spacing: -.025em; }
+    h3 { margin-bottom: 5px; font-size: 16px; }
+    .heading p, .box-title p { margin: 0; color: var(--muted); }
+    .heading .meta { font-size: 13px; color: var(--muted); white-space: nowrap; }
+    .back { margin-bottom: 13px; }
+    .back .icon { width: 16px; height: 16px; }
+    .button {
+      display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 41px;
+      border: 1px solid var(--line); border-radius: 8px; padding: 8px 13px;
+      color: var(--ink); background: var(--surface); text-decoration: none; font-size: 14px; font-weight: 700;
+    }
+    .button:hover:not(:disabled) { border-color: #b3c5d7; background: #f6f9fc; }
+    .button.primary { color: white; background: var(--blue); border-color: var(--blue); }
+    .button.primary:hover:not(:disabled) { background: var(--blue-dark); }
+    .button.link { padding: 4px 2px; min-height: 31px; border: 0; background: transparent; color: var(--blue-dark); }
+    .button.link:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+    .button.small { min-height: 34px; padding: 5px 9px; font-size: 13px; white-space: nowrap; }
+    .box { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .box + .box { margin-top: 18px; }
+    .box-title { padding: 18px 20px 15px; }
+    .box-title p { font-size: 14px; }
+    .box-title.inline { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .pad { padding: 19px 20px; }
+    .overview {
+      display: grid; grid-template-columns: repeat(3, 1fr); margin-bottom: 19px; overflow: hidden;
+    }
+    .metric { padding: 14px 20px; }
+    .metric + .metric { border-left: 1px solid var(--light-line); }
+    .metric .label { display: flex; gap: 8px; align-items: center; color: var(--muted); font-weight: 620; }
+    .metric strong { display: inline-block; padding-top: 4px; font-size: 28px; letter-spacing: -.024em; line-height: 1.3; font-variant-numeric: tabular-nums; }
+    .metric small { padding-left: 2px; color: var(--muted); }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #8a9caf; }
+    .dot.review { background: #bf6b1d; }
+    .dot.progress { background: var(--blue); }
+    .filters {
+      display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 12px 20px 15px;
+      border-top: 1px solid var(--light-line); border-bottom: 1px solid var(--light-line); background: #fafbfd;
+    }
+    .field { display: grid; gap: 5px; color: var(--muted); font-size: 13px; font-weight: 650; }
+    .field input, .field select, .field textarea {
+      min-width: 0; width: 100%; min-height: 40px; border: 1px solid #cbd6e1; border-radius: 7px;
+      padding: 7px 10px; color: var(--ink); background: white; font-size: 14px; font-weight: 540;
+    }
+    .field select { min-width: 119px; }
+    .field textarea { resize: vertical; min-height: 92px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th {
+      color: var(--muted); text-align: left; font-size: 12px; letter-spacing: .01em;
+      font-weight: 700; background: #fafbfd;
+    }
+    th, td { padding: 13px 14px; border-bottom: 1px solid var(--light-line); }
+    th:first-child, td:first-child { padding-left: 20px; }
+    th:last-child, td:last-child { padding-right: 20px; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr[data-row] { cursor: pointer; }
+    tbody tr[data-row]:hover { background: #f7faff; }
+    .primary-text { display: block; font-weight: 720; }
+    .secondary { color: var(--muted); font-size: 12px; display: block; overflow-wrap: anywhere; }
+    .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .money { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .nowrap { white-space: nowrap; }
+    .tail { border-top: 1px solid var(--light-line); color: var(--muted); padding: 10px 20px; font-size: 13px; }
+    .month-totals { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+    .month-total { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; }
+    .month-totals-note { margin: 8px 0 0; font-size: 12px; }
+    .empty { padding: 32px 20px; text-align: center; color: var(--muted); }
+    .notice {
+      display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
+      border: 1px solid #cfe0f4; border-radius: 8px; background: var(--blue-wash); color: #174b7c;
+      font-size: 14px;
+    }
+    .notice.review { border-color: #edcfaa; background: #fff6e9; color: #794310; }
+    .notice.good { border-color: #c2e4d2; background: var(--green-wash); color: var(--green); }
+    .notice p { margin: 0; }
+    .notice strong { display: block; margin-bottom: 2px; }
+    .context { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin: 8px 0 0; color: var(--muted); }
+    .current-grid { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--light-line); }
+    .current-grid .metric { padding: 15px 18px; }
+    .current-grid strong { font-size: 22px; }
+    .current-grid .subscription strong { font-size: 18px; }
+    .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, .56fr); gap: 18px; align-items: start; }
+    .columns > .box + .box { margin-top: 0; }
+    dl.facts { display: grid; grid-template-columns: minmax(100px, .65fr) minmax(0, 1fr); gap: 0 14px; margin: 0; }
+    dl.facts dt, dl.facts dd { border-bottom: 1px solid var(--light-line); margin: 0; padding: 11px 0; }
+    dl.facts dt { color: var(--muted); font-size: 14px; }
+    dl.facts dd { font-weight: 690; overflow-wrap: anywhere; }
+    dl.facts dt:nth-last-child(2), dl.facts dd:last-child { border-bottom: 0; }
+    .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; margin-top: 16px; }
+    .stack { display: grid; gap: 13px; }
+    .verify { display: flex; align-items: start; gap: 8px; font-size: 14px; font-weight: 640; }
+    .verify input { margin: 4px 0 0; width: 17px; height: 17px; flex: none; accent-color: var(--blue); }
+    .check-message { min-height: 1.55em; margin: 0; color: var(--muted); font-size: 13px; }
+    .money-large { font-weight: 780; font-size: 26px; letter-spacing: -.035em; }
+    .examples { display: grid; gap: 0; }
+    details { padding: 13px 20px; border-top: 1px solid var(--light-line); }
+    details summary { cursor: pointer; font-weight: 680; }
+    details p { margin: 8px 0 0; color: var(--muted); }
+    .demo-footer { margin: 20px 0 0; color: var(--muted); font-size: 12px; }
+    @media (max-width: 1050px) {
+      :root { --rail: 177px; }
+      .top { padding-inline: 16px; gap: 16px; }
+      main { padding-inline: 23px; }
+      th, td { padding-inline: 10px; }
+      th:first-child, td:first-child { padding-left: 14px; }
+      th:last-child, td:last-child { padding-right: 14px; }
+      .columns { grid-template-columns: minmax(0,1fr); }
+    }
+    @media (max-width: 740px) {
+      :root { --top: 108px; }
+      .top { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 7px; padding: 8px 14px 9px; }
+      .brand { gap: 7px; font-size: 16px; }
+      .brand-mark { width: 31px; height: 31px; }
+      .brand small { font-size: 11px; margin-left: 2px; }
+      .top-status { grid-column: 2; grid-row: 1; }
+      .top-status .badge { font-size: 11px; padding-inline: 6px; }
+      .menu-toggle { grid-column: 3; grid-row: 1; display: inline-flex !important; min-height: 44px; padding: 4px 7px; }
+      .menu-toggle .icon { width: 17px; height: 17px; }
+      .global-search { grid-column: 1 / -1; grid-row: 2; width: 100%; max-width: none; }
+      .global-search input { height: 44px; }
+      .shell { display: block; }
+      .sidebar { display: none; position: static; height: auto; padding: 12px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .sidebar.open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 9px; }
+      .nav-group + .nav-group { margin-top: 0; }
+      .nav-group p { padding-left: 5px; margin-left: 0; }
+      .nav-link { font-size: 14px; min-height: 44px; }
+      .side-note { display: none; }
+      main { padding: 22px 13px 28px; }
+      .heading { gap: 6px; align-items: flex-start; flex-direction: column; margin-bottom: 15px; }
+      .heading h1 { font-size: 28px; }
+      .heading p { font-size: 14px; }
+      .heading .meta { font-size: 12px; }
+      .overview { margin-bottom: 14px; }
+      .metric, .current-grid .metric { padding: 11px 10px; }
+      .metric .label { font-size: 12px; gap: 5px; }
+      .metric strong { font-size: 23px; }
+      .current-grid { grid-template-columns: repeat(2, 1fr); }
+      .current-grid .metric:nth-child(3) { border-left: 0; }
+      .current-grid .metric:nth-child(n+3) { border-top: 1px solid var(--light-line); }
+      .box-title, .pad { padding: 14px; }
+      .filters { padding: 10px 13px 12px; gap: 8px; }
+      .filters .field { flex: 1 1 95px; }
+      .filters .field select { min-width: 0; }
+      .button, .button.small, .field select { min-height: 44px; }
+      .tail { padding-inline: 14px; }
+      .month-totals { grid-template-columns: 1fr; gap: 7px; }
+      .table-wrap { overflow: visible; }
+      .smart-table, .smart-table tbody { display: block; }
+      .smart-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; clip: rect(0,0,0,0); overflow: hidden; }
+      .smart-table tr {
+        display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+        align-items: start; gap: 9px 10px; padding: 12px 13px;
+        border-bottom: 1px solid var(--light-line);
+      }
+      .smart-table tr:last-child { border-bottom: 0; }
+      .smart-table td, .smart-table td:first-child, .smart-table td:last-child { display: block; padding: 0; border: 0; min-width: 0; }
+      .smart-table td[data-label]::before { display: block; content: attr(data-label); color: var(--muted); font-size: 11px; font-weight: 650; }
+      .smart-table td.full { grid-column: 1 / -1; }
+      .smart-table td.money { text-align: left; }
+      .smart-table td.action { display: flex; align-items: flex-end; justify-content: flex-end; }
+      .smart-table .nowrap { white-space: normal; }
+      .columns { gap: 13px; }
+      .box + .box { margin-top: 13px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <a class="skip button" href="#main">본문으로 건너뛰기</a>
+  <header class="top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M6.5 3.5h7L18 8v12.5H6.5z"/><path d="M13.5 3.5V8H18M9.5 12h5.5m-5.5 4h5.5"/>
+        </svg>
+      </span>
+      <strong>EasyDoc <small>관리</small></strong>
+    </div>
+    <form class="global-search" id="global-search" role="search" aria-label="고객 검색">
+      <label class="sr-only" for="query">워크스페이스 이름 또는 소유자 이메일</label>
+      <svg class="icon search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <circle cx="10.5" cy="10.5" r="5.8"/><path d="m15 15 4.5 4.5"/>
+      </svg>
+      <input id="query" type="search" placeholder="작업공간 이름 또는 이메일" autocomplete="off">
+      <button type="submit">고객 검색</button>
+    </form>
+    <div class="top-status"><span class="badge">설계 시안 · 가상 데이터</span></div>
+    <button type="button" class="button menu-toggle" id="menu-toggle" aria-controls="sidebar" aria-expanded="false">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <path d="M5 7h14M5 12h14M5 17h14"/>
+      </svg>
+      메뉴
+    </button>
+  </header>
+  <div class="shell">
+    <aside id="sidebar" class="sidebar">
+      <nav id="menu" aria-label="관리자 메뉴"></nav>
+      <div class="side-note"><div>업무 기준 시간 · 한국 표준시</div></div>
+    </aside>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+  <script>
+    'use strict';
+
+    const config = {
+      snapshot: '2026-12-14T14:32:00+09:00',
+      month: '2026-12',
+      months: ['2026-12', '2026-11', '2026-10'],
+      plans: { Start: { price: 99000, credits: 50 }, Basic: { price: 190000, credits: 200 }, Pro: { price: 599000, credits: 1000 } },
+      customers: [
+        { id:'w-daon', name:'김다온', email:'daon@example.test', workspace:'다온 문서실', code:'WS-F024', plan:'Start', balance:50, reserved:0, subscription:'이용 중', cycle:'2026.12.08 ~ 2027.01.08', payment:'PAY-1208-018' },
+        { id:'w-hangyeol', name:'이한결', email:'hangyeol@example.test', workspace:'한결 자료실', code:'WS-F061', plan:'Basic', balance:200, reserved:0, subscription:'이용 중', cycle:'2026.12.12 ~ 2027.01.12', payment:'PAY-1212-042' },
+        { id:'w-seojin', name:'박서진', email:'seojin@example.test', workspace:'서진 운영팀', code:'WS-T007', plan:'Pro', balance:1000, reserved:20, subscription:'이용 중', cycle:'2026.12.02 ~ 2027.01.02', payment:'PAY-1202-063' },
+      ],
+      payments: [
+        { id:'PAY-1208-018', workspace:'w-daon', plan:'Start', date:'2026-12-08', env:'live', status:'paid', pendingRefund:'REF-1214-031' },
+        { id:'PAY-1108-032', workspace:'w-daon', plan:'Start', date:'2026-11-08', env:'test', status:'paid' },
+        { id:'PAY-1212-042', workspace:'w-hangyeol', plan:'Basic', date:'2026-12-12', env:'live', status:'paid', refundable:true },
+        { id:'PAY-1202-063', workspace:'w-seojin', plan:'Pro', date:'2026-12-02', env:'test', status:'paid' },
+        { id:'PAY-1214-084', workspace:'w-seojin', plan:'Pro', date:'2026-12-14', env:'test', status:'pending', can_sync:true, checkResult:'원 승인 결과가 아직 도착하지 않았습니다.' },
+        { id:'PAY-1214-091', workspace:'w-seojin', plan:'Pro', date:'2026-12-14', env:'unknown', status:'pending', can_sync:false,
+          sync_blocked_reason:'거래의 결제 환경이 기록되지 않아 원 승인 결과를 조회할 수 없습니다.' },
+      ],
+      operations: [
+        { id:'REF-1214-031', payment:'PAY-1208-018', type:'refund', state:'review', detail:'카드사 응답 미확정', workspace:'w-daon', since:'2026-12-14T13:14:00+09:00', next:'같은 요청 결과 확인' },
+        { id:'PAY-1214-084', payment:'PAY-1214-084', type:'payment', state:'review', detail:'원 승인 확인 필요', workspace:'w-seojin', since:'2026-12-14T13:56:00+09:00', next:'승인 결과 확인' },
+        { id:'PAY-1214-091', payment:'PAY-1214-091', type:'payment', state:'review', detail:'승인 조회 불가', workspace:'w-seojin', since:'2026-12-14T14:06:00+09:00', next:'조회 제한 사유' },
+        { id:'MAIL-1214-026', type:'notification', state:'review', detail:'메일 발송 실패', env:'live', workspace:'w-hangyeol', since:'2026-12-14T14:01:00+09:00', next:'실패 사유 확인' },
+        { id:'CARD-1214-010', type:'card_deletion', state:'pending', detail:'삭제 대기', env:'test', workspace:'w-seojin', since:'2026-12-14T13:44:00+09:00', next:'삭제 상태 확인' },
+        { id:'INV-1214-017', type:'invoice', state:'pending', detail:'발급 요청', env:'live', workspace:'w-hangyeol', since:'2026-12-14T14:19:00+09:00', next:'요청 정보 확인' },
+      ],
+    };
+    const icons = {
+      inbox:'<path d="M4 5h16v14H4zM4 12h5l1.5 2h3L15 12h5"/>',
+      search:'<circle cx="10.5" cy="10.5" r="5.8"/><path d="m15 15 4.5 4.5"/>',
+      user:'<circle cx="12" cy="8" r="3.2"/><path d="M5.5 20v-2.2c0-2 2.8-4 6.5-4s6.5 2 6.5 4V20"/>',
+      mail:'<path d="M4 6.5h16v11H4zM4.5 7l7.5 6 7.5-6"/>',
+      invoice:'<path d="M6.5 3.5h7L18 8v12.5H6.5zM13.5 3.5V8H18M9 12h6m-6 4h6"/>',
+      archive:'<path d="M4 5h16v4H4zM6 9v11h12V9m-8 4h4"/>',
+      chat:'<path d="M5 5h14v11h-8l-4 3v-3H5zM8 10h8m-8 3h5"/>',
+      alert:'<path d="m12 4 9 16H3zM12 9v4m0 3v.3"/>',
+      bell:'<path d="M18 9a6 6 0 1 0-12 0c0 5-2 6-2 7h16c0-1-2-2-2-7Zm-8 10h4"/>',
+      arrow:'<path d="m10 6-6 6 6 6m-5-6h15"/>',
+      chevron:'<path d="m9 6 6 6-6 6"/>',
+      info:'<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5m0-8v.2"/>',
+      check:'<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+    };
+    const menus = [
+      { label:'업무 처리', items:[['operations','처리할 일','inbox'], ['notifications','메일','mail'], ['invoices','세금계산서','invoice']] },
+      { label:'고객과 거래', items:[['workspaces','워크스페이스','user'], ['retained','보존 거래','archive'], ['feedback','사용자 의견','chat']] },
+      { label:'운영', items:[['errors','오류','alert'], ['announcements','공지','bell']] },
+    ];
+    const examples = {
+      notifications:{ title:'메일', description:'발송 상태와 최근 시도를 확인합니다. 전달 결과가 미확정이면 미전달을 먼저 확인하고 기록합니다.', heading:'발송 기록', rows:[
+        ['MAIL-1214-026','한결 자료실 · 결제 승인 알림','발송 실패','최근 시도 2026.12.14 14:01. 재발송을 검토할 때 현재 수신처를 확인합니다. 수신처는 변경하지 않습니다.'],
+        ['MAIL-1214-012','다온 문서실 · 결제 승인 알림','발송 완료','발송 시각 2026.12.14 11:10. 기존 발송 시도에 기록된 상태를 확인합니다.'],
+      ] },
+      invoices:{ title:'세금계산서', description:'발급 요청의 대상 기간과 상태를 확인합니다. 이미 발급했거나 거절한 요청은 다시 처리할 수 없습니다.', heading:'발급 요청', rows:[
+        ['INV-1214-017','한결 자료실 · 190,000원','요청됨','대상 기간 2026.12.01 ~ 2026.12.14. 사업자 정보와 담당자 이메일을 확인할 수 있습니다.'],
+        ['INV-1212-011','가상 업무팀 · 99,000원','발급됨','대상 기간 2026.12.01 ~ 2026.12.12. 12월 12일 발급을 기록한 건입니다.'],
+      ] },
+      retained:{ title:'보존 거래', description:'탈퇴 이후 법적 보존이 필요한 거래 기록을 확인합니다.', heading:'보존 거래 예시', rows:[
+        ['KEEP-1208-011','탈퇴 계정 · 카드 승인 기록','보존 중','거래 식별자·결제 시각·금액을 확인하는 예시입니다. 연락처를 노출하지 않습니다.'],
+        ['KEEP-1119-006','탈퇴 계정 · 환불 심사 기록','판단 기록','이 거래에는 환불 판단만 기록됩니다. 카드 환불과 크레딧 회수는 별도 조치가 필요합니다.'],
+      ] },
+      feedback:{ title:'사용자 의견', description:'사용 가능 여부와 만족도, 자유 의견을 확인합니다. 저장된 의견을 읽을 수 없는 경우는 별도로 표시합니다.', heading:'의견 예시', rows:[
+        ['FDB-1214-009','한결 자료실 · 만족도 2/5','조금 고쳐서 쓰겠다','소요 4분. 자유 의견 “문서 결과의 표가 줄바꿈됐어요.”'],
+        ['FDB-1213-004','다온 문서실 · 만족도 1/5','쓸 수 없다','소요 7분. 자유 의견이 없거나 보존 기간이 끝났습니다.'],
+      ] },
+      errors:{ title:'오류', description:'최종 변환 실패와 제공자 호출 실패를 따로 집계합니다. 제공자 호출 실패에는 재시도 후 변환이 성공한 경우도 포함됩니다.', heading:'오류 예시', rows:[
+        ['ERR-1214-003','문서 변환 · 응답 지연','최종 변환 실패','선택 기간의 최종 변환 실패 1건. 발생 2026.12.14 13:42. 추적 식별자와 실패 사유를 확인합니다.'],
+        ['ERR-1213-008','제공자 호출 · 응답 지연','개별 호출 실패','선택 기간의 응답 지연 호출 3건. 재시도로 최종 성공한 변환의 실패 호출이 포함됩니다.'],
+      ] },
+      announcements:{ title:'공지', description:'확인한 새 공지는 모든 사용자에게 즉시 게시됩니다. 기존 공지는 활성 여부를 확인할 수 있습니다.', heading:'공지 예시', rows:[
+        ['NOTICE-1214-002','연말 이용 안내','활성','2026.12.14 전체 사용자에게 즉시 게시된 공지입니다.'],
+        ['NOTICE-1207-001','문서 저장 방식 안내','비활성','기존 공지가 비활성으로 전환되어 사용자에게 표시되지 않습니다.'],
+      ] },
+    };
+    const types = { refund:'환불', payment:'결제', card_deletion:'카드 삭제', notification:'메일', invoice:'세금계산서' };
+    const statuses = { review:'확인 필요', pending:'진행 중' };
+    const envs = { live:'운영 예시', test:'테스트 예시', unknown:'환경 미상' };
+    const state = { screen:'operations', filters:{ type:'all', state:'all', env:'all' }, query:'', month:config.month, customer:'', op:'', payment:'', checks:{}, approvalChecks:{}, refunds:{} };
+    const main = document.querySelector('#main');
+    const sidebar = document.querySelector('#sidebar');
+    const menuToggle = document.querySelector('#menu-toggle');
+    const number = new Intl.NumberFormat('ko-KR');
+    const snapshotLabel = new Intl.DateTimeFormat('ko-KR', {
+      month:'long', day:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23', timeZone:'Asia/Seoul',
+    }).format(new Date(config.snapshot));
+    const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[ch]);
+    const won = (value) => number.format(value) + '원';
+    const credits = (value) => number.format(value) + '크레딧';
+    const envChip = (name) => chip(envs[name] || envs.unknown, name === 'live' ? 'live' : '');
+    const icon = (key) => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">${icons[key]}</svg>`;
+    const chip = (label, tone = '') => `<span class="badge ${tone}">${esc(label)}</span>`;
+    const button = (action, label, tone = '', id = '', mark = '') =>
+      `<button type="button" class="button ${tone}" data-action="${action}" data-id="${esc(id)}">${mark ? icon(mark) : ''}${esc(label)}</button>`;
+    const getCustomer = (id) => config.customers.find((customer) => customer.id === id);
+    const getOperation = (id) => config.operations.find((op) => op.id === id);
+    const getPayment = (id) => config.payments.find((payment) => payment.id === id);
+    const getPlan = (customer) => config.plans[customer.plan];
+    const isRefunded = (customer) => Boolean(state.refunds[customer.payment]);
+    const environment = (item) => getPayment(item.payment)?.env ?? item.env ?? 'unknown';
+    const paymentAmount = (payment) => config.plans[payment.plan].price;
+    const creditBalance = (customer) => isRefunded(customer) ? 0 : customer.balance;
+
+    function elapsed(time) {
+      const minutes = Math.max(0, Math.floor((Date.parse(config.snapshot) - Date.parse(time)) / 60000));
+      return minutes >= 60 ? `${Math.floor(minutes / 60)}시간 ${minutes % 60}분` : `${minutes}분`;
+    }
+    function asDate(date) { return date.slice(0,10).replaceAll('-', '.'); }
+    function filteredOperations() {
+      return config.operations.filter((item) => Object.entries(state.filters)
+        .every(([key, value]) => value === 'all' || (key === 'env' ? environment(item) : item[key]) === value));
+    }
+    function choice(id, label, choices, value) {
+      return `<div class="field"><label for="${id}">${label}</label>
+        <select id="${id}">${Object.entries(choices).map(([key, name]) =>
+          `<option value="${esc(key)}"${key === value ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>
+      </div>`;
+    }
+    function heading(title, description = '', right = '', back = '') {
+      return `${back ? `<div class="back">${back}</div>` : ''}
+        <div class="heading"><div class="heading-info">
+          <h1 id="view-title" tabindex="-1">${esc(title)}</h1><p>${description}</p>
+        </div>${right}</div>`;
+    }
+    function boxTitle(title, description = '', right = '') {
+      return `<div class="box-title${right ? ' inline' : ''}">
+        <div><h2>${esc(title)}</h2>${description ? `<p>${description}</p>` : ''}</div>${right}
+      </div>`;
+    }
+    function notice(title, body, tone = '') {
+      return `<div class="notice ${tone}">${icon(tone === 'good' ? 'check' : tone === 'review' ? 'alert' : 'info')}<div>
+        <strong>${esc(title)}</strong><p>${esc(body)}</p>
+      </div></div>`;
+    }
+    function facts(rows) {
+      return `<dl class="facts">${rows.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${value}</dd>`).join('')}</dl>`;
+    }
+    function columns(names) {
+      return `<thead role="rowgroup"><tr role="row">${names.map(([label, style = '']) =>
+        `<th role="columnheader" scope="col" class="${style}">${esc(label)}</th>`).join('')}</tr></thead>`;
+    }
+    function cell(label, value, styles = '') {
+      return `<td role="cell" class="${styles}"${label ? ` data-label="${esc(label)}"` : ''}>${value}</td>`;
+    }
+    function wrapTable(label, heads, rows) {
+      return `<div class="table-wrap"><table class="smart-table" role="table" aria-label="${esc(label)}">
+        ${columns(heads)}<tbody role="rowgroup">${rows}</tbody></table></div>`;
+    }
+    function overviewMetric(label, count, tone = '') {
+      return `<div class="metric"><div class="label"><span class="dot ${tone}" aria-hidden="true"></span>${label}</div><strong>${count}</strong><small>건</small></div>`;
+    }
+
+    function operationsView() {
+      const items = filteredOperations();
+      const open = config.operations.filter((item) => item.state === 'review').length;
+      const live = items.filter((item) => environment(item) === 'live').length;
+      const test = items.filter((item) => environment(item) === 'test').length;
+      const unknown = items.length - live - test;
+      const rows = items.map((item) => {
+        const customer = getCustomer(item.workspace);
+        const review = item.state === 'review';
+        return `<tr role="row" data-row data-action="operation" data-id="${item.id}">
+          ${cell('우선순위', chip(statuses[item.state], review ? 'review' : ''))}
+          ${cell('작업', `<strong class="primary-text">${types[item.type]}</strong><span class="secondary">${item.id}</span>`)}
+          ${cell('워크스페이스', `<strong class="primary-text">${esc(customer.workspace)}</strong><span class="secondary">${esc(customer.name)}</span>`)}
+          ${cell('상세 상태', esc(item.detail))}
+          ${cell('환경', envChip(environment(item)))}
+          ${cell('경과', esc(elapsed(item.since)), 'num nowrap')}
+          ${cell('', button('operation', item.next, 'small', item.id), 'action full')}
+        </tr>`;
+      }).join('');
+      return `${heading('처리할 일', '확인이 필요한 업무를 우선 살펴보고 해당 거래에서 이어서 처리합니다.',
+        `<span class="meta">${esc(snapshotLabel)} 기준 · KST</span>`)}
+        <div class="box overview" aria-label="가상 작업 현황">
+          ${overviewMetric('확인 필요', open, 'review')}${overviewMetric('진행 중', config.operations.length - open, 'progress')}
+          ${overviewMetric('가상 작업 합계', config.operations.length)}
+        </div>
+        <section class="box" aria-label="업무 목록">
+          ${boxTitle('업무 목록')}
+          <div class="filters" aria-label="업무 필터">
+            ${choice('type-filter','작업 종류',{ all:'모든 종류', ...types },state.filters.type)}
+            ${choice('state-filter','작업 상태',{ all:'모든 상태', ...statuses },state.filters.state)}
+            ${choice('env-filter','결제 환경',{ all:'모든 환경', ...envs },state.filters.env)}
+            ${button('clear-filters','초기화')}
+          </div>
+          ${items.length ? wrapTable('처리할 일', [['우선순위'],['작업'],['워크스페이스'],['상세 상태'],['환경'],['경과'],['다음 조치']], rows)
+            : '<div class="empty">선택한 조건과 일치하는 작업이 없습니다.</div>'}
+          <div class="tail" aria-live="polite">표시 ${items.length}건 · 운영 예시 ${live}건 · 테스트 예시 ${test}건${unknown ? ' · 환경 미상 ' + unknown + '건' : ''}</div>
+        </section>`;
+    }
+
+    function searchView() {
+      const query = state.query.toLowerCase();
+      const items = config.customers.filter((customer) =>
+        [customer.name, customer.workspace, customer.email].some((value) => value.toLowerCase().includes(query)));
+      const rows = items.map((customer) => `<tr role="row" data-row data-action="customer" data-id="${customer.id}">
+        ${cell('고객', `<strong class="primary-text">${esc(customer.name)}</strong><span class="secondary">${esc(customer.email)}</span>`)}
+        ${cell('워크스페이스', `<strong class="primary-text">${esc(customer.workspace)}</strong><span class="secondary">${customer.code}</span>`)}
+        ${cell('플랜', esc(customer.plan))}
+        ${cell('', button('customer','워크스페이스 보기','small',customer.id), 'action full')}
+      </tr>`).join('');
+      const term = query ? `‘${esc(state.query)}’ 검색 결과입니다.`
+        : '상단에서 작업공간 이름 또는 소유자 이메일을 검색하세요. 가상 예시로 한결 자료실, hangyeol@example.test, 이한결을 검색할 수 있습니다.';
+      return `${heading('워크스페이스', term)}
+        <section class="box" aria-label="고객 검색 결과">
+          ${boxTitle(query ? '고객 찾기 결과' : '고객 찾기', `가상 워크스페이스 ${items.length}개`,
+            query ? '' : button('example-search','한결 자료실 시연','small','한결 자료실'))}
+          ${items.length ? wrapTable('고객 검색 결과',[['고객'],['워크스페이스'],['플랜'],['다음 조치']], rows)
+            : '<div class="empty">검색 결과가 없습니다. 이름 일부 또는 이메일로 다시 검색해 보세요.</div>'}
+        </section>`;
+    }
+
+    function operationView() {
+      const item = getOperation(state.op);
+      const customer = getCustomer(item.workspace);
+      const review = item.state === 'review';
+      const back = button('nav','처리할 일','link','operations','arrow');
+      const context = `<div class="context"><strong>${esc(customer.name)}</strong><span>${esc(customer.email)}</span>
+        <span>· ${esc(customer.workspace)}</span></div>`;
+      if (item.type === 'payment') return approvalView(item, context, back);
+      if (item.type !== 'refund') {
+        const target = { notification:'notifications', invoice:'invoices' }[item.type];
+        const explanation = {
+          notification:'결과가 미확정이면 미전달 확인을 기록한 뒤에만 같은 수신처로 다시 보낼 수 있습니다.',
+          invoice:'대상 기간을 확인하세요. 발급 또는 거절을 기록한 요청은 다시 처리할 수 없습니다.',
+        }[item.type] ?? '이 화면에서는 해당 업무의 상태와 다음 조치를 살펴볼 수 있습니다.';
+        return `${heading(types[item.type] + ' 상세','요청과 고객을 확인합니다.',chip(statuses[item.state],review ? 'review' : 'live'),back)}
+          <div class="columns">
+            <section class="box">${boxTitle('업무 정보')}<div class="pad">
+              ${facts([['작업 식별자',item.id],['고객과 작업공간',context],['경과 시간',elapsed(item.since)],['다음 조치',item.next]])}
+              <div class="actions">${target ? button('nav','관련 기록 보기','primary',target) : button('customer','고객 워크스페이스','primary',customer.id)}</div>
+            </div></section>
+            <aside class="box pad">${notice('읽기 전용 예시',explanation)}</aside>
+          </div>`;
+      }
+      const checked = state.checks[item.id];
+      const payment = getPayment(item.payment);
+      return `${heading('환불 결과 확인', '기존 환불 요청과 연결된 결제의 결과를 확인하는 화면입니다.',
+        chip('결과 미확정','review'),back)}
+        <div class="columns">
+          <section class="box" aria-label="기존 환불 요청">
+            ${boxTitle('고객과 거래',context)}
+            <div class="pad">
+              ${facts([
+                ['원 결제',`<span class="num">${payment.id}</span> · ${payment.plan} · ${won(paymentAmount(payment))}`],
+                ['결제 환경',envChip(payment.env)],['원 승인일',asDate(payment.date)],['기존 환불 요청',item.id],
+                ['경과 시간',elapsed(item.since)],['다음 조치','동일한 요청의 결과만 다시 확인'],
+              ])}
+              <div class="actions">
+                ${button('customer','고객 워크스페이스','',customer.id)}
+                ${button('recheck','이전 요청 결과 조회','primary',item.id)}
+              </div>
+            </div>
+          </section>
+          <aside class="box pad stack" aria-label="환불 확인 안내">
+            ${notice('중복 환불을 방지합니다.','결제 결과가 확정될 때까지 이 거래에서 새로운 환불을 시작할 수 없습니다.','review')}
+            <div aria-live="polite">
+              ${checked ? notice('동일 요청 조회 결과','가상 카드사 응답은 아직 대기 중입니다. 기존 환불 요청 번호와 상태를 유지합니다.')
+                : '<p class="check-message">조회하면 이곳에 가상 카드사 응답이 표시됩니다.</p>'}
+            </div>
+          </aside>
+        </div>`;
+    }
+
+    function approvalView(item, context, back) {
+      const order = getPayment(item.payment);
+      const checked = state.approvalChecks[order.id];
+      return `${heading('원 승인 결과 확인','처리할 일에서 선택한 승인 주문만 조회합니다.',envChip(order.env),back)}
+        <div class="columns">
+          <section class="box" aria-label="선택한 원 승인 주문">
+            ${boxTitle('고객과 원 승인 주문',context)}
+            <div class="pad">
+              ${facts([
+                ['선택한 주문',order.id],['주문 날짜',asDate(order.date)],['승인 요청 금액',won(paymentAmount(order))],
+                ['결제 환경',envChip(order.env)],['현재 승인 상태',chip('승인 미확정','review')],
+              ])}
+              <div class="actions">
+                ${order.can_sync ? button('recheck-approval','원 승인 결과 조회','primary',order.id)
+                  : '<button class="button" type="button" disabled aria-describedby="approval-block">원 승인 결과 조회</button>'}
+              </div>
+            </div>
+          </section>
+          <aside class="box pad stack" aria-label="원 승인 조회 결과">
+            ${order.can_sync
+              ? notice('선택한 주문만 조회합니다.','가상 조회에서는 새 승인 요청이나 환불을 만들지 않습니다.')
+              : `<div id="approval-block">${notice('원 승인 조회 불가',order.sync_blocked_reason,'review')}</div>`}
+            ${checked ? `<div role="status">${notice(order.id + ' 조회 결과',order.checkResult)}</div>` : ''}
+          </aside>
+        </div>`;
+    }
+
+    function currentMetric(label, value, description = '', style = '') {
+      return `<div class="metric ${style}"><div class="label">${label}</div><strong class="num">${value}</strong>
+        ${description ? `<span class="secondary">${description}</span>` : ''}</div>`;
+    }
+
+    function paymentsForMonth(customer) {
+      return config.payments.filter((payment) => payment.workspace === customer.id &&
+        (payment.date.startsWith(state.month) || state.refunds[payment.id]?.completedOn.startsWith(state.month)));
+    }
+
+    function monthlyTotals(payments) {
+      const totals = Object.fromEntries(Object.keys(envs).map((env) => [env, { approved:0, refunded:0 }]));
+      for (const payment of payments) {
+        const environmentTotals = totals[payment.env] ?? totals.unknown;
+        if (payment.status !== 'paid') continue;
+        if (payment.date.startsWith(state.month)) environmentTotals.approved += paymentAmount(payment);
+        const refund = state.refunds[payment.id];
+        if (refund?.completedOn.startsWith(state.month)) environmentTotals.refunded += refund.amount;
+      }
+      return `<div class="tail" aria-label="환경별 월 결제 합계">
+        <div class="month-totals">${Object.entries(totals).map(([env, {approved, refunded}]) =>
+          `<div class="month-total" role="group" aria-label="${envs[env]} 확정 금액">
+            ${envChip(env)}<span class="num">승인 ${won(approved)} · 환불 ${won(refunded)}</span>
+          </div>`).join('')}</div>
+        <p class="month-totals-note">카드 승인일과 환불 완료일 기준으로 합산합니다. 미확정 금액은 제외합니다.</p>
+      </div>`;
+    }
+
+    function customerView() {
+      const customer = getCustomer(state.customer);
+      const plan = getPlan(customer);
+      const refunded = isRefunded(customer);
+      const balance = creditBalance(customer);
+      const available = balance - customer.reserved;
+      const payments = paymentsForMonth(customer);
+      const returnButton = button('nav','고객 목록','link','workspaces','arrow');
+      const rows = payments.map((payment) => {
+        const pending = payment.pendingRefund;
+        const paid = payment.status === 'paid';
+        const returned = state.refunds[payment.id];
+        const action = pending ? button('operation','환불 결과 확인','small',pending)
+          : !paid ? button('operation','원 승인 확인','small',payment.id)
+          : canPreview(customer,payment.id)
+            ? button('preview','환불 미리보기','small primary',payment.id)
+            : `<span class="secondary">${returned ? '회수 및 갱신 중단' : '조회만 가능'}</span>`;
+        const status = pending ? chip('환불 미확정','review') : returned ? chip('환불 완료','good')
+          : paid ? chip('승인 완료','good') : chip('승인 미확정','review');
+        return `<tr role="row">
+          ${cell('거래일',`<span class="primary-text num">${asDate(payment.date)}</span><span class="secondary">${payment.id}</span>`)}
+          ${cell('플랜',esc(payment.plan))}
+          ${cell('환경',envChip(payment.env))}
+          ${cell('결제액',paid ? won(paymentAmount(payment)) : '미확정','money')}
+          ${cell('환불액',won(returned ? paymentAmount(payment) : 0),'money')}
+          ${cell('거래 상태',status)}
+          ${cell('',action,'action full')}
+        </tr>`;
+      }).join('');
+      return `${heading(customer.workspace,
+        `${esc(customer.name)} · ${esc(customer.email)} · <span class="num">${customer.code}</span>`,
+        '', returnButton)}
+        ${refunded ? `<div style="margin-bottom:16px">${notice('모의 환불 완료','카드 환불과 크레딧 회수를 반영했습니다. 다음 자동 갱신은 중단됩니다.','good')}</div>` : ''}
+        <section class="box" aria-label="현재 구독 및 크레딧">
+          ${boxTitle('현재 구독 및 크레딧', `${customer.plan} · 월 ${won(plan.price)} · 월 제공 ${credits(plan.credits)}`,
+            `<div class="context">${refunded ? chip('다음 갱신 중단','review') : chip(customer.subscription,'good')}
+              ${button('adjustment','크레딧 조정 미리보기','small',customer.id)}
+            </div>`)}
+          <div class="current-grid">
+            ${currentMetric('사용 가능',credits(available),'즉시 사용할 수 있는 양')}
+            ${currentMetric('보유',credits(balance),'현재 잔액')}
+            ${currentMetric('확보',credits(customer.reserved),'진행 중 작업에 예약된 양')}
+            ${currentMetric('현재 이용 기간',refunded ? '환불로 이용량 회수' : '현재 이용 중',customer.cycle,'subscription')}
+          </div>
+        </section>
+        <section class="box" aria-label="선택 월 결제 내역">
+          ${boxTitle('선택 월 결제 내역','월을 바꿔도 위의 현재 구독 및 크레딧은 유지됩니다.',
+            choice('month-filter','조회 월',Object.fromEntries(config.months.map((month) => [month, month.replace('-','년 ') + '월'])),state.month))}
+          ${payments.length ? monthlyTotals(payments) + wrapTable('선택 월 결제 내역',
+            [['거래일 / 결제 번호'],['플랜'],['환경'],['결제액','money'],['환불액','money'],['거래 상태'],['다음 조치']],rows)
+            : '<div class="empty">선택한 월의 카드 결제 내역이 없습니다.</div>'}
+        </section>
+        <p class="demo-footer">모든 거래 번호와 고객 정보는 가상 값입니다.</p>`;
+    }
+
+    function refundView() {
+      const customer = getCustomer(state.customer);
+      const payment = getPayment(state.payment);
+      const plan = config.plans[payment.plan];
+      const back = button('customer','워크스페이스로 돌아가기','link',customer.id,'arrow');
+      const dialogContext = `${esc(customer.name)} · ${esc(customer.workspace)} · ${payment.id}`;
+      return `${heading('환불 미리보기',dialogContext,envChip(payment.env),back)}
+        <div class="columns">
+          <section class="box" aria-label="환불 확인 정보">
+            ${boxTitle('환불 확인 정보','미사용 크레딧을 기준으로 계산한 가상 미리보기입니다.')}
+            <div class="pad">
+              ${facts([
+                ['플랜',`${payment.plan} · 월 ${won(plan.price)}`],
+                ['원 결제',`<span class="num">${payment.id}</span> · ${asDate(payment.date)} 승인`],
+                ['지급 / 사용',`<span class="num">${credits(plan.credits)} 지급 · 0크레딧 사용</span>`],
+                ['카드 취소 금액',`<strong class="money-large num">${won(plan.price)}</strong>`],
+                ['크레딧 회수',`<span class="num">${credits(plan.credits)} 회수 · 처리 후 0크레딧</span>`],
+                ['다음 자동 갱신',chip('중단','review')],
+              ])}
+            </div>
+          </section>
+          <section class="box pad stack" aria-label="모의 환불 실행">
+            ${notice('모의 처리','현재 시안에서는 실제 카드 승인이나 크레딧이 바뀌지 않습니다.')}
+            <form class="stack" id="refund-form">
+              <label class="field" for="reason">환불 사유 (필수)
+                <textarea id="reason" name="reason" required maxlength="200" placeholder="예시 · 미사용 상태에서 고객이 신청한 전액 환불"></textarea>
+              </label>
+              <label class="verify" for="confirm-refund"><input id="confirm-refund" type="checkbox" required>
+                <span>카드 취소 금액, 크레딧 회수 및 다음 갱신 중단을 확인했습니다.</span>
+              </label>
+              <div class="actions">
+                ${button('customer','돌아가기','',customer.id)}
+                <button type="submit" class="button primary">모의 환불 실행</button>
+              </div>
+            </form>
+          </section>
+        </div>`;
+    }
+
+    function doneView() {
+      const customer = getCustomer(state.customer);
+      const payment = getPayment(state.payment);
+      const result = state.refunds[payment.id];
+      return `${heading('모의 환불 완료',`${esc(customer.name)} · ${esc(customer.workspace)} · ${payment.id}`,envChip(payment.env))}
+        <div class="columns">
+          <section class="box">
+            ${boxTitle('처리 결과','가상 결제 및 크레딧 변경 내역입니다.')}
+            <div class="pad">
+              ${facts([
+                ['카드 환불',`<span class="money-large num">${won(result.amount)}</span>`],
+                ['회수된 크레딧',credits(result.credits)],['처리 후 사용 가능','0크레딧'],
+                ['다음 자동 갱신',chip('중단','review')],['처리 사유',esc(result.reason)],
+              ])}
+              <div class="actions">${button('customer','워크스페이스로 돌아가기','primary',customer.id)}</div>
+            </div>
+          </section>
+          <aside class="box pad">${notice('가상 데이터에 반영했습니다.','워크스페이스에 돌아가면 환불 완료 상태와 현재 크레딧을 확인할 수 있습니다.','good')}</aside>
+        </div>`;
+    }
+
+    function adjustmentView() {
+      const customer = getCustomer(state.customer);
+      const context = `${esc(customer.name)} · ${esc(customer.workspace)}`;
+      const back = button('customer','워크스페이스로 돌아가기','link',customer.id,'arrow');
+      return `${heading('크레딧 조정 미리보기',context,chip('확인 전용'),back)}
+        <div class="columns">
+          <section class="box" aria-label="조정 입력">
+            ${boxTitle('지급 또는 회수','0.1크레딧 단위로 입력해 조정 뒤 잔액을 확인합니다.')}
+            <form id="adjustment-form" class="pad stack">
+              ${choice('credit-action','조정 방식',{ grant:'지급', recover:'회수' },'grant')}
+              <label class="field" for="credit-amount">조정량 (크레딧)
+                <input id="credit-amount" type="number" inputmode="decimal" min="0.1" step="0.1" required>
+              </label>
+              <label class="field" for="credit-reason">조정 사유 (필수)
+                <textarea id="credit-reason" required maxlength="200" placeholder="예시 · 처리 지연으로 크레딧 추가 지급"></textarea>
+              </label>
+              <div class="actions">
+                ${button('customer','돌아가기','',customer.id)}
+                <button type="submit" class="button primary">조정 내용 확인</button>
+              </div>
+            </form>
+          </section>
+          <section class="box" aria-label="크레딧 조정 결과">
+            ${boxTitle('전후 비교','결제, 환불, 구독에는 영향이 없습니다.')}
+            <div class="pad stack" id="credit-estimate" aria-live="polite">${creditComparison(customer)}</div>
+          </section>
+        </div>`;
+    }
+
+    function creditComparison(customer, estimate = null) {
+      const before = creditBalance(customer);
+      const reserved = customer.reserved;
+      if (!estimate) {
+        return `${notice('현재 잔액은 바뀌지 않습니다.','입력을 확인하면 조정 전과 조정 후 예상 잔액을 비교할 수 있습니다.')}
+          ${facts([['현재 보유',credits(before)],['현재 확보',credits(reserved)],['현재 사용 가능',credits(before - reserved)]])}`;
+      }
+      return `${notice('조정 결과 미리보기','가상 계산 결과입니다. 크레딧이나 카드 거래에 저장되지 않았습니다.')}
+        ${facts([
+          ['조정 방식',estimate.action === 'recover' ? '회수' : '지급'],
+          ['조정량',credits(estimate.amount)],
+          ['보유',`${credits(before)} → ${credits(estimate.after)}`],
+          ['확보',`${credits(reserved)} → ${credits(reserved)}`],
+          ['사용 가능',`${credits(before - reserved)} → ${credits(estimate.after - reserved)}`],
+          ['조정 사유',esc(estimate.reason)],
+        ])}`;
+    }
+
+    function adjustPreview() {
+      const customer = getCustomer(state.customer);
+      const amountInput = document.querySelector('#credit-amount');
+      const reasonInput = document.querySelector('#credit-reason');
+      const action = document.querySelector('#credit-action').value;
+      const reason = reasonInput.value.trim();
+      const tenths = Math.round(Number(amountInput.value) * 10);
+      const before = Math.round(creditBalance(customer) * 10);
+      const reserved = Math.round(customer.reserved * 10);
+      const after = action === 'recover' ? before - tenths : before + tenths;
+      const decimal = /^(?:[0-9]+(?:\.[0-9])?|\.[0-9])$/.test(amountInput.value);
+      if (!decimal || !Number.isSafeInteger(tenths) || !Number.isSafeInteger(after) || tenths < 1) {
+        amountInput.setCustomValidity('0.1크레딧 단위의 양수를 입력해 주세요.');
+      } else if (after < reserved) {
+        amountInput.setCustomValidity('확보 중인 크레딧은 회수할 수 없습니다. 현재 사용 가능량 이하로 입력해 주세요.');
+      }
+      if (!reason) reasonInput.setCustomValidity('조정 사유를 입력해 주세요.');
+      if (!document.querySelector('#adjustment-form').reportValidity()) return;
+      document.querySelector('#credit-estimate').innerHTML =
+        creditComparison(customer,{ reason, action, amount:tenths / 10, after:after / 10 });
+    }
+
+    function exampleView() {
+      const { title, description, heading: tableHeading, rows } = examples[state.screen];
+      return `${heading(title,esc(description),chip('읽기 전용 예시'))}
+        <section class="box examples" aria-label="${esc(tableHeading)}">
+          ${boxTitle(tableHeading,'상세를 펼치면 화면에 담길 정보 범위를 확인할 수 있습니다.')}
+          ${rows.map(([id, name, status, message]) => `<details>
+            <summary>${esc(name)} · ${chip(status,status.includes('완료') || status === '게시 중' ? 'good' : '')}</summary>
+            <p class="num">${esc(id)}</p><p>${esc(message)}</p>
+          </details>`).join('')}
+        </section>`;
+    }
+
+    function navSection() {
+      if (state.screen === 'operation') return 'operations';
+      if (['customer', 'refund', 'done', 'adjustment'].includes(state.screen)) return 'workspaces';
+      return state.screen;
+    }
+    function render() {
+      const current = navSection();
+      document.querySelector('#menu').innerHTML = menus.map(({ label, items }) => `
+        <div class="nav-group">
+          <p>${label}</p>
+          ${items.map(([key, text, glyph]) => `<button type="button" class="nav-link" data-action="nav" data-id="${key}"
+             ${current === key ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${text}</span>
+             ${key === 'operations' ? `<span class="nav-count" aria-label="작업 ${config.operations.length}건">${config.operations.length}</span>` : ''}
+          </button>`).join('')}
+        </div>`).join('');
+      const view = {
+        operations: operationsView, workspaces: searchView, operation: operationView,
+        customer: customerView, refund: refundView, done: doneView, adjustment: adjustmentView,
+      }[state.screen] ?? exampleView;
+      main.innerHTML = `<div class="page">${view()}</div>`;
+    }
+    function announce(message) { document.querySelector('#announcement').textContent = message; }
+    function viewState(trigger = null) {
+      const { screen, month, customer, op, payment, filters } = state;
+      const focus = trigger?.dataset.action ? { action:trigger.dataset.action, id:trigger.dataset.id ?? '' }
+        : trigger?.closest('#global-search') ? { search:true } : null;
+      return { screen, month, customer, op, payment, filters:{ ...filters }, focus };
+    }
+    function closeMenu() {
+      sidebar.classList.remove('open');
+      menuToggle.setAttribute('aria-expanded','false');
+    }
+    function focusHeading() {
+      window.scrollTo(0,0);
+      document.querySelector('#view-title').focus({ preventScroll:true });
+    }
+    function show(screen, changes = {}, trigger = null, replace = false) {
+      if (!replace) history.replaceState(viewState(trigger),'');
+      Object.assign(state, changes, { screen });
+      if (replace) history.replaceState(viewState(),'');
+      else history.pushState(viewState(),'');
+      closeMenu();
+      render();
+      focusHeading();
+    }
+    function rerenderWithFocus(id, message) {
+      render();
+      history.replaceState(viewState(),'');
+      if (id) document.getElementById(id)?.focus({ preventScroll:true });
+      announce(message);
+    }
+    function canPreview(customer, payment) {
+      const order = getPayment(payment);
+      return customer?.payment === payment && order?.workspace === customer.id && order.refundable && !order.pendingRefund && !state.refunds[payment];
+    }
+    function navigate(action, id, trigger) {
+      if (action === 'nav') {
+        show(id, id === 'workspaces' ? { query:document.querySelector('#query').value.trim() } : {}, trigger);
+      } else if (action === 'customer') {
+        const change = id !== state.customer;
+        show('customer', { customer:id, month:change ? config.month : state.month }, trigger);
+      } else if (action === 'operation') {
+        show('operation',{ op:id },trigger);
+      } else if (action === 'preview' && canPreview(getCustomer(state.customer),id)) {
+        show('refund',{ payment:id },trigger);
+      } else if (action === 'adjustment' && id === state.customer) {
+        show('adjustment',{},trigger);
+      } else if (action === 'recheck') {
+        state.checks[id] = true;
+        render();
+        document.querySelector('[data-action="recheck"]')?.focus({ preventScroll:true });
+        announce('같은 요청을 조회했습니다. 가상 카드사 응답 대기 중입니다.');
+      } else if (action === 'recheck-approval') {
+        const item = getOperation(state.op);
+        const order = getPayment(id);
+        if (item?.type !== 'payment' || item.payment !== order?.id || !order.can_sync) return;
+        state.approvalChecks[id] = true;
+        render();
+        document.querySelector('[data-action="recheck-approval"]')?.focus({ preventScroll:true });
+        announce(id + ' 원 승인 결과를 조회했습니다. 응답 대기 중입니다.');
+      } else if (action === 'clear-filters') {
+        state.filters = { type:'all', state:'all', env:'all' };
+        render();
+        history.replaceState(viewState(),'');
+        document.querySelector('[data-action="clear-filters"]')?.focus({ preventScroll:true });
+        announce('필터를 초기화했습니다.');
+      } else if (action === 'example-search') {
+        document.querySelector('#query').value = id;
+        show('workspaces',{ query:id },document.querySelector('#query'));
+      }
+    }
+    document.addEventListener('click',(event) => {
+      const control = event.target.closest('button[data-action]') || event.target.closest('[data-row]');
+      if (control) navigate(control.dataset.action, control.dataset.id, control);
+    });
+    document.addEventListener('change',(event) => {
+      const id = event.target.id;
+      const filter = { 'type-filter':'type', 'state-filter':'state', 'env-filter':'env' }[id];
+      if (filter) {
+        state.filters[filter] = event.target.value;
+        rerenderWithFocus(id,`일치하는 작업 ${filteredOperations().length}건`);
+      }
+      if (id === 'month-filter') {
+        state.month = event.target.value;
+        rerenderWithFocus(id,`${state.month} 결제 내역을 표시했습니다.`);
+      }
+    });
+    document.addEventListener('input',(event) => {
+      if (event.target.id === 'reason') {
+        event.target.setCustomValidity(event.target.value.trim() ? '' : '환불 사유를 입력해 주세요.');
+      }
+      if (event.target.closest('#adjustment-form')) {
+        document.querySelector('#credit-amount').setCustomValidity('');
+        document.querySelector('#credit-reason').setCustomValidity('');
+        const customer = getCustomer(state.customer);
+        document.querySelector('#credit-estimate').innerHTML = creditComparison(customer);
+      }
+    });
+    document.addEventListener('submit',(event) => {
+      event.preventDefault();
+      if (event.target.id === 'global-search') {
+        show('workspaces',{ query:document.querySelector('#query').value.trim() },document.querySelector('#query'));
+      }
+      if (event.target.id === 'adjustment-form') adjustPreview();
+      if (event.target.id === 'refund-form') {
+        const customer = getCustomer(state.customer);
+        const reason = document.querySelector('#reason').value.trim();
+        const confirmation = document.querySelector('#confirm-refund').checked;
+        if (!reason || !confirmation || !canPreview(customer,state.payment)) return;
+        const plan = config.plans[getPayment(state.payment).plan];
+        state.refunds[state.payment] = { reason, amount:plan.price, credits:plan.credits, completedOn:config.snapshot.slice(0,10) };
+        show('done',{},null,true);
+      }
+    });
+    menuToggle.addEventListener('click',() => {
+      const open = sidebar.classList.toggle('open');
+      menuToggle.setAttribute('aria-expanded',String(open));
+    });
+    document.addEventListener('keydown',(event) => {
+      if (event.key === 'Escape' && sidebar.classList.contains('open')) {
+        closeMenu();
+        menuToggle.focus();
+      }
+    });
+    window.addEventListener('popstate',(event) => {
+      const previous = event.state;
+      if (!previous?.screen) return;
+      const { screen, month, customer, op, payment, filters, focus } = previous;
+      Object.assign(state,{ screen, month, customer, op, payment, filters:{ ...filters } });
+      if (screen === 'refund' && !canPreview(getCustomer(customer),payment)) state.screen = 'customer';
+      if (screen === 'done' && !state.refunds[payment]) state.screen = 'customer';
+      closeMenu();
+      render();
+      const earlier = focus?.search ? document.querySelector('#query') :
+        [...document.querySelectorAll('button[data-action]')].find((button) =>
+          button.dataset.action === focus?.action && (button.dataset.id ?? '') === focus?.id);
+      if (earlier?.offsetParent) earlier.focus();
+      else focusHeading();
+    });
+    history.replaceState(viewState(),'');
+    render();
+  </script>
+</body>
+</html>
