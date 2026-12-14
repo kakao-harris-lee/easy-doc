@@ -1,9 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { listAdminOperations } from '../../api/admin'
+import { AdminDashboard } from './AdminDashboard'
 import { AdminOperationsTab } from './AdminOperationsTab'
 vi.mock('../../api/admin', () => ({ listAdminOperations: vi.fn() }))
+vi.mock('./AdminMetricsTab', () => ({ AdminMetricsCard: () => null }))
 beforeEach(() => {
   window.history.replaceState({}, '', '/admin')
   vi.mocked(listAdminOperations).mockReset()
@@ -138,4 +140,88 @@ it('복사한 우선순위와 페이지를 읽고 변경하면 1쪽부터 요청
       expect.anything(),
     ),
   )
+})
+
+const elapsedFixture: Awaited<ReturnType<typeof listAdminOperations>> = {
+  items: [
+    {
+      id: 'elapsed-task',
+      kind: 'refund',
+      state: 'manual_review',
+      environment: 'toss_test',
+      workspace_id: 'w1',
+      workspace_name: '환불 고객',
+      created_at: '2026-10-08T00:00:00Z',
+      severity: 2,
+      next_action: '환불 결과 재조회·확인',
+    },
+  ],
+  total: 1,
+  page: 1,
+  size: 20,
+  counts: { refund: 1 },
+  review_count: 1,
+}
+
+it('대시보드의 모바일 요약과 작업 목록은 재조회 응답 시각부터 경과 시간을 갱신한다', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2026-10-08T00:01:00Z'))
+    vi.mocked(listAdminOperations)
+      .mockRejectedValueOnce(new Error('조회 실패'))
+      .mockResolvedValue(elapsedFixture)
+    const { unmount } = render(<AdminDashboard focusSearch={vi.fn()} />)
+    await act(async () => {})
+    expect(vi.getTimerCount()).toBe(0)
+
+    vi.setSystemTime(new Date('2026-10-08T00:04:00Z'))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '작업 재조회' }))
+    })
+
+    const mobile = within(screen.getByRole('region', { name: '먼저 확인할 작업' }))
+    const list = within(screen.getByRole('list', { name: '긴급 작업 목록' }))
+    expect(mobile.getByText(/경과 4분/)).toBeInTheDocument()
+    expect(list.getByText(/경과 4분/)).toBeInTheDocument()
+    expect(vi.getTimerCount()).toBe(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(mobile.getByText(/경과 5분/)).toBeInTheDocument()
+    expect(list.getByText(/경과 5분/)).toBeInTheDocument()
+    expect(listAdminOperations).toHaveBeenCalledTimes(2)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('처리할 일에서 경과 시간은 추가 조회 없이 흐르고 재조회 응답을 받으면 바로 갱신된다', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2026-10-08T00:01:00Z'))
+    vi.mocked(listAdminOperations).mockResolvedValue(elapsedFixture)
+    const { unmount } = render(<AdminOperationsTab />)
+    await act(async () => {})
+    expect(screen.getByText(/경과 1분/)).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(screen.getByText(/경과 2분/)).toBeInTheDocument()
+    expect(listAdminOperations).toHaveBeenCalledTimes(1)
+
+    vi.setSystemTime(new Date('2026-10-08T00:04:00Z'))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '재조회' }))
+    })
+    expect(screen.getByText(/경과 4분/)).toBeInTheDocument()
+    expect(listAdminOperations).toHaveBeenCalledTimes(2)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
 })

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
@@ -295,6 +295,8 @@ it.each([
 it.each([
   { card_state: 'revoking' },
   { revision: 4 },
+  { deletion_pending: true },
+  { allowed_actions: [{ action: 'stop_renewal', allowed: true, reason: '안내 변경' }] },
   { allowed_actions: [{ action: 'stop_renewal', allowed: false, reason: '재검토 필요' }] },
 ])('확인 중 운영 상태 %j 변경은 이전 확인을 무효화한다', async (change) => {
   const user = userEvent.setup()
@@ -309,9 +311,103 @@ it.each([
   const current = await getAdminBilling('w')
   vi.mocked(getAdminBilling).mockResolvedValue({ ...current, ...change })
   rerender(<AdminBillingPanel workspaceId="w" onChanged={onChanged} refreshToken={1} />)
-  expect(await within(review).findByRole('status')).toHaveTextContent('운영 상태가 바뀌었습니다')
+  expect(await within(review).findByText(/운영 상태가 바뀌었습니다/)).toBeVisible()
   expect(within(review).getByRole('button', { name: '확인 후 실행' })).toBeDisabled()
   expect(adminBillingAction).not.toHaveBeenCalled()
+
+  vi.mocked(getAdminBilling).mockResolvedValueOnce(structuredClone(current))
+  rerender(<AdminBillingPanel workspaceId="w" onChanged={onChanged} refreshToken={2} />)
+  const trigger = screen.getByRole('button', { name: '갱신 중단' })
+  await waitFor(() => expect(trigger).toBeEnabled())
+  expect(within(review).getByRole('button', { name: '확인 후 실행' })).toBeDisabled()
+  await user.click(trigger)
+  expect(within(review).getByRole('button', { name: '확인 후 실행' })).toBeEnabled()
+})
+
+it('같은 운영 상태의 백그라운드 조회와 외부 새로고침은 열린 확인을 유지한다', async () => {
+  const initial = await getAdminBilling('w')
+  const observed = {
+    ...initial,
+    orders: initial.orders.map((order) => ({ ...order, status: 'pending' })),
+  }
+  vi.mocked(getAdminBilling)
+    .mockClear()
+    .mockImplementation(async () => structuredClone(observed))
+  vi.mocked(adminBillingAction).mockResolvedValue(undefined)
+  vi.useFakeTimers()
+  try {
+    const onChanged = vi.fn()
+    const { rerender } = render(<AdminBillingPanel workspaceId="w" onChanged={onChanged} />)
+    await act(async () => {})
+    fireEvent.change(screen.getByLabelText('관리 조치 사유'), {
+      target: { value: '갱신을 중단해 주세요' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '갱신 중단' }))
+    const review = screen.getByRole('region', { name: '갱신 중단 확인' })
+    const execute = within(review).getByRole('button', { name: '확인 후 실행' })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(getAdminBilling).toHaveBeenCalledTimes(2)
+    expect(execute).toBeEnabled()
+    expect(review).not.toHaveTextContent('운영 상태가 바뀌었습니다')
+
+    vi.mocked(getAdminBilling).mockResolvedValueOnce({
+      ...observed,
+      allowed_actions: [
+        { action: 'retry_card_deletion', allowed: false, reason: '정리 중' },
+        { action: 'stop_renewal', allowed: true, reason: null },
+      ],
+    })
+    rerender(<AdminBillingPanel workspaceId="w" onChanged={onChanged} refreshToken={1} />)
+    await act(async () => {})
+    expect(getAdminBilling).toHaveBeenCalledTimes(3)
+    expect(execute).toBeEnabled()
+    expect(adminBillingAction).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(execute)
+      fireEvent.click(execute)
+    })
+    expect(adminBillingAction).toHaveBeenCalledExactlyOnceWith(
+      'w',
+      'stop-renewal',
+      expect.any(String),
+      '갱신을 중단해 주세요',
+      3,
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('확인 중 조회 실패는 조치를 잠그고 동일한 상태를 다시 받으면 열어 준다', async () => {
+  const observed = await getAdminBilling('w')
+  const user = userEvent.setup()
+  render(<AdminBillingPanel workspaceId="w" onChanged={vi.fn()} />)
+  await user.type(screen.getByLabelText('관리 조치 사유'), '갱신을 중단해 주세요')
+  await user.click(screen.getByRole('button', { name: '갱신 중단' }))
+  const review = screen.getByRole('region', { name: '갱신 중단 확인' })
+  const execute = within(review).getByRole('button', { name: '확인 후 실행' })
+  const reload = screen.getByRole('button', { name: '상태 새로고침' })
+  let rejectLoad: (cause: Error) => void = () => {}
+  vi.mocked(getAdminBilling).mockImplementationOnce(
+    () => new Promise((_resolve, reject) => (rejectLoad = reject)),
+  )
+  await user.click(reload)
+  expect(execute).toBeDisabled()
+  expect(review).not.toHaveTextContent('운영 상태가 바뀌었습니다')
+  await act(async () => rejectLoad(new Error('조회 실패')))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '결제 운영 상태를 불러오지 못했습니다.',
+  )
+  expect(execute).toBeDisabled()
+  expect(review).not.toHaveTextContent('운영 상태가 바뀌었습니다')
+  expect(adminBillingAction).not.toHaveBeenCalled()
+
+  vi.mocked(getAdminBilling).mockResolvedValueOnce(structuredClone(observed))
+  await user.click(reload)
+  expect(execute).toBeEnabled()
 })
 
 it('사유를 수정하면 이전 확인을 폐기하고 현재 사유로 다시 검토한다', async () => {

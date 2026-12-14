@@ -9,6 +9,7 @@ import {
   operationStates,
   operationTarget,
 } from './adminOperationPresentation'
+import { elapsedOperationMinutes, useAdminOperationClock } from './useAdminOperationClock'
 import { adminPageNumber, useAdminQuery } from './useAdminQuery'
 
 const workflowSeverities = new Map([
@@ -41,11 +42,12 @@ function FilterOptions({
 export function AdminOperationList({
   items,
   label,
+  now,
 }: {
   items: AdminOperationItem[]
   label: string
+  now: number
 }) {
-  const [now] = useState(() => Date.now())
   return (
     <ul aria-label={label} className="space-y-2">
       {items.map((item) => {
@@ -73,7 +75,7 @@ export function AdminOperationList({
                     <time dateTime={item.created_at}>
                       {new Date(occurred).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}
                     </time>{' '}
-                    · 경과 {Math.max(0, Math.floor((now - occurred) / 60000))}분
+                    · 경과 {elapsedOperationMinutes(occurred, now)}분
                   </>
                 ) : (
                   '시각 기록 없음 · 경과 시간 확인 불가'
@@ -187,18 +189,22 @@ function OperationsPage({
 }: NonNullable<Parameters<typeof listAdminOperations>[0]> & { onPage: (page: number) => void }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof listAdminOperations>> | null>(null)
   const [error, setError] = useState('')
+  const { now, updateNow } = useAdminOperationClock(data?.items)
   useEffect(() => {
     const controller = new AbortController()
     listAdminOperations({ page, kind, state, environment, severity }, controller.signal)
       .then((result) => {
-        if (!controller.signal.aborted) setData(result)
+        if (!controller.signal.aborted) {
+          updateNow()
+          setData(result)
+        }
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
           setError(error instanceof Error ? error.message : '처리할 일을 불러오지 못했습니다.')
       })
     return () => controller.abort()
-  }, [page, kind, state, environment, severity])
+  }, [page, kind, state, environment, severity, updateNow])
   if (error) return <p role="alert">{error}</p>
   if (!data) return <p role="status">처리할 일을 불러오는 중입니다…</p>
   return (
@@ -217,7 +223,7 @@ function OperationsPage({
       {data.items.length === 0 ? (
         <p className="admin-empty">처리할 일이 없습니다.</p>
       ) : (
-        <AdminOperationList items={data.items} label="작업 목록" />
+        <AdminOperationList items={data.items} label="작업 목록" now={now} />
       )}
       <nav aria-label="처리할 일 페이지" className="flex items-center gap-3">
         <Button disabled={data.page <= 1} onClick={() => onPage(data.page - 1)}>

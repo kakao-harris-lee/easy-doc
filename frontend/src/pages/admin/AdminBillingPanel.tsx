@@ -46,9 +46,10 @@ const managementActions = {
 type ManagementAction = keyof typeof managementActions
 type ManagementReview = {
   action: ManagementAction
-  observationKey: string
+  workspaceId: string
   reason: string
   view: AdminBillingView
+  invalidated?: boolean
 }
 const cardStates: Record<string, string> = {
   active: '등록됨',
@@ -62,6 +63,26 @@ const cardStates: Record<string, string> = {
 }
 function isManagementAction(action: string): action is ManagementAction {
   return action === 'stop-renewal' || action === 'retry-card-deletion'
+}
+
+function actionPermission(view: AdminBillingView | null, action: string) {
+  const permission = isManagementAction(action)
+    ? managementActions[action].permission
+    : action.replaceAll('-', '_')
+  return view?.allowed_actions?.find((item) => item.action === permission)
+}
+
+function matchesReview(review: ManagementReview, workspaceId: string, view: AdminBillingView) {
+  const reviewed = actionPermission(review.view, review.action)
+  const current = actionPermission(view, review.action)
+  return (
+    review.workspaceId === workspaceId &&
+    review.view.revision === view.revision &&
+    (review.view.card_state ?? null) === (view.card_state ?? null) &&
+    Boolean(review.view.deletion_pending) === Boolean(view.deletion_pending) &&
+    reviewed?.allowed === current?.allowed &&
+    (reviewed?.reason ?? null) === (current?.reason ?? null)
+  )
 }
 
 export function AdminBillingPanel({
@@ -102,7 +123,7 @@ export function AdminBillingPanel({
   )
   const polling = useRef({ signature: '', attempt: 0 })
   useEffect(() => {
-    if (review) reviewTitle.current?.focus()
+    if (review && !review.invalidated) reviewTitle.current?.focus()
   }, [review])
   useEffect(() => {
     const controller = new AbortController()
@@ -119,6 +140,11 @@ export function AdminBillingPanel({
             setSubmittedAction(null)
           }
           setView(data)
+          setReview((current) =>
+            current && !current.invalidated && !matchesReview(current, workspaceId, data)
+              ? { ...current, invalidated: true }
+              : current,
+          )
           onLoaded?.(data, refreshToken)
           setViewKey(observationKey)
           setError(null)
@@ -126,7 +152,10 @@ export function AdminBillingPanel({
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError('결제 운영 상태를 불러오지 못했습니다.')
+        if (!controller.signal.aborted) {
+          setViewKey('')
+          setError('결제 운영 상태를 불러오지 못했습니다.')
+        }
       })
     return () => controller.abort()
   }, [workspaceId, reload, refreshToken, observationKey, storageKey, onLoaded])
@@ -158,12 +187,10 @@ export function AdminBillingPanel({
     }, delay)
     return () => window.clearTimeout(timer)
   }, [view, onChanged, viewKey, observationKey])
+  const reviewChanged =
+    review !== null && (review.invalidated || review.workspaceId !== workspaceId)
   const reviewValid =
-    review !== null &&
-    review.view === view &&
-    review.observationKey === observationKey &&
-    review.reason === reason.trim() &&
-    !disabled(review.action)
+    review !== null && !reviewChanged && review.reason === reason.trim() && !disabled(review.action)
 
   function startManagementAction(action: ManagementAction, trigger: HTMLButtonElement) {
     if (disabled(action)) return
@@ -173,7 +200,7 @@ export function AdminBillingPanel({
     }
     if (!view) return
     reviewTrigger.current = trigger
-    setReview({ action, observationKey, reason: reason.trim(), view })
+    setReview({ action, workspaceId, reason: reason.trim(), view })
   }
 
   async function act(action: string, confirmation?: ManagementReview) {
@@ -264,11 +291,7 @@ export function AdminBillingPanel({
   }
   function disabled(action: string) {
     const managed = isManagementAction(action)
-    const permission = view?.allowed_actions?.find(
-      (item) =>
-        item.action ===
-        (managed ? managementActions[action].permission : action.replaceAll('-', '_')),
-    )
+    const permission = actionPermission(view, action)
     return (
       busy ||
       !view ||
@@ -427,7 +450,7 @@ export function AdminBillingPanel({
           <dl className="space-y-2 text-sm">
             <div>
               <dt>대상 워크스페이스</dt>
-              <dd className="break-all font-semibold">{workspaceId}</dd>
+              <dd className="break-all font-semibold">{review.workspaceId}</dd>
             </div>
             <div>
               <dt>현재 카드 상태</dt>
@@ -441,8 +464,11 @@ export function AdminBillingPanel({
           <p className="text-sm">
             {managementActions[review.action].effect} 카드 결제 환불은 별도 조치입니다.
           </p>
-          {!reviewValid && (
+          {reviewChanged && (
             <p role="status">운영 상태가 바뀌었습니다. 최신 상태에서 조치를 다시 확인하세요.</p>
+          )}
+          {!reviewChanged && viewKey !== observationKey && !error && (
+            <p role="status">최신 운영 상태를 확인하고 있습니다.</p>
           )}
           <div className="flex flex-wrap gap-2">
             <Button

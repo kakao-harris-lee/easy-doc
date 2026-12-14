@@ -611,6 +611,119 @@ describe('월별 관리자 작업공간', () => {
       }),
     )
   })
+  it('월별 환불이 최종 실패하면 열린 패널에서 새 예상 내역과 확인을 요구한다', async () => {
+    const payment = {
+      id: 'event-failed-refund',
+      payment_id: 'payment-failed-refund',
+      kind: 'payment' as const,
+      amount_krw: 2000,
+      is_test: true,
+      occurred_at: null,
+      original_created_at: '2026-08-01T00:00:00Z',
+      plan_id: 'start',
+      status: 'paid',
+      credit_transaction_id: null,
+      original_amount_krw: 2000,
+      refunded_amount_krw: 0,
+      provider: 'toss_test',
+    }
+    vi.mocked(admin.listAdminPayments).mockResolvedValue({
+      ...page,
+      items: [payment],
+      total: 1,
+    })
+    vi.mocked(previewTossRefund)
+      .mockResolvedValueOnce({
+        payment_id: payment.payment_id,
+        original_amount: 2000,
+        granted_credits: 50,
+        used_credits: 30,
+        recovery_credits: 20,
+        amount: 500,
+        stop_renewal: true,
+        expected_revision: 4,
+        allowed: true,
+        blocked_reason: null,
+      })
+      .mockResolvedValueOnce({
+        payment_id: payment.payment_id,
+        original_amount: 2000,
+        granted_credits: 50,
+        used_credits: 40,
+        recovery_credits: 10,
+        amount: 300,
+        stop_renewal: true,
+        expected_revision: 5,
+        allowed: true,
+        blocked_reason: null,
+      })
+    vi.mocked(refundTossPayment).mockResolvedValue({
+      operation_id: 'failed-refund-operation',
+      workspace_id: 'w1',
+      payment_id: payment.payment_id,
+      amount: 500,
+      recovery_credits: 20,
+      stop_renewal: true,
+      reason: '실패한 환불',
+      status: 'failed',
+      created_at: '',
+      updated_at: '',
+    })
+
+    const user = await open()
+    await user.click(await screen.findByRole('button', { name: `${payment.payment_id} 환불 관리` }))
+    const refundRegion = () => screen.getByRole('region', { name: '테스트 카드 환불 미리보기' })
+    await user.click(within(refundRegion()).getByRole('button', { name: '환불 예상 내역 확인' }))
+    await user.type(await within(refundRegion()).findByLabelText('처리 사유'), '실패한 환불')
+    await user.click(
+      within(refundRegion()).getByLabelText(
+        '환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.',
+      ),
+    )
+    const paymentReadsBeforeRefund = vi.mocked(admin.listAdminPayments).mock.calls.length
+    await user.click(within(refundRegion()).getByRole('button', { name: '테스트 환불 실행' }))
+
+    expect(refundTossPayment).toHaveBeenCalledTimes(1)
+    await waitFor(() =>
+      expect(vi.mocked(admin.listAdminPayments).mock.calls.length).toBeGreaterThan(
+        paymentReadsBeforeRefund,
+      ),
+    )
+    expect(
+      await screen.findByRole('button', { name: `${payment.payment_id} 환불 관리` }),
+    ).toBeVisible()
+    // The monthly summary refresh can remount this panel while the payment amount stays the
+    // same. Query the current DOM so this proves the open payment can be reviewed again.
+    expect(
+      await within(refundRegion()).findByRole('button', { name: '환불 예상 내역 확인' }),
+    ).toBeVisible()
+    expect(within(refundRegion()).getByText(/환불이 거절되었습니다/)).toBeVisible()
+
+    await user.click(within(refundRegion()).getByRole('button', { name: '환불 예상 내역 확인' }))
+    expect(await within(refundRegion()).findByText('300원')).toBeVisible()
+    expect(within(refundRegion()).queryByText(/환불이 거절되었습니다/)).toBeNull()
+    expect(previewTossRefund).toHaveBeenCalledTimes(2)
+    expect(
+      within(refundRegion()).getByLabelText(
+        '환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.',
+      ),
+    ).not.toBeChecked()
+    expect(within(refundRegion()).getByRole('button', { name: '테스트 환불 실행' })).toBeDisabled()
+    expect(refundTossPayment).toHaveBeenCalledTimes(1)
+
+    await user.type(within(refundRegion()).getByLabelText('처리 사유'), '재검토한 환불')
+    await user.click(
+      within(refundRegion()).getByLabelText(
+        '환불액, 회수량, 갱신 중단 여부와 사유를 확인했습니다.',
+      ),
+    )
+    await user.click(within(refundRegion()).getByRole('button', { name: '테스트 환불 실행' }))
+    expect(await screen.findByText(/환불이 거절되었습니다/)).toBeVisible()
+    expect(refundTossPayment).toHaveBeenCalledTimes(2)
+    await user.click(within(refundRegion()).getByRole('button', { name: '닫기' }))
+    await user.click(await screen.findByRole('button', { name: `${payment.payment_id} 환불 관리` }))
+    expect(within(refundRegion()).queryByText(/환불이 거절되었습니다/)).toBeNull()
+  })
   it('기본 조회 월과 시간대를 서버 응답으로 정한다', async () => {
     vi.mocked(admin.listAdminWorkspaces).mockResolvedValue({
       ...adminWorkspaceListResponse(),

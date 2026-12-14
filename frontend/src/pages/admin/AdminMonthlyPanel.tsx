@@ -123,11 +123,21 @@ export function AdminMonthlyPanel({
   const onBillingLoaded = useCallback((view: AdminBillingView, token: string | number) => {
     setObservedBilling({ view, token })
   }, [])
-  const [selectedPayment, setSelectedPayment] = useState<{
-    month: string
-    page: number
-    id: string
+  const [refundSelection, setRefundSelection] = useState<{
+    payment: { month: string; page: number; id: string }
+    failed: boolean
   } | null>(null)
+  const selectedPayment = refundSelection?.payment
+  const onRefundFailureChange = useCallback(
+    (failed: boolean) => {
+      setRefundSelection((current) =>
+        current && current.payment === selectedPayment && current.failed !== failed
+          ? { ...current, failed }
+          : current,
+      )
+    },
+    [selectedPayment],
+  )
   const actionId = useId()
   const actionTitle = useRef<HTMLHeadingElement>(null)
   const shouldFocusPayment = useRef(false)
@@ -632,7 +642,10 @@ export function AdminMonthlyPanel({
                               aria-label={`${item.payment_id} 환불 관리`}
                               onClick={() => {
                                 shouldFocusPayment.current = true
-                                setSelectedPayment({ month, page: paymentPage, id: item.id })
+                                setRefundSelection({
+                                  payment: { month, page: paymentPage, id: item.id },
+                                  failed: false,
+                                })
                               }}
                             >
                               환불 관리
@@ -671,7 +684,7 @@ export function AdminMonthlyPanel({
                 variant="outline"
                 className="min-h-11"
                 onClick={() => {
-                  setSelectedPayment(null)
+                  setRefundSelection(null)
                   paymentTriggers.current.get(refundPayment.id)?.focus()
                 }}
               >
@@ -704,6 +717,8 @@ export function AdminMonthlyPanel({
                     refundPayment.provider as SubscriptionOverview['payments'][number]['provider'],
                 }}
                 onChanged={changed}
+                refundFailed={refundSelection?.failed}
+                onRefundFailureChange={onRefundFailureChange}
               />
             )}
           </section>

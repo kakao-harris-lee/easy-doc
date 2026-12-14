@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import {
   getTossReceipt,
@@ -18,6 +18,8 @@ import {
 } from '../../pages/admin/adminOperationStorage'
 
 type Payment = SubscriptionOverview['payments'][number]
+const failedRefundMessage = '환불이 거절되었습니다. 관리 작업 내역을 확인하세요.'
+
 export function PaymentActions({
   workspace,
   payment,
@@ -25,6 +27,8 @@ export function PaymentActions({
   pending,
   onChanged,
   expanded = false,
+  refundFailed = false,
+  onRefundFailureChange,
 }: {
   workspace: string
   payment: Payment
@@ -32,6 +36,8 @@ export function PaymentActions({
   pending?: boolean
   onChanged: (view?: SubscriptionOverview) => void
   expanded?: boolean
+  refundFailed?: boolean
+  onRefundFailureChange?: (failed: boolean) => void
 }) {
   const storageKey = useAdminOperationKey(workspace, `refund:${payment.id}`)
   const [restored] = useState(() =>
@@ -59,38 +65,68 @@ export function PaymentActions({
         }
       : null,
   )
+  const clearOperation = useCallback(
+    (retry: boolean) => {
+      // A reloaded panel may already have recovered or replaced this request.
+      const saved = readOperation<{ operation_id: string }>(storageKey)
+      if (!saved || saved.operation_id !== operation.current?.operation_id) return false
+      saveOperation(storageKey, null)
+      operation.current = null
+      setRequestAbsent(false)
+      if (retry) {
+        setSubmitted(false)
+        setPreview(null)
+        setConfirmed(false)
+      }
+      return true
+    },
+    [storageKey],
+  )
+  const finishOperation = useCallback(
+    (status: 'completed' | 'failed') => {
+      if (!clearOperation(status === 'failed')) return
+      setError(null)
+      setMessage(status === 'completed' ? '환불 관리 작업이 완료되었습니다.' : failedRefundMessage)
+      onRefundFailureChange?.(status === 'failed')
+    },
+    [clearOperation, onRefundFailureChange],
+  )
   useEffect(() => {
-    if (!restored || message) return
+    if (!restored || operation.current?.operation_id !== restored.operation_id || acting.current)
+      return
+    const restoredId = restored.operation_id
     const controller = new AbortController()
-    void getAdminBillingRequest(workspace, restored.operation_id, controller.signal)
+    // Manual recovery takes precedence while it is active. Ignore a response for a settled ID.
+    const current = () =>
+      !controller.signal.aborted &&
+      !acting.current &&
+      operation.current?.operation_id === restoredId
+    void getAdminBillingRequest(workspace, restoredId, controller.signal)
       .then((result) => {
-        if (controller.signal.aborted) return
-        if (['completed', 'failed'].includes(result.status)) {
-          saveOperation(storageKey, null)
-          operation.current = null
-          setMessage(
-            result.status === 'completed'
-              ? '환불 관리 작업이 완료되었습니다.'
-              : '환불이 거절되었습니다. 관리 작업 내역을 확인하세요.',
-          )
+        if (!current()) return
+        if (result.status === 'completed' || result.status === 'failed') {
+          finishOperation(result.status)
           onChanged()
         }
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 404) {
+        if (!current()) return
+        if (cause instanceof ApiError && cause.status === 404) {
           setRequestAbsent(true)
-        } else if (!controller.signal.aborted) {
+        } else {
           setError('이전 환불 요청의 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하세요.')
         }
       })
     return () => controller.abort()
-  }, [restored, workspace, storageKey, onChanged, message])
+  }, [restored, workspace, onChanged, finishOperation])
   const live = payment.provider === 'toss_live'
   async function review() {
     if (acting.current || pending || operation.current) return
     acting.current = true
     setBusy(true)
     setError(null)
+    setMessage(null)
+    onRefundFailureChange?.(false)
     setConfirmed(false)
     try {
       const candidate = await previewTossRefund(workspace, payment.id)
@@ -151,17 +187,8 @@ export function PaymentActions({
             )
           : await sendRefund()
         if (!result) return
-        if (['completed', 'failed'].includes(result.status)) {
-          saveOperation(storageKey, null)
-          operation.current = null
-        }
-        setMessage(
-          result.status === 'completed'
-            ? '환불 관리 작업이 완료되었습니다.'
-            : result.status === 'failed'
-              ? '환불이 거절되었습니다. 관리 작업 내역을 확인하세요.'
-              : null,
-        )
+        if (result.status === 'completed' || result.status === 'failed')
+          finishOperation(result.status)
         onChanged()
       } else {
         const { receipt_url: url } = await getTossReceipt(workspace, payment.id)
@@ -173,14 +200,8 @@ export function PaymentActions({
       if (posted && cause instanceof ApiError && cause.status === 409 && operation.current) {
         try {
           const result = await getAdminBillingRequest(workspace, operation.current.operation_id)
-          if (['completed', 'failed'].includes(result.status)) {
-            saveOperation(storageKey, null)
-            operation.current = null
-            setMessage(
-              result.status === 'completed'
-                ? '환불 관리 작업이 완료되었습니다.'
-                : '환불이 거절되었습니다. 관리 작업 내역을 확인하세요.',
-            )
+          if (result.status === 'completed' || result.status === 'failed') {
+            finishOperation(result.status)
             onChanged()
             return
           }
@@ -190,11 +211,7 @@ export function PaymentActions({
         onChanged()
       }
       if (posted && cause instanceof ApiError && (cause.status === 422 || confirmedAbsent)) {
-        saveOperation(storageKey, null)
-        operation.current = null
-        setSubmitted(false)
-        setPreview(null)
-        setConfirmed(false)
+        clearOperation(true)
         onChanged()
       }
       setError(
@@ -211,6 +228,7 @@ export function PaymentActions({
   }
   if (!['toss_test', 'toss_live'].includes(payment.provider ?? '') || payment.status === 'failed')
     return null
+  const statusMessage = message ?? (refundFailed ? failedRefundMessage : null)
   const locked = busy || submitted
   const adminControls = admin && payment.status !== 'refunded' && (
     <div className="space-y-3">
@@ -319,7 +337,7 @@ export function PaymentActions({
           {live ? '카드 영수증 확인' : '결제 기록 확인'}
         </Button>
       )}
-      {message && <p role="status">{message}</p>}
+      {statusMessage && <p role="status">{statusMessage}</p>}
       {error && <p role="alert">{error}</p>}
     </div>
   )

@@ -12,25 +12,29 @@ import {
   operationTarget,
   operationsFilter,
 } from './adminOperationPresentation'
+import { elapsedOperationMinutes, useAdminOperationClock } from './useAdminOperationClock'
 
 export function AdminDashboard({ focusSearch }: { focusSearch: () => void }) {
   const [result, setResult] = useState<Awaited<ReturnType<typeof listAdminOperations>> | null>(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const [now] = useState(() => Date.now())
+  const reviewItems = result?.items.filter((item) => item.severity === 2) ?? []
+  const { now, updateNow } = useAdminOperationClock(reviewItems)
   useEffect(() => {
     const controller = new AbortController()
     listAdminOperations({ page: 1, size: 5 }, controller.signal)
       .then((data) => {
-        if (!controller.signal.aborted) setResult(data)
+        if (!controller.signal.aborted) {
+          updateNow()
+          setResult(data)
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setError('작업 건수를 불러오지 못했습니다.')
       })
     return () => controller.abort()
-  }, [refresh])
+  }, [refresh, updateNow])
 
-  const reviewItems = result?.items.filter((item) => item.severity === 2) ?? []
   const first = reviewItems[0]
   const firstTarget = first ? operationTarget(first) : undefined
   const reviewCount = typeof result?.review_count === 'number' ? result.review_count : undefined
@@ -62,7 +66,7 @@ export function AdminDashboard({ focusSearch }: { focusSearch: () => void }) {
               {operationStates.get(first.state) ?? '상태 미상'} ·{' '}
               {operationEnvironments.get(first.environment ?? '') ?? '환경 미상'} ·{' '}
               {Number.isFinite(firstTime)
-                ? '경과 ' + Math.max(0, Math.floor((now - firstTime) / 60000)) + '분'
+                ? '경과 ' + elapsedOperationMinutes(firstTime, now) + '분'
                 : '경과 시간 확인 불가'}
             </p>
             <p className="text-sm text-muted-foreground">{first.next_action}</p>
@@ -166,7 +170,7 @@ export function AdminDashboard({ focusSearch }: { focusSearch: () => void }) {
           <p className="admin-empty">확인이 필요한 작업이 없습니다.</p>
         )}
         {reviewItems.length > 0 && (
-          <AdminOperationList label="긴급 작업 목록" items={reviewItems} />
+          <AdminOperationList label="긴급 작업 목록" items={reviewItems} now={now} />
         )}
       </section>
     </div>
