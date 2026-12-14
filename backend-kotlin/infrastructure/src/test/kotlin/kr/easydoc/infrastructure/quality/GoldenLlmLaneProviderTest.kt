@@ -295,7 +295,7 @@ class GoldenLlmLaneProviderTest {
         val journal = LaneJournal()
         val provider =
             LaneInstrumentedProvider(
-                // ① 자동 보정 대상인 이중 피동이 있는 초안 → 유스케이스가 보정을 부른다.
+                // ① 자동 보정 대상인 뜻풀이 충돌이 있는 초안 → 유스케이스가 보정을 부른다.
                 // ② 보정 응답이 max_tokens 로 잘림 → `as? Outcome.Body` 가 실패해 원본 초안이 채택된다.
                 delegate = ScriptedProvider(listOf(draft(REPAIRABLE_TEXT), truncatedReply())),
                 journal = journal,
@@ -568,7 +568,7 @@ class GoldenLlmLaneProviderTest {
         val SLOW_REPLY: Duration = Duration.ofMillis(300)
         val SHORT_READ_TIMEOUT: Duration = Duration.ofMillis(80)
 
-        /** 문서 길이에 관계없이 보정을 요청하는 이중 피동 표현이다. */
-        const val REPAIRABLE_TEXT: String = "신청 안내문이 보여지고 있습니다."
+        /** 원문 뜻풀이가 문장에 그대로 들어가 보정 대상이 되는 표현이다. */
+        const val REPAIRABLE_TEXT: String = "뽑음 결과를 알려 드립니다."
     }
 }

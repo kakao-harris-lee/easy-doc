@@ -56,8 +56,55 @@ class PromptsTest {
     }
 
     @Test
-    fun `기한의 행동과 압축된 비교 기준을 함께 보존하도록 안내한다`() {
-        assertThat(systemPromptOf("본문")).contains("작성·제출·도착", "누구의 무엇과 비교")
+    fun `감지된 핵심 조건에 해당하는 보정 지시를 붙인다`() {
+        val examples =
+            listOf(
+                Triple("한도는 50% 이하입니다.", "한도는 50% 이상이에요.", "상한·하한"),
+                Triple(
+                    "장애인 그리고 기초생활수급자에 해당하는 사람만 신청할 수 있습니다.",
+                    "장애인만 신청할 수 있어요.",
+                    "대상·신청 자격",
+                ),
+                Triple(
+                    "다만 기존 참여자는 신청 대상에서 제외됩니다. 미성년자는 방문 신청이 불가합니다.",
+                    "기존 참여자도 신청할 수 있어요. 미성년자는 방문 신청이 불가해요.",
+                    "예외·부정",
+                ),
+                Triple(
+                    "신청 기한은 4월 5일입니다. 서류는 4월 8일까지 도착해야 합니다.",
+                    "신청 기한은 4월 8일입니다. 서류는 4월 5일까지 도착해야 해요.",
+                    "날짜·기한",
+                ),
+                Triple("신청할 수 있습니다.", "18세 이상만 신청할 수 있어요.", "새 수치 조건"),
+            )
+        for ((source, draft, instruction) in examples) {
+            val prompt = buildRepairPrompt(ModelDraft(draft), emptyList(), sourceText = source)
+            assertThat(prompt.system.substringAfter("[핵심 조건 보정]\n", ""))
+                .describedAs("원문 %s와 초안 %s의 보정 지시", source, draft)
+                .contains(instruction)
+        }
+    }
+
+    @Test
+    fun `핵심 조건 오류가 없으면 보정 지시를 추가하지 않는다`() {
+        val draft = ModelDraft("신청 기한은 4월 5일입니다.")
+        val withoutSource = buildRepairPrompt(draft, emptyList())
+        val withEquivalentSource = buildRepairPrompt(draft, emptyList(), sourceText = draft.value)
+
+        assertThat(withEquivalentSource.system).isEqualTo(withoutSource.system)
+        assertThat(withoutSource.system).doesNotContain("[핵심 조건 보정]")
+    }
+
+    @Test
+    fun `자격별 제한과 수치 및 기한의 용도를 함께 보존하도록 안내한다`() {
+        assertThat(systemPromptOf("본문")).contains(
+            "허용·승인·금지의 범위를 좁히거나 넓히지",
+            "자격별 상한·하한, 예외·부정, 기한",
+            "같은 문장이나 항목",
+            "작성·제출·도착",
+            "금액·배분량·비율",
+            "누구의 무엇과 비교",
+        )
         assertThat(SPLIT_EXAMPLES).contains("작성하여 제출", "고쳐서 내지 않으면")
     }
 
@@ -84,6 +131,7 @@ class PromptsTest {
             }
             assertThat(prompt).doesNotContain("검수 상태가 표시되지 않았다면")
             assertThat(prompt).doesNotContain("원문과 사전으로 뜻을 확정할 수 없으면", "각 줄은 그 줄만 읽어도")
+            assertThat(prompt).contains("자격을 가르는 낯선 용어는 원문 그대로", "뜻이 확실하면 한 번만")
         }
         val r3Prompts =
             listOf(
@@ -111,6 +159,8 @@ class PromptsTest {
         for (prompt in unitPrompts) {
             assertThat(prompt)
                 .contains("문서 전체에서 첫 등장인지 알 수 없으므로", "새 역할 설명이나 뜻풀이를 추측해 덧붙이지 마세요")
+                .contains("자격을 가르는 용어는 원문 그대로 유지하세요.")
+                .doesNotContain("뜻이 확실하면 한 번만")
                 .doesNotContain("이후에는 같은 이름", "이해에 필요한 설명을 이름 밖에 덧붙이세요")
         }
     }

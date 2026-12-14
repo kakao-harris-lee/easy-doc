@@ -77,18 +77,54 @@ class StructuredLogLlmCallObserver : LlmCallObserver {
     }
 }
 
-/** 선택된 provider를 감싸 호출 결과에 비용·성능 관측값을 추가한다. */
-class MetricsLlmProviderDecorator(
-    private val delegate: LlmProvider,
-    /** 모델별 단가에 없을 때 쓰는 기본값. `easydoc.llm.pricing.input/output-usd-per-million-tokens`. */
-    private val pricing: TokenPricing?,
-    /**
-     * 응답이 보고한 model 문자열로 찾는 모델별 단가(`easydoc.llm.pricing.models.<model-id>`).
-     * 없으면 [pricing] 으로 떨어진다 — `LlmPricingProperties` KDoc 「모델별 단가」와 같은 순서다.
-     * 기본값 `emptyMap()` 이 기존 호출부·테스트를 그대로 통과시킨다(모델별 단가를 쓰지
-     * 않던 시절과 동작이 같다).
-     */
+/** 공급자가 보고한 실제 모델에 적용할 단가를 찾는다. */
+internal class LlmPriceCatalog(
     private val modelPricing: Map<String, TokenPricing> = emptyMap(),
+    /** 운영자가 [defaultPricedModel]에 적용하는 전역 입력·출력 단가. */
+    private val configuredPricing: TokenPricing? = null,
+    private val defaultPricedModel: String? = null,
+    private val defaultModelPricing: Map<String, TokenPricing> = emptyMap(),
+) {
+    fun resolve(completion: LlmCompletion): TokenPricing? {
+        val model = completion.model
+        val alias = modelPricingAlias(completion.provider, model)
+        val configuredModelPrice =
+            configuredPricing?.takeIf { defaultPricedModel == model || defaultPricedModel == alias }
+        return modelPricing[model] ?: modelPricing[alias] ?: configuredModelPrice
+            ?: officialPricing(completion, alias)
+    }
+
+    private fun officialPricing(
+        completion: LlmCompletion,
+        alias: String,
+    ): TokenPricing? {
+        val rate = defaultModelPricing[completion.model] ?: defaultModelPricing[alias] ?: return null
+        val longContext =
+            completion.provider == OPENAI_PROVIDER_NAME &&
+                alias in OPENAI_LONG_CONTEXT_MODELS &&
+                completion.inputTokens > OPENAI_LONG_CONTEXT_INPUT_THRESHOLD
+        return if (longContext) {
+            // Luna and Terra charge the higher rates for all input and output tokens above the threshold.
+            TokenPricing(
+                rate.inputUsdPerMillionTokens.multiply(OPENAI_LONG_CONTEXT_INPUT_MULTIPLIER),
+                rate.outputUsdPerMillionTokens.multiply(OPENAI_LONG_CONTEXT_OUTPUT_MULTIPLIER),
+            )
+        } else {
+            rate
+        }
+    }
+
+    private companion object {
+        val OPENAI_LONG_CONTEXT_MODELS = setOf(DEFAULT_OPENAI_MODEL, OPENAI_TERRA_MODEL)
+        val OPENAI_LONG_CONTEXT_INPUT_MULTIPLIER = BigDecimal("2")
+        val OPENAI_LONG_CONTEXT_OUTPUT_MULTIPLIER = BigDecimal("1.5")
+    }
+}
+
+/** 선택된 provider를 감싸 호출 결과에 비용·성능 관측값을 추가한다. */
+class MetricsLlmProviderDecorator internal constructor(
+    private val delegate: LlmProvider,
+    private val pricing: LlmPriceCatalog = LlmPriceCatalog(),
     private val observer: LlmCallObserver = LlmCallObserver.NONE,
     private val nanoTime: () -> Long = System::nanoTime,
 ) : LlmProvider {
@@ -126,7 +162,7 @@ class MetricsLlmProviderDecorator(
         completion: LlmCompletion,
         latencyMs: Long,
     ): LlmCompletion {
-        val resolvedPricing = modelPricing[completion.model] ?: pricing
+        val resolvedPricing = pricing.resolve(completion)
         val cost = resolvedPricing?.estimate(completion.inputTokens, completion.outputTokens)
         val observed =
             completion.copy(
@@ -167,3 +203,17 @@ class MetricsLlmProviderDecorator(
         val LOGGER = LoggerFactory.getLogger(MetricsLlmProviderDecorator::class.java)
     }
 }
+
+/** The provider can report a dated snapshot of the configured model alias. */
+internal fun modelPricingAlias(
+    provider: String,
+    model: String,
+): String =
+    when (provider) {
+        OPENAI_PROVIDER_NAME -> model.replace(OPENAI_SNAPSHOT_DATE, "")
+        ANTHROPIC_PROVIDER_NAME -> model.replace(ANTHROPIC_SNAPSHOT_DATE, "")
+        else -> model
+    }
+
+private val OPENAI_SNAPSHOT_DATE = Regex("""-\d{4}-\d{2}-\d{2}$""")
+private val ANTHROPIC_SNAPSHOT_DATE = Regex("""-\d{8}$""")

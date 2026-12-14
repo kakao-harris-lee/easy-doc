@@ -3,15 +3,11 @@ package kr.easydoc.application.conversion
 import kr.easydoc.core.document.ReadingLevel
 import kr.easydoc.core.easyread.DocumentIdGenerator
 import kr.easydoc.core.easyread.ExplanationPromptVersion
-import kr.easydoc.core.easyread.FactIssue
 import kr.easydoc.core.easyread.SecureDocumentIds
-import kr.easydoc.core.easyread.SentenceIssue
 import kr.easydoc.core.easyread.StructureHintOptions
-import kr.easydoc.core.easyread.checkRepairStyle
-import kr.easydoc.core.easyread.findMissingFacts
-import kr.easydoc.core.easyread.hasMarkerChanges
 import kr.easydoc.core.easyread.postprocess
 import kr.easydoc.core.easyread.renderStructureSection
+import kr.easydoc.core.easyread.restoreEquivalentBullets
 import kr.easydoc.core.exceptions.LlmEmptyResultException
 import kr.easydoc.core.exceptions.LlmProviderException
 import kr.easydoc.core.exceptions.LlmTruncatedException
@@ -212,70 +208,50 @@ private class Pass(
             )
         val charCount = source.length
 
-        // ① 변환 패스 — 항상 정확히 1회.
+        // 최초 변환은 항상 1회이며 중요 보정용 모델을 사용하지 않는다.
         return when (val first = complete(prompt, purpose, charCount)) {
-            is Outcome.Rejected -> {
-                ConversionResult.Failed(
-                    kind = first.kind,
-                    usage = usage(),
-                    attribution = LlmAttribution(provider.name, lastModel),
-                )
-            }
-
-            is Outcome.Body -> {
-                finish(first.text, source, structureSection)
-            }
+            is Outcome.Rejected -> failed(first.kind)
+            is Outcome.Body -> finish(first.restoreBullets(source), source, structureSection)
         }
     }
 
-    /**
-     * 1차 결과를 받은 뒤의 경로. **여기부터는 변환이 실패하지 않는다** — 보정에서 무슨 일이
-     * 일어나도 사용자는 1차 결과를 받는다(인벤토리 §3.1 (라) 의 비대칭).
-     */
     private fun finish(
-        draft: String,
+        draft: Outcome.Body,
         source: String,
         structureSection: String?,
     ): ConversionResult {
-        val issues = checkRepairStyle(source, draft).issues
-        val factIssues = findMissingFacts(source, draft)
-
-        // ② 보정 패스 — 뜻풀이 충돌·이중 피동, 사실 누락 또는 원문 표식 변경이 있을 때만 1회.
-        // 길이·쉼표·낱말 지적만으로는 정확한 문서를 전체 재서술하지 않는다.
-        //
-        // **이 자리에 루프가 없다는 것이 상한의 실체다.** 보정 결과에 위반이 남아 있어도,
-        // 보정을 기각했어도 다시 부르지 않는다. `while (issues.isNotEmpty())` 로 바꾸는 순간
-        // 상한은 사라지고 지연·비용의 하한도 없어진다(인벤토리 §3.1 (가) 2).
-        val adopted =
-            if (issues.isEmpty() && factIssues.isEmpty() && !hasMarkerChanges(source, draft)) {
-                Adoption.keep(draft)
+        val assessment = assessRepair(source, draft.text)
+        val repaired =
+            if (assessment.needsRepair()) {
+                repairOnce(draft.text, assessment, source, structureSection)
             } else {
-                repairOnce(draft, issues, factIssues, source, structureSection)
+                null
             }
 
+        if (repaired == null && assessment.blocksPublication) {
+            return failed(ConversionFailureKind.MEANING_NOT_PRESERVED)
+        }
+        val chosen = repaired ?: draft
         return ConversionResult.Converted(
-            easyText = ModelDraft(adopted.text),
-            repaired = adopted.repaired,
+            easyText = ModelDraft(chosen.text),
+            repaired = repaired != null,
             usage = usage(),
-            attribution = LlmAttribution(provider.name, lastModel),
+            attribution = LlmAttribution(provider.name, chosen.model),
         )
     }
 
-    /** 보정을 **한 번** 부르고 채택 여부를 판정한다. */
+    /** 최대 한 번 보정하고, 남은 중요 문제와 새로 사라진 사실을 검사한다. */
     private fun repairOnce(
         draft: String,
-        issues: List<SentenceIssue>,
-        factIssues: List<FactIssue>,
+        assessment: RepairAssessment,
         source: String,
         structureSection: String?,
-    ): Adoption {
-        // ModelDraft 로 감싸는 것이 허용되는 자리다 — 값의 출처가 LLM 출력의 후처리 결과다
-        // (`DocumentBody.kt` 「provenance 래퍼 사용 규약」).
+    ): Outcome.Body? {
         val prompt =
             LlmPrompt.forRepair(
                 ModelDraft(draft),
-                issues,
-                factIssues,
+                assessment.styleIssues,
+                assessment.missingFacts,
                 documentIds,
                 structureSection,
                 source,
@@ -283,13 +259,14 @@ private class Pass(
                 structureInput.priorBodyContext,
                 structureInput.readingLevel,
             )
-        val candidate =
-            (complete(prompt, repairPurpose, source.length) as? Outcome.Body)?.text
-                ?: return Adoption.keep(draft)
-
-        val decision = decideRepairAdoption(original = draft, candidate = candidate, source = source)
-        return if (decision.accepted) Adoption(candidate, repaired = true) else Adoption.keep(draft)
+        val outcome = complete(prompt, repairPurpose, source.length, criticalRepair = assessment.blocksPublication)
+        val candidate = (outcome as? Outcome.Body)?.restoreBullets(source) ?: return null
+        val after = assessRepair(source, candidate.text)
+        return candidate.takeIf { !after.blocksPublication && decideRepairAdoption(assessment, after).accepted }
     }
+
+    private fun failed(kind: ConversionFailureKind): ConversionResult.Failed =
+        ConversionResult.Failed(kind, usage(), LlmAttribution(provider.name, lastModel))
 
     /**
      * 완성 요청 1건. 예산을 쓰고, 응답을 후처리까지 마친 뒤 결과를 분류한다.
@@ -307,10 +284,11 @@ private class Pass(
         prompt: LlmPrompt,
         callPurpose: LlmCallPurpose,
         charCount: Int,
+        criticalRepair: Boolean = false,
     ): Outcome {
         val completion =
             try {
-                budget.spend { provider.complete(prompt, options) }
+                budget.spend { provider.complete(prompt, options.copy(criticalRepair = criticalRepair)) }
             } catch (exc: LlmProviderException) {
                 recordFailure(exc, callPurpose, charCount)
                 return Outcome.Rejected(failureKind(exc))
@@ -383,7 +361,12 @@ private class Pass(
 /** 완성 요청 1건의 결과. 실패 사유는 **호출 위치와 무관하게** 같은 어휘로 낸다. */
 private sealed interface Outcome {
     /** 후처리를 마쳐 쓸 수 있는 본문이 남았다. */
-    data class Body(val text: String) : Outcome {
+    data class Body(
+        val text: String,
+        val model: String,
+    ) : Outcome {
+        fun restoreBullets(source: String): Body = copy(text = restoreEquivalentBullets(source, text))
+
         /**
          * **본문을 찍지 않는다.** 여기 담긴 것은 후처리를 마친 변환 결과 전문이다
          * (`DocumentBody.kt` 「`toString()` 과 본문」 — 본문은 로그 금지다).
@@ -393,23 +376,6 @@ private sealed interface Outcome {
 
     /** 쓸 수 없는 응답이다. 이것을 변환 실패로 볼지 삼킬지는 **호출 위치**가 정한다. */
     data class Rejected(val kind: ConversionFailureKind) : Outcome
-}
-
-/** 최종 채택 결과. */
-private data class Adoption(
-    val text: String,
-    val repaired: Boolean,
-) {
-    /**
-     * **본문을 찍지 않는다.** [text] 는 사용자에게 나갈 최종 본문이다 — `Body` 와 같은 이유.
-     * [repaired] 는 남긴다: 어느 갈래를 채택했는지가 이 타입의 진단 값어치 전부다.
-     */
-    override fun toString(): String = "Adoption(text=${text.length}자, repaired=$repaired)"
-
-    companion object {
-        /** 1차 결과를 그대로 쓴다 — 보정을 부르지 않았거나 기각했다. */
-        fun keep(draft: String) = Adoption(draft, repaired = false)
-    }
 }
 
 /** 응답을 결과 상태로 분류한다. */
@@ -427,19 +393,19 @@ private fun classify(completion: LlmCompletion): Outcome =
             Outcome.Rejected(ConversionFailureKind.TRUNCATED)
         }
 
-        // 안전 분류기 거절. HTTP 200 + 빈 본문으로 오므로 값으로 구분하지 않으면 "빈 응답"과
-        // 뭉뚱그려진다. 우리 쪽 버그 후보(빈 응답)와 입력 특성(거절)은 취할 조치가 다르다.
-        //
-        // 요구가 정한 실패 어휘는 셋(절단·빈 결과·호출 실패)뿐이라 새 종류를 만들지 않고
-        // **호출 실패**로 접는다 — 우리가 만든 결과가 아니라 provider 가 내주기를 거부한
-        // 것이기 때문이다. 어휘가 넓어지면 그때 갈라 낸다.
+        // 공급자의 정상 응답이 생성을 거절했다. 기존 호출 실패 코드를 유지하며,
+        // 작업자는 완료 응답을 확인해 재시도를 하지 않는다.
         completion.finishReason == LlmFinishReason.REFUSAL -> {
             Outcome.Rejected(ConversionFailureKind.PROVIDER_ERROR)
         }
 
         else -> {
             postprocess(completion.text).let { body ->
-                if (body.isEmpty()) Outcome.Rejected(ConversionFailureKind.EMPTY_RESULT) else Outcome.Body(body)
+                if (body.isEmpty()) {
+                    Outcome.Rejected(ConversionFailureKind.EMPTY_RESULT)
+                } else {
+                    Outcome.Body(body, completion.model)
+                }
             }
         }
     }

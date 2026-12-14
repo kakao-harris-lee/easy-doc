@@ -20,7 +20,11 @@ class MetricsLlmProviderDecoratorTest {
         val decorator =
             MetricsLlmProviderDecorator(
                 delegate = successfulProvider(inputTokens = 1_000_000, outputTokens = 500_000),
-                pricing = TokenPricing(BigDecimal("2.00"), BigDecimal("8.00")),
+                pricing =
+                    LlmPriceCatalog(
+                        configuredPricing = TokenPricing(BigDecimal("2.00"), BigDecimal("8.00")),
+                        defaultPricedModel = "gpt-test",
+                    ),
                 observer = LlmCallObserver(observations::add),
                 nanoTime = times::removeFirst,
             )
@@ -51,7 +55,6 @@ class MetricsLlmProviderDecoratorTest {
         val decorator =
             MetricsLlmProviderDecorator(
                 delegate = successfulProvider(inputTokens = 10, outputTokens = 20),
-                pricing = null,
                 nanoTime = times::removeFirst,
             )
 
@@ -70,8 +73,13 @@ class MetricsLlmProviderDecoratorTest {
         val decorator =
             MetricsLlmProviderDecorator(
                 delegate = successfulProvider(inputTokens = 1_000_000, outputTokens = 1_000_000, model = "gpt-test"),
-                pricing = TokenPricing(BigDecimal("999.00"), BigDecimal("999.00")),
-                modelPricing = mapOf("gpt-test" to TokenPricing(BigDecimal("2.00"), BigDecimal("10.00"))),
+                pricing =
+                    LlmPriceCatalog(
+                        modelPricing = mapOf("gpt-test" to TokenPricing(BigDecimal("2.00"), BigDecimal("10.00"))),
+                        configuredPricing = TokenPricing(BigDecimal("999.00"), BigDecimal("999.00")),
+                        defaultPricedModel = "gpt-test",
+                        defaultModelPricing = mapOf("gpt-test" to TokenPricing(BigDecimal.ONE, BigDecimal.ONE)),
+                    ),
                 nanoTime = times::removeFirst,
             )
 
@@ -83,21 +91,88 @@ class MetricsLlmProviderDecoratorTest {
     }
 
     @Test
-    @DisplayName("응답 model이 모델별 단가 표에 없으면 기본 단가로 떨어지고 스냅샷도 그 값이다")
-    fun `모델별 단가에 없으면 기본값으로 떨어진다`() {
-        val times = ArrayDeque(listOf(0L, 1_000_000L))
+    fun `다른 모델에는 기본 모델 단가를 적용하지 않는다`() {
+        val model = "gpt-6.1-terra-2026-12-01"
         val decorator =
             MetricsLlmProviderDecorator(
-                delegate = successfulProvider(inputTokens = 1_000_000, outputTokens = 0, model = "다른-모델"),
-                pricing = TokenPricing(BigDecimal("3.00"), BigDecimal("15.00")),
-                modelPricing = mapOf("gpt-test" to TokenPricing(BigDecimal("2.00"), BigDecimal("10.00"))),
-                nanoTime = times::removeFirst,
+                delegate = successfulProvider(inputTokens = 1_000_000, outputTokens = 0, model = model),
+                pricing =
+                    LlmPriceCatalog(
+                        configuredPricing = TokenPricing(BigDecimal("3.00"), BigDecimal("15.00")),
+                        defaultPricedModel = "gpt-6-luna",
+                    ),
             )
 
         val completion = decorator.complete(prompt())
 
-        assertThat(completion.estimatedCostUsd).isEqualByComparingTo("3.00")
-        assertThat(completion.pricingInputUsdPerMtok).isEqualByComparingTo("3.00")
+        assertThat(completion.estimatedCostUsd).isNull()
+        assertThat(completion.pricingInputUsdPerMtok).isNull()
+        assertThat(completion.pricingOutputUsdPerMtok).isNull()
+    }
+
+    @Test
+    fun `Terra 스냅샷 모델명과 해당 단가를 기록한다`() {
+        val model = "gpt-6.1-terra-2026-12-01"
+        val terraRate = TokenPricing(BigDecimal("7.00"), BigDecimal("21.00"))
+        val decorator =
+            MetricsLlmProviderDecorator(
+                delegate = successfulProvider(inputTokens = 1_000_000, outputTokens = 1_000_000, model = model),
+                pricing =
+                    LlmPriceCatalog(
+                        configuredPricing = TokenPricing(BigDecimal("3.00"), BigDecimal("15.00")),
+                        defaultPricedModel = "gpt-6-luna",
+                        defaultModelPricing = mapOf("gpt-6.1-terra" to terraRate),
+                    ),
+            )
+
+        val completion = decorator.complete(prompt())
+
+        assertThat(completion.model).isEqualTo(model)
+        assertThat(completion.estimatedCostUsd).isEqualByComparingTo("45.50")
+        assertThat(completion.pricingInputUsdPerMtok).isEqualByComparingTo("14.00")
+        assertThat(completion.pricingOutputUsdPerMtok).isEqualByComparingTo("31.50")
+    }
+
+    @Test
+    fun `설정한 기본 모델의 스냅샷은 운영자 단가를 우선한다`() {
+        val model = "gpt-6-luna-2026-12-01"
+        val decorator =
+            MetricsLlmProviderDecorator(
+                delegate = successfulProvider(inputTokens = 1_000_000, outputTokens = 1_000_000, model = model),
+                pricing =
+                    LlmPriceCatalog(
+                        configuredPricing = TokenPricing(BigDecimal("3.00"), BigDecimal("15.00")),
+                        defaultPricedModel = "gpt-6-luna",
+                        defaultModelPricing = mapOf("gpt-6-luna" to TokenPricing(BigDecimal.ONE, BigDecimal.ONE)),
+                    ),
+            )
+
+        val completion = decorator.complete(prompt())
+
+        assertThat(completion.model).isEqualTo(model)
+        assertThat(completion.estimatedCostUsd).isEqualByComparingTo("18.00")
+    }
+
+    @Test
+    fun `공식 장문 단가는 Luna와 Terra의 272000 토큰 초과에만 적용한다`() {
+        val baseRate = TokenPricing(BigDecimal("2"), BigDecimal("4"))
+        val defaults = mapOf("gpt-6-luna" to baseRate, "gpt-6.1-terra" to baseRate, "gpt-4.1" to baseRate)
+        val catalog = LlmPriceCatalog(defaultModelPricing = defaults)
+        val explicitCatalog = LlmPriceCatalog(modelPricing = defaults, defaultModelPricing = defaults)
+        val models = listOf("gpt-6-luna", "gpt-6-luna-2026-12-01", "gpt-6.1-terra", "gpt-6.1-terra-2026-12-01")
+
+        models.forEach { model ->
+            val atLimit = LlmCompletion("결과", "openai", model, inputTokens = 272_000, outputTokens = 1)
+            val aboveLimit = atLimit.copy(inputTokens = 272_001)
+            assertThat(catalog.resolve(atLimit)).isEqualTo(baseRate)
+            val longRate = requireNotNull(catalog.resolve(aboveLimit))
+            assertThat(longRate.inputUsdPerMillionTokens).isEqualByComparingTo("4")
+            assertThat(longRate.outputUsdPerMillionTokens).isEqualByComparingTo("6")
+            assertThat(explicitCatalog.resolve(aboveLimit)).isEqualTo(baseRate)
+        }
+
+        val otherModel = LlmCompletion("결과", "openai", "gpt-4.1", inputTokens = 272_001, outputTokens = 1)
+        assertThat(catalog.resolve(otherModel)).isEqualTo(baseRate)
     }
 
     @Test
@@ -117,7 +192,6 @@ class MetricsLlmProviderDecoratorTest {
                             options: LlmOptions,
                         ): LlmCompletion = throw failure
                     },
-                pricing = null,
                 observer = LlmCallObserver(observations::add),
                 nanoTime = times::removeFirst,
             )

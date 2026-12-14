@@ -21,7 +21,7 @@ class LaneConversionTraceTest {
         @TempDir temp: Path,
     ) {
         val transcript = transcript(temp)
-        val draft = "신청 기간은 2026년 9월 12일까지입니다. 신청 안내문이 보여지고 있습니다."
+        val draft = "신청 기간은 2026년 9월 12일까지입니다. 뽑음 결과를 알려 드립니다."
         val provider = replies(draft, "신청할 수 있어요.", "yes")
         val trace = LaneConversionTrace(provider, transcript)
         val source = "2026년 9월 12일까지 신청합니다."

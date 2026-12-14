@@ -14,6 +14,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 
 class OpenAiProviderTest {
     private lateinit var server: StubLlmServer
@@ -43,12 +44,93 @@ class OpenAiProviderTest {
         assertThat(request.header("content-type")).contains("application/json")
 
         val body = json.readTree(request.body)
-        assertThat(body.path("model").stringValue("")).isEqualTo(DEFAULT_OPENAI_MODEL)
+        assertThat(body.path("model").stringValue("")).isEqualTo("gpt-6-luna")
         assertThat(body.path("instructions").stringValue("")).contains("[변환 규칙]")
         assertThat(body.path("input").stringValue("")).contains("신청자")
         assertThat(body.path("max_output_tokens").asInt()).isEqualTo(4_096)
         assertThat(body.path("store").asBoolean()).isFalse()
+        assertThat(body.path("reasoning").path("effort").stringValue("")).isEqualTo("medium")
+        assertThat(body.path("prompt_cache_options").path("mode").stringValue("")).isEqualTo("explicit")
+    }
+
+    @Test
+    fun `4-1 keeps its nonreasoning request without cache options`() {
+        server.replyWith(body = successBody())
+        OpenAiProvider(settings().copy(model = "gpt-4.1")).complete(conversionPrompt())
+
+        val body = json.readTree(server.singleRequest().body)
+        assertThat(body.path("model").stringValue("")).isEqualTo("gpt-4.1")
         assertThat(body.has("reasoning")).isFalse()
+        assertThat(body.has("prompt_cache_options")).isFalse()
+    }
+
+    @Test
+    fun `only an authorized repair within the exact worst case budget selects Terra`() {
+        server.replyWith(body = successBody())
+        val prompt = conversionPrompt()
+        val maxInputTokens = prompt.system.toByteArray().size + prompt.user.toByteArray().size + 4_096
+        val policy =
+            OpenAiCriticalRepairPolicy(
+                maxUsd = BigDecimal(maxInputTokens + 2).movePointLeft(6),
+                pricing = TokenPricing(BigDecimal.ONE, BigDecimal("2")),
+            )
+        val provider = OpenAiProvider(settings(), policy)
+
+        provider.complete(prompt, LlmOptions(maxTokens = 1))
+        provider.complete(prompt, LlmOptions(maxTokens = 1, criticalRepair = true))
+        provider.complete(prompt, LlmOptions(maxTokens = 2, criticalRepair = true))
+
+        val bodies = server.received.map { json.readTree(it.body) }
+        assertThat(bodies.map { it.path("model").stringValue("") })
+            .containsExactly("gpt-6-luna", "gpt-6.1-terra", "gpt-6-luna")
+        assertThat(bodies[1].path("max_output_tokens").asInt()).isEqualTo(1)
+        assertThat(bodies[1].path("prompt_cache_options").path("mode").stringValue("")).isEqualTo("explicit")
+    }
+
+    @Test
+    fun `repair stays on Luna when the conservative input exceeds the standard price threshold`() {
+        val standardLimit = 272_000
+        val framing = LlmPrompt.forJudge("", "", emptyList())
+        val sourceSize = standardLimit - framing.system.toByteArray().size - framing.user.toByteArray().size - 4_096
+        val atLimit = LlmPrompt.forJudge("a".repeat(sourceSize), "", emptyList())
+        val aboveLimit = LlmPrompt.forJudge("a".repeat(sourceSize + 1), "", emptyList())
+        val policy = OpenAiCriticalRepairPolicy(BigDecimal.ONE, TokenPricing(BigDecimal.ONE, BigDecimal.ONE))
+        val repair = LlmOptions(maxTokens = 1, criticalRepair = true)
+
+        assertThat(policy.selectModel("gpt-6-luna", atLimit, repair)).isEqualTo("gpt-6.1-terra")
+        assertThat(policy.selectModel("gpt-6-luna", aboveLimit, repair)).isEqualTo("gpt-6-luna")
+    }
+
+    @Test
+    fun `repair falls back to the selected model when the cap or a positive Terra price is missing`() {
+        server.replyWith(body = successBody())
+        val prompt = conversionPrompt()
+        val repair = LlmOptions(maxTokens = 1, criticalRepair = true)
+        val positivePricing = TokenPricing(BigDecimal.ONE, BigDecimal.ONE)
+        OpenAiProvider(settings(), OpenAiCriticalRepairPolicy(BigDecimal.ZERO, positivePricing))
+            .complete(prompt, repair)
+        OpenAiProvider(settings(), OpenAiCriticalRepairPolicy(BigDecimal.ONE, null)).complete(prompt, repair)
+        val zeroInputPricing = TokenPricing(BigDecimal.ZERO, BigDecimal.ONE)
+        OpenAiProvider(settings(), OpenAiCriticalRepairPolicy(BigDecimal.ONE, zeroInputPricing))
+            .complete(prompt, repair)
+        val custom = settings().copy(model = "gpt-4.1")
+        OpenAiProvider(custom, OpenAiCriticalRepairPolicy(BigDecimal.ONE, positivePricing)).complete(prompt, repair)
+
+        assertThat(server.received.map { json.readTree(it.body).path("model").stringValue("") })
+            .containsExactly("gpt-6-luna", "gpt-6-luna", "gpt-6-luna", "gpt-4.1")
+    }
+
+    @Test
+    fun `provider does not retry a failed Terra request`() {
+        server.replyWith(status = 429, body = """{"error":{"message":"busy"}}""")
+        val pricing = TokenPricing(BigDecimal.ONE, BigDecimal.ONE)
+        val provider = OpenAiProvider(settings(), OpenAiCriticalRepairPolicy(BigDecimal.ONE, pricing))
+
+        assertThatThrownBy { provider.complete(conversionPrompt(), LlmOptions(maxTokens = 1, criticalRepair = true)) }
+            .isInstanceOf(LlmProviderException::class.java)
+
+        val body = json.readTree(server.singleRequest().body)
+        assertThat(body.path("model").stringValue("")).isEqualTo("gpt-6.1-terra")
     }
 
     @Test

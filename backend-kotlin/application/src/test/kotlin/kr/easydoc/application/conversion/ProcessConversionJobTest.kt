@@ -320,8 +320,7 @@ class ProcessConversionJobTest {
         }
 
         @Test
-        @DisplayName("REFUSAL 은 재시도 대상(PROVIDER_ERROR)이어도 실제 토큰을 썼으므로 재시도 예정과 별개로 원장에 남는다")
-        fun `REFUSAL 은 재시도 예정이어도 원장에 남는다`() {
+        fun `refusal records completed usage and releases the reservation without retry`() {
             val world =
                 World(
                     provider =
@@ -340,10 +339,15 @@ class ProcessConversionJobTest {
 
             val outcome = world.jobs.processNext()
 
-            assertThat(outcome).isEqualTo(ConversionJobOutcome.RETRY_SCHEDULED)
+            assertThat(outcome).isEqualTo(ConversionJobOutcome.FAILED)
+            assertThat(world.work.failureCode).isEqualTo(ConversionFailureKind.PROVIDER_ERROR.failureCode)
+            assertThat(world.leases.retried).isEmpty()
+            assertThat(world.creditRepository.releaseCalls).containsExactly(world.conversionId to BigDecimal("3.0"))
+            assertThat(world.creditRepository.consumeCalls).isEmpty()
             val appended = world.ledger.appended
             assertThat(appended).hasSize(1)
             val onlyEntry = appended.single()
+            assertThat(onlyEntry.record.outcome).isEqualTo(LlmCallOutcome.COMPLETED)
             assertThat(onlyEntry.record.inputTokens).isEqualTo(7)
         }
     }
@@ -389,6 +393,25 @@ class ProcessConversionJobTest {
             assertThat(world.jobs.processNext()).isEqualTo(ConversionJobOutcome.FAILED)
             assertThat(world.creditRepository.releaseCalls)
                 .containsExactly(world.conversionId to BigDecimal("3.0"))
+            assertThat(world.creditRepository.consumeCalls).isEmpty()
+        }
+
+        @Test
+        fun `unresolved important meaning releases credit without saving an unsafe body`() {
+            val invalid = "만 18세 미만이 신청할 수 있습니다."
+            val world =
+                World(
+                    source = "만 18세 이상이 신청할 수 있습니다.",
+                    provider = FakeLlmProvider.replying(invalid, invalid),
+                )
+
+            assertThat(world.jobs.processNext()).isEqualTo(ConversionJobOutcome.FAILED)
+            assertThat(world.work.failureCode).isEqualTo(ConversionFailureKind.MEANING_NOT_PRESERVED.failureCode)
+            assertThat(world.work.successWrites).isEmpty()
+            assertThat(world.leases.retried).isEmpty()
+            assertThat(world.ledger.appended.map { it.record.purpose })
+                .containsExactly(LlmCallPurpose.CONVERT, LlmCallPurpose.REPAIR)
+            assertThat(world.creditRepository.releaseCalls).containsExactly(world.conversionId to BigDecimal("3.0"))
             assertThat(world.creditRepository.consumeCalls).isEmpty()
         }
 

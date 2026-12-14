@@ -24,10 +24,19 @@ import kr.easydoc.infrastructure.usage.UsageProperties
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
+import org.springframework.boot.context.properties.bind.Bindable
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.boot.env.YamlPropertySourceLoader
+import org.springframework.core.convert.support.DefaultConversionService
+import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.MutablePropertySources
 import org.springframework.core.io.ClassPathResource
+import org.springframework.core.io.FileSystemResource
 import java.math.BigDecimal
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 
 /** 설정 바인딩이 실제로 값을 싣는지 — 2026-08-19 실측으로 드러난 결함의 회귀 고정판. */
@@ -169,8 +178,7 @@ class ConfigurationPropertiesBindingTest {
                     // `easydoc.llm.pricing.models.gpt-4.1...` 처럼 그냥 이으면 바인더가
                     // `models` 아래 `gpt-4`.`1` 두 단계로 쪼갠다 — 이 평평한 맵 키 형태
                     // (`MapConfigurationPropertySource`, 커맨드라인 인자·환경변수와 같은
-                    // 성격)에서만 문제다. YAML 파일의 중첩 매핑(`models:\n  gpt-4.1:`)은
-                    // 키가 문자열 그대로 실려 이 문제가 없다 — `application.yml` 주석 참고.
+                    // 성격)에서 문제가 된다. YAML 에서도 대괄호로 묶어 모델 ID를 보존한다.
                     "easydoc.llm.pricing.models[gpt-4.1].input-usd-per-million-tokens" to "2.00",
                     "easydoc.llm.pricing.models[gpt-4.1].output-usd-per-million-tokens" to "8.00",
                 ),
@@ -180,6 +188,46 @@ class ConfigurationPropertiesBindingTest {
         val gpt41Pricing = llm.pricing.models.getValue("gpt-4.1")
         assertThat(gpt41Pricing.inputUsdPerMillionTokens).isEqualByComparingTo(BigDecimal("2.00"))
         assertThat(gpt41Pricing.outputUsdPerMillionTokens).isEqualByComparingTo(BigDecimal("8.00"))
+    }
+
+    @Test
+    fun `api와 worker는 같은 모델별 기본 단가와 보정 예산을 바인딩한다`() {
+        llmModuleYmls().forEach { path ->
+            val llm = bindLlmModuleYml(path)
+            assertThat(llm.model).isNullOrEmpty()
+            assertThat(llm.maxOutputTokens).isEqualTo(32_768)
+            assertThat(llm.criticalRepairMaxUsd).isEqualByComparingTo(BigDecimal.ZERO)
+            assertThat(llm.pricing.models).isEmpty()
+            assertThat(llm.pricing.defaultModels).containsOnlyKeys("gpt-6-luna", "gpt-6.1-terra")
+            val luna = llm.pricing.defaultModels.getValue("gpt-6-luna")
+            assertThat(luna.inputUsdPerMillionTokens).isEqualByComparingTo(BigDecimal("0.10"))
+            assertThat(luna.outputUsdPerMillionTokens).isEqualByComparingTo(BigDecimal("0.50"))
+            val terra = llm.pricing.defaultModels.getValue("gpt-6.1-terra")
+            assertThat(terra.inputUsdPerMillionTokens).isEqualByComparingTo(BigDecimal("1"))
+            assertThat(terra.outputUsdPerMillionTokens).isEqualByComparingTo(BigDecimal("5"))
+        }
+        assertThat(Files.readAllLines(Path.of("../../.env.example")))
+            .contains("EASYDOC_LLM_MODEL=", "EASYDOC_LLM_CRITICAL_REPAIR_MAX_USD=0")
+    }
+
+    @Test
+    fun `api와 worker는 공급자와 모델 단가 예산의 명시 환경변수를 유지한다`() {
+        val overrides =
+            mapOf(
+                "EASYDOC_LLM_PROVIDER" to "anthropic",
+                "EASYDOC_LLM_MODEL" to "claude-sonnet-5",
+                "EASYDOC_LLM_INPUT_USD_PER_MILLION_TOKENS" to "2.00",
+                "EASYDOC_LLM_OUTPUT_USD_PER_MILLION_TOKENS" to "10.00",
+                "EASYDOC_LLM_CRITICAL_REPAIR_MAX_USD" to "0.125",
+            )
+        llmModuleYmls().forEach { path ->
+            val llm = bindLlmModuleYml(path, overrides)
+            assertThat(llm.provider).isEqualTo("anthropic")
+            assertThat(llm.model).isEqualTo("claude-sonnet-5")
+            assertThat(llm.pricing.inputUsdPerMillionTokens).isEqualByComparingTo(BigDecimal("2.00"))
+            assertThat(llm.pricing.outputUsdPerMillionTokens).isEqualByComparingTo(BigDecimal("10.00"))
+            assertThat(llm.criticalRepairMaxUsd).isEqualByComparingTo(BigDecimal("0.125"))
+        }
     }
 
     @Test
@@ -441,6 +489,24 @@ class ConfigurationPropertiesBindingTest {
         YamlPropertySourceLoader()
             .load(API_CONFIG_RESOURCE, ClassPathResource(API_CONFIG_RESOURCE))
             .mapNotNull { it.getProperty(key)?.toString() }
+
+    private fun llmModuleYmls(): List<Path> =
+        listOf(Path.of("src/main/resources/application.yml"), Path.of("../worker/src/main/resources/application.yml"))
+
+    private fun bindLlmModuleYml(
+        path: Path,
+        overrides: Map<String, Any> = emptyMap(),
+    ): LlmProperties {
+        val source = YamlPropertySourceLoader().load(path.toString(), FileSystemResource(path)).first()
+        val sources = MutablePropertySources()
+        sources.addLast(MapPropertySource("llm-test-environment", overrides))
+        sources.addLast(source)
+        val conversion = DefaultConversionService()
+        conversion.addConverter(String::class.java, Secret::class.java) { Secret(it) }
+        val resolver = PropertySourcesPlaceholdersResolver(sources)
+        val binder = Binder(ConfigurationPropertySources.from(sources), resolver, conversion)
+        return binder.bind("easydoc.llm", Bindable.of(LlmProperties::class.java)).get()
+    }
 
     private companion object {
         const val API_CONFIG_RESOURCE = "application.yml"
