@@ -14,7 +14,7 @@
 import { expect, test } from '@playwright/test'
 
 import { ROUTES } from './contract'
-import { newAccount, signUpAndLand, verifyEmail } from './support/app'
+import { newAccount, openUsageAndReadCredits, signUpAndLand, verifyEmail } from './support/app'
 
 test.describe('가입 크레딧은 이메일당 한 번', () => {
   test('E-가입크레딧한번 가입 → 탈퇴 → 같은 이메일 재가입 → 인증 → 크레딧 0 + 안내 문구', async ({
@@ -26,14 +26,9 @@ test.describe('가입 크레딧은 이메일당 한 번', () => {
 
     // 1) 처음 가입 — 가입 부여를 정상 수령한다(E21과 같은 전제).
     await signUpAndLand(page, account)
-    const firstCredits = page.waitForResponse(
-      (response) =>
-        /\/workspaces\/[^/]+\/credits$/.test(response.url()) &&
-        response.request().method() === 'GET',
-    )
-    await page.goto('/usage')
+    const firstCredits = await openUsageAndReadCredits(page)
     await expect(page.getByText('이용량 제한 없음')).toBeVisible()
-    expect((await (await firstCredits).json()).available).toBe(1000)
+    expect(firstCredits.available).toBe(1000)
     await expect(
       page.getByText(
         '이 이메일은 이전에 가입 크레딧을 받은 적이 있어 이번에는 제공되지 않았습니다.',
@@ -67,14 +62,9 @@ test.describe('가입 크레딧은 이메일당 한 번', () => {
     // 옮긴다 — 재가입 응답이 토큰을 저장하기 전에 이동하면 인증이 없어 로그인 화면으로
     // 튕기고, 사용량 화면 자체가 없어 아래 단언이 타임아웃으로 실패한다.
     await signUpAndLand(page, account)
-    const skippedCredits = page.waitForResponse(
-      (response) =>
-        /\/workspaces\/[^/]+\/credits$/.test(response.url()) &&
-        response.request().method() === 'GET',
-    )
-    await page.goto('/usage')
+    const skippedCredits = await openUsageAndReadCredits(page)
     await expect(page.getByText('이용량 제한 없음')).toBeVisible()
-    expect((await (await skippedCredits).json()).available).toBe(0)
+    expect(skippedCredits.available).toBe(0)
     await expect(
       page.getByText(
         '이 이메일은 이전에 가입 크레딧을 받은 적이 있어 이번에는 제공되지 않았습니다.',
@@ -84,14 +74,9 @@ test.describe('가입 크레딧은 이메일당 한 번', () => {
     // 4) 이메일 인증을 마친 뒤에야 안내가 보인다.
     await page.goto('/')
     await verifyEmail(page, account)
-    const verifiedCredits = page.waitForResponse(
-      (response) =>
-        /\/workspaces\/[^/]+\/credits$/.test(response.url()) &&
-        response.request().method() === 'GET',
-    )
-    await page.goto('/usage')
+    const verifiedCredits = await openUsageAndReadCredits(page)
     await expect(page.getByText('이용량 제한 없음')).toBeVisible()
-    expect((await (await verifiedCredits).json()).available).toBe(0)
+    expect(verifiedCredits.available).toBe(0)
     await expect(
       page.getByText(
         '이 이메일은 이전에 가입 크레딧을 받은 적이 있어 이번에는 제공되지 않았습니다.',

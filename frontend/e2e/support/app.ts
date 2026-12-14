@@ -6,7 +6,9 @@
  * 접근성 배선을 함께 재는 부수 효과가 있다.
  */
 
-import { expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page, type Request } from '@playwright/test'
+import type { WorkspaceCreditsResponse } from '../../src/api/types'
+import { ROUTES } from '../contract'
 
 /** 브라우저가 보는 출처. `playwright.config.ts` 와 같은 기본값을 쓴다. */
 export const FRONTEND_ORIGIN = process.env.E2E_FRONTEND_ORIGIN ?? 'http://localhost:5173'
@@ -293,6 +295,40 @@ export async function signUpAndLand(page: Page, account: Account): Promise<void>
   await page.goto('/signup')
   await submitCredentials(page, account, '가입하기')
   await expect(workspaceSelect(page)).toBeVisible()
+}
+
+/** 사용량 화면에서 시작해 본문 수신까지 끝난 크레딧 조회를 읽는다. */
+export async function openUsageAndReadCredits(page: Page): Promise<WorkspaceCreditsResponse> {
+  const usageUrl = new URL('/usage', FRONTEND_ORIGIN).href
+  const workspacesUrl = api('/workspaces/')
+  const usageRequests = new Set<Request>()
+  const capture = (request: Request) => {
+    if (
+      request.method() === ROUTES.readWorkspaceCredits.method &&
+      request.url().startsWith(workspacesUrl) &&
+      /^[^/?#]+\/credits$/.test(request.url().slice(workspacesUrl.length)) &&
+      !request.isNavigationRequest() &&
+      !request.serviceWorker() &&
+      request.frame() === page.mainFrame() &&
+      request.frame().url() === usageUrl
+    ) {
+      usageRequests.add(request)
+    }
+  }
+  page.on('request', capture)
+  try {
+    // 홈에서 시작한 조회는 제외하고 StrictMode가 취소한 요청은 완료 이벤트를 내지 않는다.
+    const [request] = await Promise.all([
+      page.waitForEvent('requestfinished', (request) => usageRequests.has(request)),
+      page.goto('/usage'),
+    ])
+    const response = await request.response()
+    if (!response) throw new Error('사용량 화면 크레딧 조회의 응답이 없습니다.')
+    expect(response.status()).toBe(ROUTES.readWorkspaceCredits.ok)
+    return (await response.json()) as WorkspaceCreditsResponse
+  } finally {
+    page.off('request', capture)
+  }
 }
 
 /** 저장된 액세스 토큰(없으면 null). */
