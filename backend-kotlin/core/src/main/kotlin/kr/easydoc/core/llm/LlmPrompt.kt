@@ -20,9 +20,14 @@ class LlmPrompt private constructor(
     val system: String,
     /** 사용자 프롬프트. 문서 본문이 난수 구분자 안에 들어 있다. */
     val user: String,
+    @Transient private val localRepairSource: String? = null,
 ) {
     /** 길이만 남긴다. 본문·프롬프트 문구는 로그에 싣지 않는다. */
     override fun toString(): String = "LlmPrompt(system=${system.length}자, user=${user.length}자)"
+
+    /** 로컬 대역이 중요 보정 응답을 만들 때만 원문을 재사용한다. */
+    @JvmSynthetic
+    fun localCriticalRepairReply(options: LlmOptions): String? = if (options.criticalRepair) localRepairSource else null
 
     companion object {
         /**
@@ -99,7 +104,7 @@ class LlmPrompt private constructor(
                     priorBodyContext,
                     readingLevel,
                 )
-            return LlmPrompt(system = repair.system, user = repair.user)
+            return LlmPrompt(system = repair.system, user = repair.user, localRepairSource = sourceText)
         }
 
         /**
