@@ -96,13 +96,60 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      BACKEND_IMAGE: easy-doc-backend:ci-${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - run: cp .env.example .env
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Docker 빌드용 Gradle 의존성 캐시 준비
+        run: |
+          seed_dir="$RUNNER_TEMP/easy-doc-gradle-modules"
+          modules_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2"
+          mkdir "$seed_dir"
+          if [ -d "$modules_dir" ]; then
+            rsync -a --exclude='*.lock' --exclude='gc.properties' "$modules_dir/" "$seed_dir/"
+          fi
+          du -sh "$seed_dir"
+      - uses: docker/setup-buildx-action@v3
+        id: backend-builder
+      - name: Kotlin 검사 이미지 빌드
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.backend-builder.outputs.name }}
+          context: ./backend-kotlin
+          build-contexts: gradle-seed=${{ runner.temp }}/easy-doc-gradle-modules
+          target: build
+          tags: easy-doc-backend-check:ci
+          load: true
+          cache-from: type=gha,scope=easy-doc-backend
       - name: Kotlin 빌드·정적 분석·테스트
-        run: docker compose -f compose.yml -f compose.ci.yml run --build --rm backend-check
+        run: docker compose -f compose.yml -f compose.ci.yml run --rm --pull never backend-check
+      - name: E2E용 백엔드 실행 이미지 내보내기
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.backend-builder.outputs.name }}
+          context: ./backend-kotlin
+          build-contexts: gradle-seed=${{ runner.temp }}/easy-doc-gradle-modules
+          target: runtime
+          tags: ${{ env.BACKEND_IMAGE }}
+          outputs: type=docker,dest=${{ runner.temp }}/easy-doc-backend.tar
+          cache-from: type=gha,scope=easy-doc-backend
+          # main push에서만 캐시를 저장한다. runtime 이미지의 중간 빌드 레이어도 보존한다.
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=easy-doc-backend,mode=max,ignore-error=true' || '' }}
+      - name: E2E용 백엔드 실행 이미지 보관
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-runtime-${{ github.sha }}
+          path: ${{ runner.temp }}/easy-doc-backend.tar
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
 
   frontend:
     runs-on: ubuntu-latest
@@ -130,6 +177,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [backend, frontend, compose-model]
+    env:
+      BACKEND_IMAGE: easy-doc-backend:ci-${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -153,8 +202,19 @@ jobs:
           echo "EASYDOC_AUTH_JWT_SECRET=$(openssl rand -hex 32)" >> .env
           ./backend-kotlin/gradlew -p backend-kotlin --no-daemon -q :infrastructure:writeEncryptionKeyEnv "-Peasydoc.encryptionEnvOut=$RUNNER_TEMP/easy-doc-key.env"
           cat "$RUNNER_TEMP/easy-doc-key.env" >> .env
+      - name: 같은 CI 실행에서 빌드한 백엔드 이미지 받기
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-runtime-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: 백엔드 이미지 불러오기
+        run: |
+          docker load --input "$RUNNER_TEMP/easy-doc-backend.tar"
+          docker image inspect "$BACKEND_IMAGE" --format '{{.Id}}'
+      - name: Compose 프런트엔드 이미지 빌드
+        run: docker compose -f compose.yml -f compose.e2e.yml build frontend
       - name: Compose 전체 스택 기동
-        run: docker compose -f compose.yml -f compose.e2e.yml up -d --build --wait
+        run: docker compose -f compose.yml -f compose.e2e.yml up -d --no-build --wait
       - name: Kotlin API + React E2E
         env:
           EASYDOC_TABLE_RELATIONS_ENABLED: "true"
@@ -171,7 +231,7 @@ jobs:
       - name: Compose 스택 갱신 (집행 켜짐, E22·E23)
         run: >
           docker compose -f compose.yml -f compose.e2e.yml -f compose.e2e-enforced.yml
-          up -d --build --wait
+          up -d --no-build --wait
       - name: Kotlin API + React E2E (집행 켜짐, E22·E23)
         env:
           E2E_SKIP_STACK: "1"

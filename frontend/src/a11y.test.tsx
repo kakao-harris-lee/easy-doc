@@ -12,7 +12,7 @@ import { ThemeProvider } from './theme/ThemeProvider'
  * 그쪽은 `e2e/a11y.spec.ts` 가 실제 크롬에서 잰다.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -106,7 +106,23 @@ vi.mock('./api/admin', () => ({
   listAdminFeedback: vi.fn(),
   listAdminNotifications: vi.fn(),
   listAdminRetainedTransactions: vi.fn(),
-  readAdminMetrics: vi.fn(),
+  readAdminMetrics: vi.fn<typeof readAdminMetrics>(async ({ month, workspace_id, page, size }) => ({
+    items: [],
+    page: page ?? 1,
+    size: size ?? 20,
+    total: 0,
+    month,
+    timezone: 'Asia/Seoul',
+    as_of: '2026-12-14T00:00:00Z',
+    workspace_id: workspace_id ?? null,
+    months: [],
+    unknown_date_paid_krw: 0,
+    unknown_date_refund_krw: 0,
+    test_unknown_date_paid_krw: 0,
+    test_unknown_date_refund_krw: 0,
+    unknown_environment_unknown_date_paid_krw: 0,
+    unknown_environment_unknown_date_refund_krw: 0,
+  })),
 }))
 
 const USER = {
@@ -424,7 +440,15 @@ const SCREENS: readonly {
       window.history.replaceState({}, '', entry)
       renderAt(entry, 'authenticated', ADMIN_USER)
     },
-    settle: () => screen.findByRole('heading', { name: title, level: 1 }),
+    settle: async () => {
+      await screen.findByRole('heading', { name: title, level: 1 })
+      if (tab === '' || tab === 'metrics') {
+        await screen.findByText('집계 기준 시각')
+      }
+      if (tab === '') {
+        await screen.findByText('확인이 필요한 작업이 없습니다.')
+      }
+    },
   })),
 ]
 
@@ -550,20 +574,6 @@ beforeEach(() => {
   vi.mocked(listAdminRetainedTransactions).mockResolvedValue({ ...emptyAdminPage, page: 0 })
   vi.mocked(readAdminErrors).mockResolvedValue({ counts: [], recent: [], provider_failures: [] })
   vi.mocked(listAdminAnnouncements).mockResolvedValue({ items: [] })
-  vi.mocked(readAdminMetrics).mockImplementation(async ({ month, workspace_id }) => ({
-    ...emptyAdminPage,
-    month,
-    timezone: 'Asia/Seoul',
-    as_of: '2026-12-14T00:00:00Z',
-    workspace_id: workspace_id ?? null,
-    months: [],
-    unknown_date_paid_krw: 0,
-    unknown_date_refund_krw: 0,
-    test_unknown_date_paid_krw: 0,
-    test_unknown_date_refund_krw: 0,
-    unknown_environment_unknown_date_paid_krw: 0,
-    unknown_environment_unknown_date_refund_krw: 0,
-  }))
   vi.mocked(listAdminErrorEvents).mockResolvedValue({ items: [], total: 0, page: 1, size: 20 })
   vi.mocked(getSubscription).mockResolvedValue({
     mock_enabled: false,
@@ -591,6 +601,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // 먼저 화면을 내리고 조회 효과를 중단한 뒤 모의 응답을 정리한다.
+  cleanup()
   vi.mocked(listDocuments).mockReset()
   vi.mocked(getConversion).mockReset()
   vi.mocked(getDocumentSource).mockReset()

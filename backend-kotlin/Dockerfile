@@ -4,12 +4,16 @@
 # 빌드 컨텍스트는 backend-kotlin/ 이다:
 #   docker build -f backend-kotlin/Dockerfile backend-kotlin
 
+# CI는 복원한 Gradle 모듈 캐시를 이 이름의 빌드 컨텍스트로 전달한다.
+FROM scratch AS gradle-seed
+
 # --- 빌드 단계 ---------------------------------------------------------------
 # 태그를 고정한다 — 이미지가 조용히 다른 JDK로 바뀌면 재현 가능한 빌드가 아니다.
 # Java 21은 build.gradle.kts 의 jvmToolchain(21)과 같은 값이다.
 FROM eclipse-temurin:21.0.4_7-jdk-noble AS build
 
 WORKDIR /build
+COPY --from=gradle-seed / /root/.gradle/caches/modules-2/
 
 # 의존성 해석 레이어를 먼저 굳힌다. 소스만 바뀐 빌드는 이 층을 캐시에서 재사용한다.
 # 락파일(gradle.lockfile)을 함께 복사해야 컨테이너 빌드도 호스트와 같은 의존성을 본다.
@@ -22,7 +26,7 @@ COPY application/build.gradle.kts application/gradle.lockfile application/
 COPY infrastructure/build.gradle.kts infrastructure/gradle.lockfile infrastructure/
 COPY api/build.gradle.kts api/gradle.lockfile api/
 COPY worker/build.gradle.kts worker/gradle.lockfile worker/
-RUN ./gradlew --no-daemon dependencies --quiet || true
+RUN ./gradlew --no-daemon dependencies --quiet
 
 COPY core core
 COPY application application

@@ -11,7 +11,7 @@
 import { expect, test } from '@playwright/test'
 
 import { ROUTES } from './contract'
-import { api, newAccount, signUpAndLand, verifyEmail } from './support/app'
+import { api, newAccount, openUsageAndReadCredits, signUpAndLand, verifyEmail } from './support/app'
 
 /** 100자 이내 원문은 0.1크레딧을 사용한다. */
 const SOURCE_TEXT = '국민건강보험료를 납부하려면 가까운 지사를 방문하세요.'
@@ -23,15 +23,9 @@ test.describe('크레딧 계정', () => {
 
     // 비집행 상태는 숫자 잔액 대신 이용량 제한 없음으로 표시한다.
     // 원장 세부 값은 같은 화면 조회 응답으로 검증한다.
-    const initialCredits = page.waitForResponse(
-      (response) =>
-        /\/workspaces\/[^/]+\/credits$/.test(response.url()) &&
-        response.request().method() === 'GET',
-    )
-    await page.goto('/usage')
+    const initial = await openUsageAndReadCredits(page)
     await expect(page.getByRole('heading', { name: '현재 이용 기간 사용량' })).toBeVisible()
     await expect(page.getByText('이용량 제한 없음')).toBeVisible()
-    const initial = await (await initialCredits).json()
     expect(initial.available).toBe(1000)
     expect(initial.transactions).toEqual(
       expect.arrayContaining([
@@ -67,14 +61,8 @@ test.describe('크레딧 계정', () => {
       'x-credit-balance',
     )
 
-    const updatedCredits = page.waitForResponse(
-      (response) =>
-        /\/workspaces\/[^/]+\/credits$/.test(response.url()) &&
-        response.request().method() === 'GET',
-    )
-    await page.goto('/usage')
+    const updated = await openUsageAndReadCredits(page)
     await expect(page.getByText('이용량 제한 없음')).toBeVisible()
-    const updated = await (await updatedCredits).json()
     expect(updated.available).toBe(999.9)
     expect(updated.transactions).toEqual(
       expect.arrayContaining([expect.objectContaining({ kind: 'reserve', credits: -0.1 })]),
