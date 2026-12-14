@@ -103,6 +103,18 @@ jobs:
         with:
           fetch-depth: 0
       - run: cp .env.example .env
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Docker 빌드용 Gradle 의존성 캐시 준비
+        run: |
+          seed_dir="$RUNNER_TEMP/easy-doc-gradle-modules"
+          modules_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2"
+          mkdir "$seed_dir"
+          if [ -d "$modules_dir" ]; then
+            rsync -a --exclude='*.lock' --exclude='gc.properties' "$modules_dir/" "$seed_dir/"
+          fi
+          du -sh "$seed_dir"
       - uses: docker/setup-buildx-action@v3
         id: backend-builder
       - name: Kotlin 검사 이미지 빌드
@@ -110,6 +122,7 @@ jobs:
         with:
           builder: ${{ steps.backend-builder.outputs.name }}
           context: ./backend-kotlin
+          build-contexts: gradle-seed=${{ runner.temp }}/easy-doc-gradle-modules
           target: build
           tags: easy-doc-backend-check:ci
           load: true
@@ -121,6 +134,7 @@ jobs:
         with:
           builder: ${{ steps.backend-builder.outputs.name }}
           context: ./backend-kotlin
+          build-contexts: gradle-seed=${{ runner.temp }}/easy-doc-gradle-modules
           target: runtime
           tags: ${{ env.BACKEND_IMAGE }}
           outputs: type=docker,dest=${{ runner.temp }}/easy-doc-backend.tar

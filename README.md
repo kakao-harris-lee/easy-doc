@@ -125,6 +125,8 @@ docker compose -f compose.yml -f compose.ci.yml run --rm frontend-check
 GitHub Actions에서는 Compose의 백엔드 검사에 사용할 이미지와 E2E용 실행 이미지를
 같은 Docker 빌더에서 만들어 Gradle 의존성과 빌드 레이어를 재사용한다. 기본 브랜치
 push가 GitHub Actions의 Docker 빌드 캐시를 갱신하고 PR은 기존 캐시를 읽는다.
+Docker 빌드는 Actions에서 복원한 Gradle 모듈 캐시도 읽는다. 캐시에 없는
+의존성은 Gradle이 원격 저장소에서 해석한다.
 기본 E2E와 크레딧 집행 E2E는 같은 CI 실행에서 받은 동일한 백엔드 이미지로 기동한다.
 로컬에서는 위 Compose 명령으로 검사할 수 있다. 로컬 E2E는 `frontend/e2e/run-local.sh`로 실행한다.
 
