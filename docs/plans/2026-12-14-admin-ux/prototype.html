@@ -37,7 +37,12 @@
       align-items: center; gap: 22px; padding: 0 32px 0 22px; background: var(--surface);
       border-bottom: 1px solid var(--line);
     }
-    .brand { display: flex; gap: 10px; align-items: center; font-size: 19px; white-space: nowrap; }
+    .brand {
+      display: flex; align-items: center; justify-self: start; gap: 10px; padding: 0;
+      border: 0; border-radius: 8px; background: transparent; text-align: left;
+      font-size: 19px; white-space: nowrap;
+    }
+    .brand:hover strong { color: var(--blue-dark); }
     .brand-mark {
       display: grid; place-items: center; width: 36px; height: 36px;
       color: #fff; background: var(--blue); border-radius: 9px;
@@ -71,7 +76,7 @@
       display: flex; flex-direction: column; overflow-y: auto; background: var(--surface);
       border-right: 1px solid var(--line); padding: 24px 14px 16px;
     }
-    .nav-group + .nav-group { margin-top: 22px; }
+    .nav-group + .nav-group { margin-top: 16px; }
     .nav-group p { margin: 0 0 6px 11px; color: var(--muted); font-size: 12px; font-weight: 650; }
     .nav-link {
       display: flex; text-align: left; align-items: center; gap: 10px; width: 100%; min-height: 42px;
@@ -116,6 +121,64 @@
     .overview {
       display: grid; grid-template-columns: repeat(3, 1fr); margin-bottom: 19px; overflow: hidden;
     }
+    .dashboard {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 22px;
+    }
+    .dashboard .box + .box { margin-top: 0; }
+    .summary-card { min-width: 0; display: flex; flex-direction: column; padding: 18px; }
+    .summary-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 13px; }
+    .summary-heading h2 { margin: 0; }
+    .summary-icon {
+      display: grid; width: 33px; height: 33px; flex: none; place-items: center;
+      border-radius: 8px; background: var(--blue-wash); color: var(--blue-dark);
+    }
+    .summary-sub { margin: 0; color: var(--muted); font-size: 13px; }
+    .summary-body { min-width: 0; margin-bottom: 12px; }
+    .summary-footer {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      min-height: 42px; padding-top: 8px; margin-top: auto; border-top: 1px solid var(--light-line);
+    }
+    .summary-footer .button { text-align: left; }
+    .quick-customers { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px 7px; margin-top: 9px; }
+    .quick-customers button { min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-content: flex-start; }
+    .status-links { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-top: 10px; }
+    .status-link {
+      display: grid; gap: 1px; justify-items: start; min-height: 59px; min-width: 0;
+      padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fafbfd; text-align: left;
+    }
+    .status-link:hover { border-color: #abc7e2; background: var(--blue-wash); }
+    .status-link span { color: var(--muted); font-size: 12px; font-weight: 700; }
+    .status-link strong { font-size: 19px; line-height: 1.25; }
+    .status-link.review span, .status-link.review strong { color: var(--orange); }
+    .summary-amounts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; margin: 0 0 8px; }
+    .summary-amounts dt { color: var(--muted); font-size: 12px; }
+    .summary-amounts dd { margin: 1px 0 0; font-size: clamp(15px, 1.5vw, 20px); font-weight: 780; }
+    .urgent-jump { display: none; }
+    .dashboard-tasks { margin-top: 0; }
+    .dashboard-tasks .box-title { padding-bottom: 13px; }
+    .metrics-controls { margin-bottom: 15px; }
+    .metrics-controls .filters { border: 0; border-radius: var(--radius); background: var(--surface); }
+    .metrics-kpis { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin-bottom: 16px; }
+    .metrics-kpis .metric { min-width: 0; }
+    .metrics-kpis .metric strong { font-size: clamp(18px, 2vw, 27px); }
+    .metrics-kpis .metric .secondary { white-space: normal; }
+    .comparison-head .negative { color: var(--red); }
+    .metrics-split { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); margin-bottom: 16px; align-items: start; }
+    .metrics-split > .box + .box { margin-top: 0; }
+    .comparison { padding: 0 18px 15px; }
+    .comparison-row { padding: 11px 0; border-top: 1px solid var(--light-line); display: grid; gap: 5px; }
+    .comparison-row.active .comparison-month { color: var(--blue-dark); }
+    .comparison-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+    .comparison-month { font-weight: 740; }
+    .bar-line { display: grid; grid-template-columns: 37px minmax(0,1fr) auto; align-items: center; gap: 6px; font-size: 12px; }
+    .bar-line > span:first-child { color: var(--muted); }
+    .bar-track { height: 6px; overflow: hidden; background: var(--soft); border-radius: 3px; }
+    .bar-amount { display: block; height: 6px; background: var(--blue); border-radius: inherit; }
+    .bar-amount.refund { background: #ba6023; }
+    .metrics-split td, .metrics-split th { padding-inline: 9px; }
+    .metrics-split td:first-child, .metrics-split th:first-child { padding-left: 14px; }
+    .metrics-split td:last-child, .metrics-split th:last-child { padding-right: 14px; }
+    .metrics-split .smart-table .button { min-height: 34px; padding-block: 3px; font-size: 13px; font-weight: 740; text-align: left; }
     .metric { padding: 14px 20px; }
     .metric + .metric { border-left: 1px solid var(--light-line); }
     .metric .label { display: flex; gap: 8px; align-items: center; color: var(--muted); font-weight: 620; }
@@ -197,6 +260,9 @@
       th:first-child, td:first-child { padding-left: 14px; }
       th:last-child, td:last-child { padding-right: 14px; }
       .columns { grid-template-columns: minmax(0,1fr); }
+      .metrics-split { grid-template-columns: minmax(0,1fr); }
+      .summary-card { padding: 14px; }
+      .quick-customers { grid-template-columns: minmax(0,1fr); }
     }
     @media (max-width: 740px) {
       :root { --top: 108px; }
@@ -223,6 +289,21 @@
       .heading p { font-size: 14px; }
       .heading .meta { font-size: 12px; }
       .overview { margin-bottom: 14px; }
+      .urgent-jump {
+        display: grid; gap: 8px; padding: 12px 13px; margin-bottom: 14px;
+        border-color: #e7c99e; background: #fffaf3;
+      }
+      .urgent-jump p { margin: 0; }
+      .urgent-jump .button { justify-self: start; }
+      .dashboard { grid-template-columns: minmax(0,1fr); gap: 12px; margin-bottom: 14px; }
+      .quick-customers { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      .summary-amounts dd { font-size: 18px; }
+      .metrics-kpis { grid-template-columns: repeat(2, minmax(0,1fr)); margin-bottom: 13px; }
+      .metrics-kpis .metric:nth-child(3) { border-left: 0; }
+      .metrics-kpis .metric:nth-child(n+3) { border-top: 1px solid var(--light-line); }
+      .metrics-split { gap: 13px; }
+      .metrics-split .smart-table td, .metrics-split .smart-table td:first-child, .metrics-split .smart-table td:last-child { padding: 0; }
+      .metrics-split .smart-table .button { min-height: 44px; }
       .metric, .current-grid .metric { padding: 11px 10px; }
       .metric .label { font-size: 12px; gap: 5px; }
       .metric strong { font-size: 23px; }
@@ -254,21 +335,28 @@
       .columns { gap: 13px; }
       .box + .box { margin-top: 13px; }
     }
+    @media (max-width: 360px) {
+      .top { padding-inline: 10px; }
+      .brand small { display: none; }
+      .top-status .badge { font-size: 10px; }
+      .quick-customers { grid-template-columns: minmax(0,1fr); }
+      dl.facts dd .num { white-space: normal; word-break: keep-all; }
+    }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
   </style>
 </head>
 <body>
   <a class="skip button" href="#main">본문으로 건너뛰기</a>
   <header class="top">
-    <div class="brand">
+    <button type="button" class="brand" data-action="nav" data-id="dashboard" aria-label="관리 개요">
       <span class="brand-mark" aria-hidden="true">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
           <path d="M6.5 3.5h7L18 8v12.5H6.5z"/><path d="M13.5 3.5V8H18M9.5 12h5.5m-5.5 4h5.5"/>
         </svg>
       </span>
       <strong>EasyDoc <small>관리</small></strong>
-    </div>
-    <form class="global-search" id="global-search" role="search" aria-label="고객 검색">
+    </button>
+    <form class="global-search" id="global-search" role="search" aria-label="고객 검색" autocomplete="off">
       <label class="sr-only" for="query">워크스페이스 이름 또는 소유자 이메일</label>
       <svg class="icon search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
         <circle cx="10.5" cy="10.5" r="5.8"/><path d="m15 15 4.5 4.5"/>
@@ -308,12 +396,33 @@
       payments: [
         { id:'PAY-1208-018', workspace:'w-daon', plan:'Start', date:'2026-12-08', env:'live', status:'paid', pendingRefund:'REF-1214-031' },
         { id:'PAY-1108-032', workspace:'w-daon', plan:'Start', date:'2026-11-08', env:'test', status:'paid' },
+        { id:'PAY-1018-017', workspace:'w-daon', plan:'Start', date:'2026-10-18', env:'live', status:'paid' },
         { id:'PAY-1212-042', workspace:'w-hangyeol', plan:'Basic', date:'2026-12-12', env:'live', status:'paid', refundable:true },
+        { id:'PAY-1112-021', workspace:'w-hangyeol', plan:'Basic', date:'2026-11-12', env:'live', status:'paid' },
         { id:'PAY-1202-063', workspace:'w-seojin', plan:'Pro', date:'2026-12-02', env:'test', status:'paid' },
+        { id:'PAY-1002-049', workspace:'w-seojin', plan:'Pro', date:'2026-10-02', env:'test', status:'paid' },
         { id:'PAY-1214-084', workspace:'w-seojin', plan:'Pro', date:'2026-12-14', env:'test', status:'pending', can_sync:true, checkResult:'원 승인 결과가 아직 도착하지 않았습니다.' },
         { id:'PAY-1214-091', workspace:'w-seojin', plan:'Pro', date:'2026-12-14', env:'unknown', status:'pending', can_sync:false,
           sync_blocked_reason:'거래의 결제 환경이 기록되지 않아 원 승인 결과를 조회할 수 없습니다.' },
       ],
+      historicalRefunds: { 'PAY-1018-017': { amount:99000, completedOn:'2026-11-05' } },
+      usage: {
+        '2026-12': {
+          'w-daon': { used:0, converted:0, usd:0, unpriced:0 },
+          'w-hangyeol': { used:0, converted:0, usd:0, unpriced:0 },
+          'w-seojin': { used:18.3, converted:11, usd:0.0438, unpriced:2 },
+        },
+        '2026-11': {
+          'w-daon': { used:12.6, converted:7, usd:0.0291, unpriced:0 },
+          'w-hangyeol': { used:27.4, converted:16, usd:0.0685, unpriced:1 },
+          'w-seojin': { used:7.5, converted:5, usd:null, unpriced:6 },
+        },
+        '2026-10': {
+          'w-daon': { used:14.7, converted:9, usd:0.0342, unpriced:1 },
+          'w-hangyeol': { used:0, converted:0, usd:0, unpriced:0 },
+          'w-seojin': { used:40.6, converted:21, usd:0.1015, unpriced:0 },
+        },
+      },
       operations: [
         { id:'REF-1214-031', payment:'PAY-1208-018', type:'refund', state:'review', detail:'카드사 응답 미확정', workspace:'w-daon', since:'2026-12-14T13:14:00+09:00', next:'같은 요청 결과 확인' },
         { id:'PAY-1214-084', payment:'PAY-1214-084', type:'payment', state:'review', detail:'원 승인 확인 필요', workspace:'w-seojin', since:'2026-12-14T13:56:00+09:00', next:'승인 결과 확인' },
@@ -337,8 +446,11 @@
       chevron:'<path d="m9 6 6 6-6 6"/>',
       info:'<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5m0-8v.2"/>',
       check:'<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+      home:'<path d="m3.5 10 8.5-6.5 8.5 6.5v10h-6v-6h-5v6H3.5z"/>',
+      chart:'<path d="M4 4v16h16M8 15V9m5 6V6m5 9v-4"/>',
     };
     const menus = [
+      { label:'개요와 지표', items:[['dashboard','관리 개요','home'], ['metrics','월별 지표','chart']] },
       { label:'업무 처리', items:[['operations','처리할 일','inbox'], ['notifications','메일','mail'], ['invoices','세금계산서','invoice']] },
       { label:'고객과 거래', items:[['workspaces','워크스페이스','user'], ['retained','보존 거래','archive'], ['feedback','사용자 의견','chat']] },
       { label:'운영', items:[['errors','오류','alert'], ['announcements','공지','bell']] },
@@ -372,17 +484,23 @@
     const types = { refund:'환불', payment:'결제', card_deletion:'카드 삭제', notification:'메일', invoice:'세금계산서' };
     const statuses = { review:'확인 필요', pending:'진행 중' };
     const envs = { live:'운영 예시', test:'테스트 예시', unknown:'환경 미상' };
-    const state = { screen:'operations', filters:{ type:'all', state:'all', env:'all' }, query:'', month:config.month, customer:'', op:'', payment:'', checks:{}, approvalChecks:{}, refunds:{} };
+    const state = {
+      screen:'dashboard', filters:{ type:'all', state:'all', env:'all' }, query:'', month:config.month,
+      metricsScope:'all', customerOrigin:'workspaces', metricsReturn:null, customer:'', op:'', payment:'', checks:{}, approvalChecks:{}, refunds:{},
+    };
     const main = document.querySelector('#main');
     const sidebar = document.querySelector('#sidebar');
     const menuToggle = document.querySelector('#menu-toggle');
     const number = new Intl.NumberFormat('ko-KR');
+    const dollars = new Intl.NumberFormat('en-US', { minimumFractionDigits:4, maximumFractionDigits:4 });
     const snapshotLabel = new Intl.DateTimeFormat('ko-KR', {
       month:'long', day:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23', timeZone:'Asia/Seoul',
     }).format(new Date(config.snapshot));
     const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[ch]);
     const won = (value) => number.format(value) + '원';
     const credits = (value) => number.format(value) + '크레딧';
+    const usd = (value) => value === null ? '미집계' : dollars.format(value) + ' USD';
+    const monthLabel = (month) => month.slice(0,4) + '년 ' + Number(month.slice(5)) + '월';
     const envChip = (name) => chip(envs[name] || envs.unknown, name === 'live' ? 'live' : '');
     const icon = (key) => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">${icons[key]}</svg>`;
     const chip = (label, tone = '') => `<span class="badge ${tone}">${esc(label)}</span>`;
@@ -391,6 +509,7 @@
     const getCustomer = (id) => config.customers.find((customer) => customer.id === id);
     const getOperation = (id) => config.operations.find((op) => op.id === id);
     const getPayment = (id) => config.payments.find((payment) => payment.id === id);
+    const confirmedRefund = (id) => state.refunds[id] ?? config.historicalRefunds[id];
     const getPlan = (customer) => config.plans[customer.plan];
     const isRefunded = (customer) => Boolean(state.refunds[customer.payment]);
     const environment = (item) => getPayment(item.payment)?.env ?? item.env ?? 'unknown';
@@ -446,12 +565,7 @@
       return `<div class="metric"><div class="label"><span class="dot ${tone}" aria-hidden="true"></span>${label}</div><strong>${count}</strong><small>건</small></div>`;
     }
 
-    function operationsView() {
-      const items = filteredOperations();
-      const open = config.operations.filter((item) => item.state === 'review').length;
-      const live = items.filter((item) => environment(item) === 'live').length;
-      const test = items.filter((item) => environment(item) === 'test').length;
-      const unknown = items.length - live - test;
+    function operationTable(items, label) {
       const rows = items.map((item) => {
         const customer = getCustomer(item.workspace);
         const review = item.state === 'review';
@@ -465,6 +579,70 @@
           ${cell('', button('operation', item.next, 'small', item.id), 'action full')}
         </tr>`;
       }).join('');
+      return wrapTable(label, [['우선순위'],['작업'],['워크스페이스'],['상세 상태'],['환경'],['경과'],['다음 조치']], rows);
+    }
+
+    function dashboardView() {
+      const urgent = config.operations.filter((item) => item.state === 'review');
+      const first = urgent[0];
+      const payment = paymentTotals(config.payments,state.month).live;
+      const usage = usageTotals(state.month,config.customers);
+      return `${heading('관리 개요','고객을 찾고, 처리할 일을 확인하고, 월별 이용·결제 지표를 살펴봅니다.',
+        `<span class="meta">${esc(snapshotLabel)} 기준 · KST</span>`)}
+        <section class="box urgent-jump" aria-label="모바일 긴급 작업">
+          <p>${chip('확인 필요 · '+urgent.length+'건','review')}</p>
+          <p><strong>${esc(getCustomer(first.workspace).workspace)} ${esc(types[first.type])}</strong>
+            <span class="secondary">${esc(first.detail)} · ${esc(elapsed(first.since))} 경과</span></p>
+          ${button('operation',first.next,'small primary',first.id)}
+        </section>
+        <div class="dashboard">
+          <section class="box summary-card" aria-labelledby="summary-customers">
+            <div class="summary-heading"><span class="summary-icon">${icon('search')}</span><h2 id="summary-customers">고객 조회</h2></div>
+            <div class="summary-body">
+              <p class="summary-sub">상단 검색 또는 가상 작업공간 열기</p>
+              <div class="quick-customers">${config.customers.map((customer) =>
+                button('customer',customer.workspace,'small',customer.id)).join('')}</div>
+            </div>
+            <div class="summary-footer">${button('workspace-list','워크스페이스 목록','link')}</div>
+          </section>
+          <section class="box summary-card" aria-labelledby="summary-operations">
+            <div class="summary-heading"><span class="summary-icon">${icon('inbox')}</span><h2 id="summary-operations">처리할 일</h2></div>
+            <div class="summary-body">
+              <p class="summary-sub">상태를 선택해 해당 작업만 보기</p>
+              <div class="status-links">
+                ${[['review',urgent.length],['pending',config.operations.length-urgent.length]].map(([key,count]) =>
+                  `<button type="button" data-action="operation-filter" data-id="${key}" class="status-link ${key}">
+                    <span>${statuses[key]}</span><strong class="num">${count}건</strong></button>`).join('')}
+              </div>
+            </div>
+            <div class="summary-footer">${button('operation-filter','모든 작업 보기','link','all')}</div>
+          </section>
+          <section class="box summary-card" aria-labelledby="summary-metrics">
+            <div class="summary-heading"><span class="summary-icon">${icon('chart')}</span><h2 id="summary-metrics">월별 지표</h2></div>
+            <div class="summary-body">
+              <dl class="summary-amounts">
+                <div><dt>실결제 승인 예시</dt><dd class="num">${won(payment.approved)}</dd></div>
+                <div><dt>실결제 환불 예시</dt><dd class="num">${won(payment.refunded)}</dd></div>
+              </dl>
+              <p class="summary-sub">변환 ${number.format(usage.converted)}건 · 사용 ${credits(usage.used)}</p>
+              <p class="summary-sub">${monthLabel(state.month)} · 가상 작업공간 3곳</p>
+            </div>
+            <div class="summary-footer">${button('metrics-all','월별 지표 상세','link','all')}</div>
+          </section>
+        </div>
+        <section class="box dashboard-tasks" aria-label="긴급 작업">
+          ${boxTitle('긴급 작업','결과가 미확정이거나 담당자가 확인해야 할 작업입니다.',
+            button('operation-filter','확인 필요 전체','small','review'))}
+          ${operationTable(urgent,'긴급 작업')}
+        </section>`;
+    }
+
+    function operationsView() {
+      const items = filteredOperations();
+      const open = config.operations.filter((item) => item.state === 'review').length;
+      const live = items.filter((item) => environment(item) === 'live').length;
+      const test = items.filter((item) => environment(item) === 'test').length;
+      const unknown = items.length - live - test;
       return `${heading('처리할 일', '확인이 필요한 업무를 우선 살펴보고 해당 거래에서 이어서 처리합니다.',
         `<span class="meta">${esc(snapshotLabel)} 기준 · KST</span>`)}
         <div class="box overview" aria-label="가상 작업 현황">
@@ -479,7 +657,7 @@
             ${choice('env-filter','결제 환경',{ all:'모든 환경', ...envs },state.filters.env)}
             ${button('clear-filters','초기화')}
           </div>
-          ${items.length ? wrapTable('처리할 일', [['우선순위'],['작업'],['워크스페이스'],['상세 상태'],['환경'],['경과'],['다음 조치']], rows)
+          ${items.length ? operationTable(items,'처리할 일')
             : '<div class="empty">선택한 조건과 일치하는 작업이 없습니다.</div>'}
           <div class="tail" aria-live="polite">표시 ${items.length}건 · 운영 예시 ${live}건 · 테스트 예시 ${test}건${unknown ? ' · 환경 미상 ' + unknown + '건' : ''}</div>
         </section>`;
@@ -592,18 +770,23 @@
 
     function paymentsForMonth(customer) {
       return config.payments.filter((payment) => payment.workspace === customer.id &&
-        (payment.date.startsWith(state.month) || state.refunds[payment.id]?.completedOn.startsWith(state.month)));
+        (payment.date.startsWith(state.month) || confirmedRefund(payment.id)?.completedOn.startsWith(state.month)));
     }
 
-    function monthlyTotals(payments) {
+    function paymentTotals(payments, month) {
       const totals = Object.fromEntries(Object.keys(envs).map((env) => [env, { approved:0, refunded:0 }]));
       for (const payment of payments) {
         const environmentTotals = totals[payment.env] ?? totals.unknown;
         if (payment.status !== 'paid') continue;
-        if (payment.date.startsWith(state.month)) environmentTotals.approved += paymentAmount(payment);
-        const refund = state.refunds[payment.id];
-        if (refund?.completedOn.startsWith(state.month)) environmentTotals.refunded += refund.amount;
+        if (payment.date.startsWith(month)) environmentTotals.approved += paymentAmount(payment);
+        const refund = confirmedRefund(payment.id);
+        if (refund?.completedOn.startsWith(month)) environmentTotals.refunded += refund.amount;
       }
+      return totals;
+    }
+
+    function monthlyTotals(payments) {
+      const totals = paymentTotals(payments,state.month);
       return `<div class="tail" aria-label="환경별 월 결제 합계">
         <div class="month-totals">${Object.entries(totals).map(([env, {approved, refunded}]) =>
           `<div class="month-total" role="group" aria-label="${envs[env]} 확정 금액">
@@ -613,6 +796,99 @@
       </div>`;
     }
 
+    function usageTotals(month, customers) {
+      return customers.reduce((total, customer) => {
+        const { used, converted, usd:cost, unpriced } = config.usage[month][customer.id];
+        total.used += used;
+        total.converted += converted;
+        total.unpriced += unpriced;
+        if (cost !== null) total.cost = (total.cost ?? 0) + cost;
+        return total;
+      },{ used:0, converted:0, cost:null, unpriced:0 });
+    }
+
+    function compareMonths(payments) {
+      const months = config.months.map((month) => ({ month, ...paymentTotals(payments,month).live }));
+      const max = Math.max(1,...months.flatMap(({ approved, refunded }) => [approved,refunded]));
+      return `<section class="box" aria-label="월별 실결제 비교">
+        ${boxTitle('월별 실결제 비교','최근 3개월의 가상 승인과 환불 금액입니다.')}
+        <div class="comparison">${months.map(({month,approved,refunded}) =>
+          `<div class="comparison-row ${month === state.month ? 'active' : ''}">
+            <div class="comparison-head">
+              <span class="comparison-month">${monthLabel(month)}${month === state.month ? ' · 선택' : ''}</span>
+              <strong class="num ${approved < refunded ? 'negative' : ''}">차액 ${won(approved-refunded)}</strong>
+            </div>
+            ${[['승인',approved,'approved'],['환불',refunded,'refund']].map(([label,amount,tone]) =>
+              `<div class="bar-line"><span>${label}</span><span class="bar-track" aria-hidden="true">
+                <span class="bar-amount ${tone}" style="width:${amount/max*100}%"></span>
+              </span><span class="num">${won(amount)}</span></div>`).join('')}
+          </div>`).join('')}</div>
+      </section>`;
+    }
+
+    function metricsView() {
+      const month = state.month;
+      const { metricsScope:scope } = state;
+      const customers = scope === 'all' ? config.customers : [getCustomer(scope)];
+      const payments = config.payments.filter((payment) => scope === 'all' || payment.workspace === scope);
+      const totals = paymentTotals(payments,month);
+      const approved = totals.live.approved;
+      const refunded = totals.live.refunded;
+      const usage = usageTotals(month,customers);
+      const pending = config.operations.filter((item) => ['payment','refund'].includes(item.type) &&
+        item.since.startsWith(month) && (scope === 'all' || item.workspace === scope));
+      const customerRows = customers.map((customer) => {
+        const item = config.usage[month][customer.id];
+        return `<tr role="row">
+          ${cell('워크스페이스',button('customer',customer.workspace,'link',customer.id),'full')}
+          ${cell('사용 크레딧',credits(item.used),'num')}
+          ${cell('변환',number.format(item.converted)+'건','num')}
+          ${cell('AI 비용',`<span class="num">${usd(item.usd)}</span>
+            ${item.unpriced ? `<span class="secondary">미상 호출 ${item.unpriced}건</span>` : ''}`,'full')}
+        </tr>`;
+      }).join('');
+      const envRows = Object.entries(totals).map(([env,{approved:inflow,refunded:outflow}]) => `<tr role="row">
+        ${cell('결제 구분',env === 'live' ? chip('실결제 예시','live') : envChip(env),'full')}
+        ${cell('확정 승인',won(inflow),'money')}
+        ${cell('확정 환불',won(outflow),'money')}
+        ${cell('차액',`<strong>${won(inflow-outflow)}</strong>`,'money')}
+      </tr>`).join('');
+      const unpriced = usage.unpriced ? `미상 호출 ${usage.unpriced}건 제외` : '비용 미상 호출 없음';
+      return `${heading('월별 지표','가상 워크스페이스 3곳만 집계합니다. 승인·환불은 전역 합계 API가 없는 합성 예시입니다.',
+        chip('가상 집계'),button('nav','관리 개요로 돌아가기','link','dashboard','arrow'))}
+        <section class="box metrics-controls" aria-label="월별 지표 조회 조건">
+          <div class="filters">
+            ${choice('month-filter','조회 월',Object.fromEntries(config.months.map((key) => [key,monthLabel(key)])),month)}
+            ${choice('metrics-scope','집계 범위',{ all:'전체 예시 · 3곳', ...Object.fromEntries(config.customers.map((customer) =>
+              [customer.id,customer.workspace])) },scope)}
+          </div>
+        </section>
+        <section class="box metrics-kpis" aria-label="선택 월 주요 지표">
+          ${currentMetric('실결제 차액 예시',won(approved-refunded),`승인 ${won(approved)} · 환불 ${won(refunded)}`)}
+          ${currentMetric('사용 크레딧',credits(usage.used),'조회 월에 사용한 양')}
+          ${currentMetric('완료 문서 변환',number.format(usage.converted)+'건','완료 호출이 있는 고유 문서')}
+          ${currentMetric('집계된 AI 비용',usd(usage.cost),unpriced)}
+        </section>
+        <div class="metrics-split">
+          ${compareMonths(payments)}
+          <section class="box" aria-label="작업공간별 이용 지표">
+            ${boxTitle('작업공간별 이용','작업공간 이름을 선택하면 상세로 이동합니다.')}
+            ${wrapTable('작업공간별 이용',[['워크스페이스'],['사용'],['변환'],['AI 비용']],customerRows)}
+            <div class="tail">가상 AI 비용은 단가를 아는 호출만 합산합니다. 0 USD는 집계액 0, 미집계는 알려진 비용이 없음을 뜻합니다.</div>
+          </section>
+        </div>
+        <section class="box" aria-label="환경별 확정 결제 지표">
+          ${boxTitle('환경별 확정 결제','승인일과 환불 완료일을 한국 표준시 기준으로 계산합니다.')}
+          ${wrapTable('환경별 확정 결제',[['결제 구분'],['확정 승인','money'],['확정 환불','money'],['차액','money']],envRows)}
+          <div class="tail">테스트와 환경 미상 금액은 실결제 차액에 포함하지 않습니다. 미확정 승인·환불 ${pending.length}건은 합계에서 제외합니다.</div>
+        </section>
+        <p class="demo-footer">이용량은 달력 월 기준입니다. 서진 운영팀의 12월 사용 예시는 12월 2일 갱신 전 사용을 포함합니다.</p>`;
+    }
+
+    function outsideMonth(date, label) {
+      return date.startsWith(state.month) ? '' : `<span class="secondary">다른 달 ${label} · 합계 제외</span>`;
+    }
+
     function customerView() {
       const customer = getCustomer(state.customer);
       const plan = getPlan(customer);
@@ -620,24 +896,26 @@
       const balance = creditBalance(customer);
       const available = balance - customer.reserved;
       const payments = paymentsForMonth(customer);
-      const returnButton = button('nav','고객 목록','link','workspaces','arrow');
+      const returnText = { metrics:'월별 지표로 돌아가기', dashboard:'관리 개요로 돌아가기', workspaces:'고객 목록' };
+      const returnAction = state.customerOrigin === 'metrics' ? 'return-metrics' : 'nav';
+      const returnButton = button(returnAction,returnText[state.customerOrigin],'link',state.customerOrigin,'arrow');
       const rows = payments.map((payment) => {
         const pending = payment.pendingRefund;
         const paid = payment.status === 'paid';
-        const returned = state.refunds[payment.id];
+        const returned = confirmedRefund(payment.id);
         const action = pending ? button('operation','환불 결과 확인','small',pending)
           : !paid ? button('operation','원 승인 확인','small',payment.id)
           : canPreview(customer,payment.id)
             ? button('preview','환불 미리보기','small primary',payment.id)
-            : `<span class="secondary">${returned ? '회수 및 갱신 중단' : '조회만 가능'}</span>`;
+            : `<span class="secondary">${state.refunds[payment.id] ? '회수 및 갱신 중단' : '조회만 가능'}</span>`;
         const status = pending ? chip('환불 미확정','review') : returned ? chip('환불 완료','good')
           : paid ? chip('승인 완료','good') : chip('승인 미확정','review');
         return `<tr role="row">
           ${cell('거래일',`<span class="primary-text num">${asDate(payment.date)}</span><span class="secondary">${payment.id}</span>`)}
           ${cell('플랜',esc(payment.plan))}
           ${cell('환경',envChip(payment.env))}
-          ${cell('결제액',paid ? won(paymentAmount(payment)) : '미확정','money')}
-          ${cell('환불액',won(returned ? paymentAmount(payment) : 0),'money')}
+          ${cell('결제액',paid ? `${won(paymentAmount(payment))}${outsideMonth(payment.date,'승인')}` : '미확정','money')}
+          ${cell('환불액',returned ? `${won(returned.amount)}<span class="secondary">${asDate(returned.completedOn)} 환불 완료</span>${outsideMonth(returned.completedOn,'환불')}` : won(0),'money')}
           ${cell('거래 상태',status)}
           ${cell('',action,'action full')}
         </tr>`;
@@ -660,7 +938,7 @@
         </section>
         <section class="box" aria-label="선택 월 결제 내역">
           ${boxTitle('선택 월 결제 내역','월을 바꿔도 위의 현재 구독 및 크레딧은 유지됩니다.',
-            choice('month-filter','조회 월',Object.fromEntries(config.months.map((month) => [month, month.replace('-','년 ') + '월'])),state.month))}
+            choice('month-filter','조회 월',Object.fromEntries(config.months.map((month) => [month, monthLabel(month)])),state.month))}
           ${payments.length ? monthlyTotals(payments) + wrapTable('선택 월 결제 내역',
             [['거래일 / 결제 번호'],['플랜'],['환경'],['결제액','money'],['환불액','money'],['거래 상태'],['다음 조치']],rows)
             : '<div class="empty">선택한 월의 카드 결제 내역이 없습니다.</div>'}
@@ -691,7 +969,7 @@
           </section>
           <section class="box pad stack" aria-label="모의 환불 실행">
             ${notice('모의 처리','현재 시안에서는 실제 카드 승인이나 크레딧이 바뀌지 않습니다.')}
-            <form class="stack" id="refund-form">
+            <form class="stack" id="refund-form" autocomplete="off">
               <label class="field" for="reason">환불 사유 (필수)
                 <textarea id="reason" name="reason" required maxlength="200" placeholder="예시 · 미사용 상태에서 고객이 신청한 전액 환불"></textarea>
               </label>
@@ -736,7 +1014,7 @@
         <div class="columns">
           <section class="box" aria-label="조정 입력">
             ${boxTitle('지급 또는 회수','0.1크레딧 단위로 입력해 조정 뒤 잔액을 확인합니다.')}
-            <form id="adjustment-form" class="pad stack">
+            <form id="adjustment-form" class="pad stack" autocomplete="off">
               ${choice('credit-action','조정 방식',{ grant:'지급', recover:'회수' },'grant')}
               <label class="field" for="credit-amount">조정량 (크레딧)
                 <input id="credit-amount" type="number" inputmode="decimal" min="0.1" step="0.1" required>
@@ -825,17 +1103,42 @@
           </button>`).join('')}
         </div>`).join('');
       const view = {
-        operations: operationsView, workspaces: searchView, operation: operationView,
+        dashboard: dashboardView, metrics: metricsView, operations: operationsView, workspaces: searchView, operation: operationView,
         customer: customerView, refund: refundView, done: doneView, adjustment: adjustmentView,
       }[state.screen] ?? exampleView;
       main.innerHTML = `<div class="page">${view()}</div>`;
     }
     function announce(message) { document.querySelector('#announcement').textContent = message; }
-    function viewState(trigger = null) {
-      const { screen, month, customer, op, payment, filters } = state;
-      const focus = trigger?.dataset.action ? { action:trigger.dataset.action, id:trigger.dataset.id ?? '' }
-        : trigger?.closest('#global-search') ? { search:true } : null;
-      return { screen, month, customer, op, payment, filters:{ ...filters }, focus };
+    const views = new Map();
+    const newHistoryKey = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16).padStart(8,'0')).join('');
+    let historyKey = newHistoryKey();
+    let historyPosition = 0;
+    history.scrollRestoration = 'manual';
+
+    function actionButtons({ area, action, id }) {
+      return [...document.querySelector(area).querySelectorAll('button[data-action]')].filter((button) =>
+        button.dataset.action === action && (button.dataset.id ?? '') === id);
+    }
+    function focusTarget(control) {
+      if (control?.closest('#global-search')) return { element:'query' };
+      if (control?.id) return { element:control.id };
+      if (!control?.dataset.action) return null;
+      const area = main.contains(control) ? '#main' : sidebar.contains(control) ? '#sidebar' : 'header';
+      const target = { area, action:control.dataset.action, id:control.dataset.id ?? '' };
+      return { ...target, index:Math.max(0,actionButtons(target).indexOf(control)) };
+    }
+    function viewState(control = document.activeElement) {
+      const { screen, month, metricsScope, customerOrigin, metricsReturn, customer, op, payment, filters, query } = state;
+      return { screen, month, metricsScope, customerOrigin, metricsReturn, customer, op, payment,
+        filters:{ ...filters }, query, focus:focusTarget(control), scrollY:window.scrollY, position:historyPosition };
+    }
+    function saveView(control) {
+      views.set(historyKey,viewState(control));
+    }
+    function restoreFocus(focus) {
+      const earlier = focus?.element ? document.getElementById(focus.element) : focus?.area && actionButtons(focus)[focus.index];
+      const control = earlier?.getClientRects().length ? earlier : document.querySelector('#view-title');
+      control.focus({ preventScroll:true });
     }
     function closeMenu() {
       sidebar.classList.remove('open');
@@ -846,18 +1149,22 @@
       document.querySelector('#view-title').focus({ preventScroll:true });
     }
     function show(screen, changes = {}, trigger = null, replace = false) {
-      if (!replace) history.replaceState(viewState(trigger),'');
+      saveView(trigger ?? document.activeElement);
       Object.assign(state, changes, { screen });
-      if (replace) history.replaceState(viewState(),'');
-      else history.pushState(viewState(),'');
+      if (!replace) {
+        historyKey = newHistoryKey();
+        historyPosition += 1;
+        history.pushState(historyKey,'');
+      }
       closeMenu();
       render();
       focusHeading();
+      saveView();
     }
     function rerenderWithFocus(id, message) {
       render();
-      history.replaceState(viewState(),'');
       if (id) document.getElementById(id)?.focus({ preventScroll:true });
+      saveView();
       announce(message);
     }
     function canPreview(customer, payment) {
@@ -867,9 +1174,21 @@
     function navigate(action, id, trigger) {
       if (action === 'nav') {
         show(id, id === 'workspaces' ? { query:document.querySelector('#query').value.trim() } : {}, trigger);
+      } else if (action === 'workspace-list') {
+        document.querySelector('#query').value = '';
+        show('workspaces',{ query:'' },trigger);
+      } else if (action === 'operation-filter') {
+        show('operations',{ filters:{ type:'all', state:id, env:'all' } },trigger);
+      } else if (action === 'metrics-all') {
+        show('metrics',{ metricsScope:'all' },trigger);
+      } else if (action === 'return-metrics') {
+        const origin = views.get(state.metricsReturn);
+        if (origin && origin.position < historyPosition) history.go(origin.position-historyPosition);
       } else if (action === 'customer') {
-        const change = id !== state.customer;
-        show('customer', { customer:id, month:change ? config.month : state.month }, trigger);
+        const customerOrigin = ['metrics','dashboard','workspaces'].includes(state.screen) ? state.screen : state.customerOrigin;
+        const metricsReturn = state.screen === 'metrics' ? historyKey : customerOrigin === 'metrics' ? state.metricsReturn : null;
+        const month = state.screen === 'metrics' || id === state.customer ? state.month : config.month;
+        show('customer', { customer:id, month, customerOrigin, metricsReturn }, trigger);
       } else if (action === 'operation') {
         show('operation',{ op:id },trigger);
       } else if (action === 'preview' && canPreview(getCustomer(state.customer),id)) {
@@ -892,8 +1211,8 @@
       } else if (action === 'clear-filters') {
         state.filters = { type:'all', state:'all', env:'all' };
         render();
-        history.replaceState(viewState(),'');
         document.querySelector('[data-action="clear-filters"]')?.focus({ preventScroll:true });
+        saveView();
         announce('필터를 초기화했습니다.');
       } else if (action === 'example-search') {
         document.querySelector('#query').value = id;
@@ -913,7 +1232,12 @@
       }
       if (id === 'month-filter') {
         state.month = event.target.value;
-        rerenderWithFocus(id,`${state.month} 결제 내역을 표시했습니다.`);
+        rerenderWithFocus(id,`${monthLabel(state.month)} ${state.screen === 'metrics' ? '지표' : '결제 내역'}를 표시했습니다.`);
+      }
+      if (id === 'metrics-scope') {
+        state.metricsScope = event.target.value;
+        const scopeName = state.metricsScope === 'all' ? '가상 작업공간 3곳' : getCustomer(state.metricsScope).workspace;
+        rerenderWithFocus(id,`${scopeName} 지표를 표시했습니다.`);
       }
     });
     document.addEventListener('input',(event) => {
@@ -953,23 +1277,35 @@
         menuToggle.focus();
       }
     });
+    const initialView = viewState();
     window.addEventListener('popstate',(event) => {
-      const previous = event.state;
-      if (!previous?.screen) return;
-      const { screen, month, customer, op, payment, filters, focus } = previous;
-      Object.assign(state,{ screen, month, customer, op, payment, filters:{ ...filters } });
-      if (screen === 'refund' && !canPreview(getCustomer(customer),payment)) state.screen = 'customer';
-      if (screen === 'done' && !state.refunds[payment]) state.screen = 'customer';
+      const previous = views.get(event.state);
+      historyKey = previous ? event.state : newHistoryKey();
+      if (!previous) history.replaceState(historyKey,'');
+      const { focus, scrollY, position, ...view } = previous ?? initialView;
+      historyPosition = position;
+      Object.assign(state,view,{ filters:{ ...view.filters } });
+      document.querySelector('#query').value = state.query;
+      if (state.screen === 'refund' && !canPreview(getCustomer(state.customer),state.payment)) state.screen = 'customer';
+      if (state.screen === 'done' && !state.refunds[state.payment]) state.screen = 'customer';
       closeMenu();
       render();
-      const earlier = focus?.search ? document.querySelector('#query') :
-        [...document.querySelectorAll('button[data-action]')].find((button) =>
-          button.dataset.action === focus?.action && (button.dataset.id ?? '') === focus?.id);
-      if (earlier?.offsetParent) earlier.focus();
-      else focusHeading();
+      restoreFocus(focus);
+      window.scrollTo(0,scrollY);
+      saveView();
     });
-    history.replaceState(viewState(),'');
+    document.addEventListener('focusin',(event) => {
+      const current = views.get(historyKey);
+      if (current) current.focus = focusTarget(event.target);
+    });
+    window.addEventListener('scroll',() => {
+      const current = views.get(historyKey);
+      if (current) current.scrollY = window.scrollY;
+    },{ passive:true });
+    document.querySelector('#query').value = '';
+    history.replaceState(historyKey,'');
     render();
+    saveView();
   </script>
 </body>
 </html>
