@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -26,6 +26,7 @@ import { SERVICE_DEFINITION } from '../content/identity'
 import { DOCUMENT_EXAMPLES } from '../content/documentExamples'
 import { WorkspaceContext } from '../workspace/context'
 import type { WorkspaceContextValue } from '../workspace/context'
+import type { SourceTextState } from '../routes/paths'
 import {
   ACCEPTED_EXTENSIONS,
   LONG_TEXT_WARNING_CHARS,
@@ -115,6 +116,22 @@ function documentPage(items: DocumentListItem[]) {
   return { items, limit: 20, offset: 0, has_more: false }
 }
 
+/**
+ * 변환 화면 자리의 스텁. 화면이 실어 보낸 라우터 state(sourceText·readingLevel)를
+ * 그대로 보여준다 — 제출이 선택 맥락을 다음 화면에 넘기는지를 여기서 잰다.
+ */
+function ConversionStub() {
+  const location = useLocation()
+  const state = location.state as SourceTextState | null
+  return (
+    <div>
+      <h2>변환 화면</h2>
+      {state?.sourceText !== undefined && <p>넘긴 원문: {state.sourceText}</p>}
+      {state?.readingLevel !== undefined && <p>넘긴 레벨: {state.readingLevel}</p>}
+    </div>
+  )
+}
+
 /** 화면 한 벌. 작업 공간이 바뀌는 상황을 재려면 같은 트리를 다시 그려야 한다. */
 function page(
   workspace: Partial<WorkspaceContextValue> = {},
@@ -126,7 +143,7 @@ function page(
         <MemoryRouter initialEntries={['/']}>
           <Routes>
             <Route path="/" element={<UploadPage />} />
-            <Route path="/conversions/:conversionId" element={<h2>변환 화면</h2>} />
+            <Route path="/conversions/:conversionId" element={<ConversionStub />} />
             <Route path="/verify-email" element={<h2>이메일 인증 화면</h2>} />
           </Routes>
         </MemoryRouter>
@@ -208,13 +225,13 @@ describe('업로드 화면', () => {
       await user.click(screen.getByText('예시 불러오기', { selector: 'summary' }))
       const input = await chooseFileMode(user)
       await user.upload(input, docxFile())
-      await user.selectOptions(screen.getByRole('combobox', { name: '변환 레벨' }), 'middle_school')
+      await user.click(screen.getByRole('radio', { name: /레벨 1/ }))
       await user.click(screen.getByRole('button', { name: '가정통신문' }))
       expect(screen.getByRole('radio', { name: '파일 올리기' })).toBeChecked()
       await user.click(screen.getByRole('button', { name: '예시로 바꾸기' }))
       expect(screen.getByRole('radio', { name: /글 붙여넣기/ })).toBeChecked()
       expect(screen.getByLabelText('바꿀 글')).toHaveValue(DOCUMENT_EXAMPLES[0]?.original)
-      expect(screen.getByRole('combobox', { name: '변환 레벨' })).toHaveValue('middle_school')
+      expect(screen.getByRole('radio', { name: /레벨 1/ })).toBeChecked()
       await chooseFileMode(user)
       expect(screen.getByLabelText('바꿀 파일')).toHaveValue('')
       expect(createDocumentFromFile).not.toHaveBeenCalled()
@@ -231,7 +248,7 @@ describe('업로드 화면', () => {
       const text = '하나 둘 셋 넷 '.padEnd(101, '가')
       await user.type(screen.getByLabelText('문서 제목'), '중등 수준 글')
       fireEvent.change(screen.getByLabelText('바꿀 글'), { target: { value: text } })
-      await user.selectOptions(screen.getByRole('combobox', { name: '변환 레벨' }), 'middle_school')
+      await user.click(screen.getByRole('radio', { name: /레벨 1/ }))
       expect(screen.getByText('필요 크레딧 0.2')).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: '쉬운 글로 바꾸기' }))
       expect(createDocumentFromText).toHaveBeenCalledWith(
@@ -243,17 +260,21 @@ describe('업로드 화면', () => {
       )
     })
 
-    it('레벨 2가 기본이며 기능 플래그가 없으면 레벨 3은 비활성화한다', () => {
+    it('레벨 번호와 대상 학년이 함께 보이는 라디오이고, 레벨 2가 기본이다', () => {
       renderPage()
 
-      expect(screen.getByRole('combobox', { name: '변환 레벨' })).toHaveValue('grade_5_6')
-      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-        '레벨 1',
-        '레벨 2',
-        '레벨 3',
-      ])
-      expect(screen.getByRole('option', { name: '레벨 1' })).toBeEnabled()
-      expect(screen.getByRole('option', { name: '레벨 3' })).toBeDisabled()
+      // 숫자만으로 의미를 추측하게 하지 않는다 — 모든 선택지가 대상 학년을 함께 말한다.
+      expect(screen.getByRole('radio', { name: '레벨 1 중등' })).toBeEnabled()
+      expect(screen.getByRole('radio', { name: '레벨 2 초등 5~6학년' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: '레벨 3 초등 3~4학년' })).toBeInTheDocument()
+    })
+
+    it('기능 플래그가 없으면 레벨 3은 비활성화하고 다른 레벨은 열어 둔다', () => {
+      renderPage()
+
+      expect(screen.getByRole('radio', { name: /레벨 3/ })).toBeDisabled()
+      expect(screen.getByRole('radio', { name: /레벨 1/ })).toBeEnabled()
+      expect(screen.getByRole('radio', { name: /레벨 2/ })).toBeEnabled()
     })
 
     it('중등 수준 플래그가 false면 레벨 1을 선택지에서 숨긴다', () => {
@@ -261,10 +282,8 @@ describe('업로드 화면', () => {
       try {
         renderPage()
 
-        const level = screen.getByRole('combobox', { name: '변환 레벨' })
-        expect(level).toHaveValue('grade_5_6')
-        expect(screen.queryByRole('option', { name: '레벨 1' })).not.toBeInTheDocument()
-        expect(screen.getByRole('option', { name: '레벨 2' })).toBeEnabled()
+        expect(screen.queryByRole('radio', { name: /레벨 1/ })).not.toBeInTheDocument()
+        expect(screen.getByRole('radio', { name: /레벨 2/ })).toBeChecked()
       } finally {
         vi.unstubAllEnvs()
       }
@@ -273,7 +292,7 @@ describe('업로드 화면', () => {
     it('라디오는 sr-only가 아니라 선택지 전체를 덮어 실제로 클릭된다', () => {
       renderPage()
 
-      for (const name of [/글 붙여넣기/, '파일 올리기']) {
+      for (const name of [/글 붙여넣기/, '파일 올리기', /레벨 1/, /레벨 2/]) {
         const radio = screen.getByRole('radio', { name })
         expect(radio).not.toHaveClass('sr-only')
         expect(radio).toHaveClass('absolute', 'inset-0', 'size-full', 'opacity-0')
@@ -281,29 +300,41 @@ describe('업로드 화면', () => {
       }
     })
 
-    it('선택한 수준의 설명만 한 줄로 보여준다', async () => {
+    it('설명 영역은 화면 폭별 최소 높이(모바일 84px, sm 이상 두 줄 44px)로 고정된다', () => {
+      renderPage()
+
+      // 320px에서는 설명·크레딧 안내가 각각 두 줄로 감겨 40+4+40=84px(5.25rem)까지
+      // 필요하고, sm 이상에서는 한 줄씩 두 줄(44px, min-h-11)이면 된다 — 레벨을 바꿔도
+      // 아래 입력창과 제출 버튼이 밀리지 않는다.
+      const description = screen.getByText('어려운 말을 줄이고 문장을 짧게 나눠요.')
+      expect(description.parentElement).toHaveClass('min-h-[5.25rem]', 'sm:min-h-11')
+    })
+
+    it('선택한 수준의 설명만 보여주고 라디오가 그 설명을 가리킨다', async () => {
       vi.stubEnv('VITE_EASYDOC_EXTRA_EASY_ENABLED', 'true')
       try {
         const user = userEvent.setup()
         renderPage()
 
-        const level = screen.getByRole('combobox', { name: '변환 레벨' })
         const editor = screen.getByRole('region', { name: '변환 입력' })
-        expect(editor).toContainElement(level)
+        const level2 = screen.getByRole('radio', { name: /레벨 2/ })
+        expect(editor).toContainElement(level2)
         expect(editor).toContainElement(screen.getByLabelText('바꿀 글'))
-        expect(level).toHaveAccessibleDescription('어려운 말을 줄이고 문장을 짧게 나눠요.')
-        await user.selectOptions(level, 'middle_school')
-        expect(level).toHaveAccessibleDescription('익숙한 표현으로 핵심 내용을 쉽게 풀어 써요.')
+        expect(level2).toHaveAccessibleDescription('어려운 말을 줄이고 문장을 짧게 나눠요.')
+        await user.click(screen.getByRole('radio', { name: /레벨 1/ }))
+        expect(screen.getByRole('radio', { name: /레벨 1/ })).toHaveAccessibleDescription(
+          '익숙한 표현으로 핵심 내용을 쉽게 풀어 써요.',
+        )
         expect(screen.queryByText('어려운 말을 줄이고 문장을 짧게 나눠요.')).not.toBeInTheDocument()
         expect(screen.queryByText(/최소 1.2배의 크레딧/)).not.toBeInTheDocument()
 
-        await user.selectOptions(screen.getByRole('combobox', { name: '변환 레벨' }), 'grade_3_4')
+        await user.click(screen.getByRole('radio', { name: /레벨 3/ }))
 
         expect(screen.getByText('아주 쉬운 말로 풀고 필요한 설명을 덧붙여요.')).toBeVisible()
         expect(screen.getByText(/최소 1.2배의 크레딧/)).toBeInTheDocument()
         await user.click(screen.getByRole('radio', { name: '파일 올리기' }))
-        expect(screen.getByRole('combobox', { name: '변환 레벨' })).toHaveValue('grade_3_4')
-        expect(screen.getByRole('combobox', { name: '변환 레벨' })).toHaveAccessibleDescription(
+        expect(screen.getByRole('radio', { name: /레벨 3/ })).toBeChecked()
+        expect(screen.getByRole('radio', { name: /레벨 3/ })).toHaveAccessibleDescription(
           /최소 1.2배의 크레딧/,
         )
       } finally {
@@ -323,7 +354,7 @@ describe('업로드 화면', () => {
 
         await user.type(screen.getByLabelText('문서 제목'), '더 쉬운 안내')
         fireEvent.change(screen.getByLabelText('바꿀 글'), { target: { value: text } })
-        await user.selectOptions(screen.getByRole('combobox', { name: '변환 레벨' }), 'grade_3_4')
+        await user.click(screen.getByRole('radio', { name: /레벨 3/ }))
 
         expect(screen.getByText('필요 크레딧 0.3')).toBeInTheDocument()
         expect(
@@ -359,7 +390,7 @@ describe('업로드 화면', () => {
 
         await user.type(screen.getByLabelText('문서 제목'), '개인정보 안내')
         await user.type(screen.getByLabelText('바꿀 글'), '주민번호 내용을 확인해 주세요')
-        await user.selectOptions(screen.getByRole('combobox', { name: '변환 레벨' }), 'grade_3_4')
+        await user.click(screen.getByRole('radio', { name: /레벨 3/ }))
         await user.click(screen.getByRole('button', { name: '쉬운 글로 바꾸기' }))
         await user.click(await screen.findByRole('button', { name: '이대로 진행' }))
 
@@ -401,6 +432,23 @@ describe('업로드 화면', () => {
       '청년 월세 지원 안내',
     )
     expect(await screen.findByRole('heading', { name: '변환 화면' })).toBeInTheDocument()
+  })
+
+  it('생성 응답의 reading_level을 라우터 state로 변환 화면에 넘긴다 — 사용자 입력이 아니라 서버가 접수한 값이다', async () => {
+    const user = userEvent.setup()
+    vi.mocked(createDocumentFromText).mockResolvedValue(
+      documentCreationResult({ reading_level: 'middle_school' }),
+    )
+    renderPage()
+
+    await user.type(screen.getByLabelText('문서 제목'), '중등 안내문')
+    await user.type(screen.getByLabelText('바꿀 글'), '신청 방법을 자세히 안내합니다')
+    await user.click(screen.getByRole('radio', { name: /레벨 1/ }))
+    await user.click(screen.getByRole('button', { name: '쉬운 글로 바꾸기' }))
+
+    expect(await screen.findByRole('heading', { name: '변환 화면' })).toBeInTheDocument()
+    expect(screen.getByText('넘긴 레벨: middle_school')).toBeInTheDocument()
+    expect(screen.getByText('넘긴 원문: 신청 방법을 자세히 안내합니다')).toBeInTheDocument()
   })
 
   it('지금 고른 작업 공간에 담는다', async () => {
@@ -1220,6 +1268,14 @@ describe('업로드 화면', () => {
   })
 
   describe('이메일 인증', () => {
+    /** jsdom에는 없는 `scrollIntoView` — 배너 링크로 스크롤하는 효과를 여기서 흉내 낸다. */
+    const scrollIntoView = vi.fn()
+
+    beforeEach(() => {
+      scrollIntoView.mockClear()
+      Element.prototype.scrollIntoView = scrollIntoView
+    })
+
     it('이메일이 인증되지 않았으면 배너와 인증 화면 링크를 보여준다', () => {
       renderPage({}, { user: userResponse({ email_verified: false }) })
 
@@ -1227,8 +1283,18 @@ describe('업로드 화면', () => {
       const link = screen.getByRole('link', { name: '이메일 인증하기' })
       expect(link).toHaveAttribute('href', '/verify-email')
       // §10 터치 대상 44px — 배너가 flex 컨테이너라 이 링크는 인라인 링크 예외에서 빠진다.
-      // `h-11`(44px)이 이 앱의 다른 조작 대상과 같은 하한을 준다(e2e a11y.spec.ts E17).
-      expect(link).toHaveClass('h-11')
+      // `min-h-11`(44px)이 이 앱의 다른 조작 대상과 같은 하한을 준다(e2e a11y.spec.ts E17).
+      expect(link).toHaveClass('min-h-11', 'underline')
+    })
+
+    it('최초 렌더에서는 배너가 보여도 초점과 스크롤을 빼앗지 않는다', () => {
+      renderPage({}, { user: userResponse({ email_verified: false }) })
+
+      const link = screen.getByRole('link', { name: '이메일 인증하기' })
+      // 초점·스크롤 피드백은 서버가 막았다는 403에 대한 응답이다 — 화면을 여는 것만으로
+      // 사용자의 초점 위치를 가로채면 안 된다.
+      expect(link).not.toHaveFocus()
+      expect(scrollIntoView).not.toHaveBeenCalled()
     })
 
     it('이메일이 인증되었으면 배너를 보여주지 않는다', () => {
@@ -1257,6 +1323,47 @@ describe('업로드 화면', () => {
       // 같은 사실을 일반 오류 문단으로 한 번 더 말하지 않는다.
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
       expect(screen.queryByRole('heading', { name: '변환 화면' })).not.toBeInTheDocument()
+    })
+
+    it('403으로 배너가 새로 생기면 인증 링크로 초점을 옮기고 화면 안으로 스크롤한다', async () => {
+      const user = userEvent.setup()
+      vi.mocked(createDocumentFromText).mockRejectedValue(
+        new ApiError(403, '이메일 인증 후 문서를 변환할 수 있습니다'),
+      )
+      renderPage()
+
+      await user.type(screen.getByLabelText('문서 제목'), '청년 월세 지원 안내')
+      await user.type(screen.getByLabelText('바꿀 글'), '신청 방법을 자세히 안내합니다')
+      await user.click(screen.getByRole('button', { name: '쉬운 글로 바꾸기' }))
+
+      const link = await screen.findByRole('link', { name: '이메일 인증하기' })
+      // 배너만 켜면 화면 밖에 있을 수 있고 시각 변화도 없다 — 막혔다는 피드백은
+      // 초점 이동과 스크롤로 준다. smooth가 아닌 즉시 스크롤이라 reduced-motion을
+      // 해치지 않는다.
+      expect(link).toHaveFocus()
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+    })
+
+    it('배너가 이미 보일 때 403을 받아도 다시 초점을 옮기고 스크롤한다', async () => {
+      const user = userEvent.setup()
+      vi.mocked(createDocumentFromText).mockRejectedValue(
+        new ApiError(403, '이메일 인증 후 문서를 변환할 수 있습니다'),
+      )
+      renderPage({}, { user: userResponse({ email_verified: false }) })
+
+      const link = screen.getByRole('link', { name: '이메일 인증하기' })
+      expect(link).not.toHaveFocus()
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      await user.type(screen.getByLabelText('문서 제목'), '청년 월세 지원 안내')
+      await user.type(screen.getByLabelText('바꿀 글'), '신청 방법을 자세히 안내합니다')
+      await user.click(screen.getByRole('button', { name: '쉬운 글로 바꾸기' }))
+
+      // 배너가 이미 true라 setEmailVerificationRequired(true)만으로는 화면이 바뀌지
+      // 않는다 — 무반응처럼 보이지 않게 403마다 초점·스크롤을 반복한다.
+      expect(link).toHaveFocus()
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
     })
   })
 })

@@ -558,6 +558,8 @@ test.describe('접근성 — 320px', () => {
     await page.getByLabel('바꿀 글').fill(SOURCE_TEXT)
     await page.getByRole('button', { name: '쉬운 글로 바꾸기', exact: true }).click()
     await expect(page.getByRole('heading', { name: '쉬운 글로 바꾸는 중' })).toBeVisible()
+    // 진행 화면에도 선택한 레벨(기본 레벨 2)이 요약 배지로 이어진다.
+    await expect(page.getByText('변환 레벨 · 레벨 2 · 초등 5~6학년')).toBeVisible()
     overflow = await horizontalOverflow(page)
     expect(overflow.culprits.join('\n'), '변환 진행이 가로로 넘친다').toBe('')
 
@@ -565,6 +567,8 @@ test.describe('접근성 — 320px', () => {
     await expect(page.getByRole('heading', { name: '쉬운 글 확인' })).toBeVisible({
       timeout: 90_000,
     })
+    // 결과 머리 요약 행에도 같은 레벨이 남는다.
+    await expect(page.getByText('변환 레벨 · 레벨 2 · 초등 5~6학년')).toBeVisible()
     // 그림 기능은 관리자 허용 계정에서만 노출한다. 이 일반 계정에는 검수 화면의
     // 그림 진입 버튼도 없어야 한다.
     await expect(
@@ -635,6 +639,32 @@ test.describe('접근성 — 모션', () => {
     })
 
     expect(moving.join('\n'), 'reduced motion 에서 도는 애니메이션이 남아 있다').toBe('')
+
+    // 결과 화면의 진입 전환(opacity 200ms)도 reduced motion 에서는 돌지 않는다 —
+    // worker 완료까지 기다려 검수 화면에서도 같은 검사를 반복한다.
+    await expect(page.getByRole('heading', { name: '쉬운 글 확인' })).toBeVisible({
+      timeout: 90_000,
+    })
+    const movingOnReview = await page.evaluate(() => {
+      const running: string[] = []
+      for (const element of document.querySelectorAll<HTMLElement>('body *')) {
+        const style = window.getComputedStyle(element)
+        const durations = style.animationDuration
+          .split(',')
+          .map((value) => Number.parseFloat(value) * (value.includes('ms') ? 1 : 1000))
+        if (style.animationName !== 'none' && durations.some((duration) => duration > 1)) {
+          running.push(
+            `${element.tagName.toLowerCase()}.${element.className.toString().split(' ')[0] ?? ''} ` +
+              `${style.animationName} ${style.animationDuration}`,
+          )
+        }
+      }
+      return running
+    })
+
+    expect(movingOnReview.join('\n'), 'reduced motion 에서 결과 진입 애니메이션이 남아 있다').toBe(
+      '',
+    )
   })
 })
 

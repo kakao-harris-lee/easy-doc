@@ -24,6 +24,7 @@ import { getWorkspaceCredits } from '../api/credits'
 import type { DocumentListItem, ReadingLevel } from '../api/types'
 import { useAuth } from '../auth/context'
 import { chooseNextAction } from '../conversion/nextAction'
+import { READING_LEVELS, readingLevelDefinition } from '../conversion/readingLevels'
 import { countChars } from '../lib/charCount'
 import { creditsForCharCount, creditsForReadingLevel, formatCredits } from '../lib/credits'
 import {
@@ -116,33 +117,19 @@ const PDF_EXTRACTION_NOTICE =
   'PDF는 읽는 순서·표·다단 구성에 따라 텍스트가 일부 누락되거나 잘못 추출될 수 있습니다. 변환 후 원문과 결과를 꼭 확인해 주세요. 결과는 레이아웃과 스타일 없이 TXT로 내려받습니다.'
 
 const RADIO_OVERLAY_CLASS =
-  'absolute inset-0 m-0 size-full cursor-pointer appearance-none opacity-0'
+  'absolute inset-0 m-0 size-full cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed'
 const SEGMENT_CLASS =
   'relative flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-[10px] px-2 text-sm whitespace-nowrap has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring sm:px-3 sm:text-[15px]'
 const SEGMENT_ON = 'bg-card font-bold text-primary shadow-sm'
 const SEGMENT_OFF = 'text-muted-foreground'
 
-const READING_LEVEL_OPTIONS = [
-  {
-    value: 'middle_school',
-    name: '레벨 1',
-    description: '익숙한 표현으로 핵심 내용을 쉽게 풀어 써요.',
-  },
-  {
-    value: 'grade_5_6',
-    name: '레벨 2',
-    description: '어려운 말을 줄이고 문장을 짧게 나눠요.',
-  },
-  {
-    value: 'grade_3_4',
-    name: '레벨 3',
-    description: '아주 쉬운 말로 풀고 필요한 설명을 덧붙여요.',
-  },
-] as const satisfies readonly {
-  value: ReadingLevel
-  name: string
-  description: string
-}[]
+/**
+ * 변환 레벨 카드 하나의 공통 모양. 입력 방식 선택(`SEGMENT_CLASS`)과 같은 라디오
+ * 오버레이 패턴이지만, 레벨 번호와 대상 학년 두 줄을 담으므로 세로 배열이다.
+ * 선택 색·배경만 120~160ms(`duration-150`)로 전환한다 — 크기나 위치는 바꾸지 않는다(§12).
+ */
+const LEVEL_CARD_CLASS =
+  'relative flex min-h-11 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-[10px] px-3 py-2 text-sm transition-colors duration-150 motion-reduce:transition-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring'
 
 type InputMode = 'text' | 'file'
 
@@ -283,7 +270,6 @@ export function UploadPage() {
   const fileId = useId()
   const counterId = useId()
   const readingLevelHintId = useId()
-  const readingLevelId = useId()
   const readingLevelDescriptionId = useId()
   const overflowId = useId()
   const shortTextId = useId()
@@ -342,6 +328,15 @@ export function UploadPage() {
   // 시점도 다르므로 서로 다른 표시와 서로 다른 effect로 둔다 — 한 곳에 엮으면 한쪽
   // 경로가 다른 쪽이 방금 옮긴 초점을 뺏는다.
   const cardFocusPending = useRef(false)
+  // 403(이메일 미인증) 응답 때마다 배너 링크로 초점을 옮길지 표시한다. 배너가 아직
+  // 없는 첫 403이면 링크가 렌더된 뒤여야 옮길 수 있으므로 렌더가 끝난 다음에 읽는다.
+  // 최초 마운트에는 false라 배너가 이미 보여도 초점을 빼앗지 않는다.
+  const verificationFocusPending = useRef(false)
+  const verificationLinkRef = useRef<HTMLAnchorElement>(null)
+  // 403이 올 때마다 값이 바뀌는 계수기. 배너가 이미 켜져 있으면(emailVerificationRequired
+  // 가 이미 true) setEmailVerificationRequired(true)만으로는 리렌더가 일어나지 않아
+  // 초점 효과가 다시 돌지 못한다 — 이 값이 매 403마다 effect를 다시 돌린다.
+  const [verificationNudge, setVerificationNudge] = useState(0)
 
   // 백엔드는 UTF-16 코드 유닛이 아니라 유니코드 코드 포인트로 상한을 잰다
   // (DocumentLimits.charCountOf). text.length는 이모지 같은 surrogate pair
@@ -361,6 +356,11 @@ export function UploadPage() {
   // 순간에 색이 아무 말도 하지 못한다.
   const nearLimit = !tooLong && charCount >= MAX_CHARS * COUNTER_WARNING_RATIO
   const titleTrimmed = title.trim()
+
+  /** 화면에 나열하는 레벨. 중등 수준은 플래그가 끈 배포에서는 선택지 자체를 숨긴다. */
+  const visibleLevels = READING_LEVELS.filter(
+    (option) => option.value !== 'middle_school' || middleSchoolEnabled(),
+  )
 
   // 헤더 맥락 라벨은 "어느 작업 공간에서 무엇을 하는가"다. 목록을 아직 못
   // 받았으면 작업 공간 이름 없이 화면 이름만 남긴다.
@@ -488,6 +488,22 @@ export function UploadPage() {
     fileCardRef.current?.focus()
   }, [file])
 
+  useEffect(() => {
+    if (!verificationFocusPending.current) {
+      return
+    }
+    const link = verificationLinkRef.current
+    if (!emailVerificationRequired || link === null) {
+      return
+    }
+    // 403으로 배너가 (이미 켜져 있든 지금 켜졌든) 막힌 사실을 알린 뒤에는, 배너
+    // 자체는 달라지지 않으므로 초점과 화면 위치로 피드백을 준다. smooth scroll은
+    // 쓰지 않는다 — reduced-motion 설정과 무관하게 움직임이 생기기 때문이다.
+    verificationFocusPending.current = false
+    link.focus()
+    link.scrollIntoView({ block: 'nearest' })
+  }, [verificationNudge, emailVerificationRequired])
+
   function handleTextChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setText(event.target.value)
     // 본문이 바뀌면 이전 본문에 대한 개인정보 경고는 더 이상 맞지 않는다 — 지운다.
@@ -536,6 +552,11 @@ export function UploadPage() {
     setSubmitting(true)
     setPersonalDataWarning(null)
     try {
+      // 변환 화면은 lazy 로드라 첫 진입에 전체 화면 fallback이 번쩍일 수 있다.
+      // 생성 요청과 나란히 chunk만 미리 받아 둔다 — 로딩 완료를 기다리느라 제출이나
+      // 결과 표시를 지연하지 않는다. 미리 로드가 실패해도 삼킨다(unhandled rejection
+      // 방지) — 어차피 실제 lazy 진입이 다시 시도한다.
+      void import('./ConversionPage').catch(() => {})
       const created = await create()
       // 202가 X-Credit-Balance를 실어 오면 재조회 없이 그 값으로 갱신한다.
       // 이 갱신은 대부분 즉시 `navigate`로 덮이므로 눈에 보이는 효과는 거의 없다 —
@@ -545,7 +566,11 @@ export function UploadPage() {
       if (created.creditBalance !== null) {
         setAvailableCredits(created.creditBalance)
       }
-      const state: SourceTextState = sourceText === undefined ? {} : { sourceText }
+      const state: SourceTextState = {
+        ...(sourceText === undefined ? {} : { sourceText }),
+        // 사용자 입력을 다시 신뢰하지 않는다 — 서버가 접수한 레벨만 넘긴다.
+        readingLevel: created.document.reading_level,
+      }
       navigate(conversionPath(created.document.conversion_id), { state })
     } catch (caught) {
       // 이메일 미인증 403은 일반 오류 문단이 아니라 배너로 보여준다 — 조치가 "다시
@@ -555,7 +580,11 @@ export function UploadPage() {
         caught.status === 403 &&
         caught.message === EMAIL_NOT_VERIFIED_DETAIL
       ) {
+        // 배너가 이미 켜져 있으면 화면 변화가 없어 무반응처럼 보인다 — 403마다
+        // 계수기를 올려 초점·스크롤 피드백을 반복한다(위 verificationNudge 주석).
+        verificationFocusPending.current = true
         setEmailVerificationRequired(true)
+        setVerificationNudge((count) => count + 1)
         setSubmitting(false)
         return
       }
@@ -724,22 +753,29 @@ export function UploadPage() {
       실제로 막는 판단은 서버(403)가 한다. 이 자리는 폼보다 앞이라 제출 전에 먼저
       읽힌다. */}
       {emailVerificationRequired && (
-        <p
-          className="mb-6 flex flex-wrap items-start gap-2 rounded-[10px] border border-warning/25 bg-warning-surface px-4 py-3 font-semibold text-warning"
+        // 링크가 문장의 일부가 아니라 별도 행동이므로 p가 아닌 div로 둔다. 좁은
+        // 화면에서는 세로로 쌓아 설명 아래 행에 링크를 왼쪽 정렬로 놓고, sm 이상에서는
+        // [아이콘+설명]과 링크가 양끝 한 줄에 세로 중앙 정렬된다.
+        <div
+          className="mb-6 flex flex-col gap-2 rounded-[10px] border border-warning/25 bg-warning-surface px-4 py-3 font-semibold text-warning sm:flex-row sm:items-center sm:justify-between sm:gap-4"
           role="status"
         >
-          <MailWarning className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-          이메일 인증 후 문서를 변환할 수 있습니다.{' '}
-          {/* 터치 대상 44px — 배너가 `flex` 컨테이너라 이 링크는 블록화된 flex item이다.
-          `h-11`(44px)로 이 앱의 다른 조작 대상(예: EmailVerificationPage의 입력·버튼)과
-          같은 하한을 준다. */}
+          <p className="m-0 flex min-w-0 items-start gap-2">
+            <MailWarning className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+            이메일 인증 후 문서를 변환할 수 있습니다.
+          </p>
+          {/* 터치 대상 44px — 배너가 flex 컨테이너라 이 링크는 인라인 링크 예외에서
+          빠진다. `min-h-11`(44px)로 이 앱의 다른 조작 대상(예: EmailVerificationPage의
+          입력·버튼)과 같은 하한을 준다. 좁은 화면에서 전체 폭으로 늘어나 우연히 눌리는
+          영역이 되지 않게 self-start로 왼쪽에만 둔다. */}
           <Link
+            ref={verificationLinkRef}
             to={EMAIL_VERIFICATION_PATH}
-            className="inline-flex h-11 items-center font-semibold underline underline-offset-4"
+            className="inline-flex min-h-11 shrink-0 items-center self-start font-semibold underline underline-offset-4"
           >
             이메일 인증하기
           </Link>
-        </p>
+        </div>
       )}
 
       {/* 1280px 이상에서만 3:2로 나눈다. 그 아래에서는 한 열로 접히고, 안내 카드는
@@ -842,7 +878,7 @@ export function UploadPage() {
               aria-label="변환 입력"
               className={`overflow-hidden rounded-xl border bg-card ${mode === 'text' && (tooLong || tooShort) ? 'border-danger' : 'border-border'}`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/40 px-3 py-3 sm:px-4">
+              <div className="flex flex-wrap items-center gap-3 border-b border-border bg-muted/40 px-3 py-3 sm:px-4">
                 {mode === 'text' ? (
                   <label htmlFor={textareaId} className="text-[15px] font-semibold">
                     바꿀 글
@@ -850,48 +886,63 @@ export function UploadPage() {
                 ) : (
                   <span className="text-[15px] font-semibold">파일 변환</span>
                 )}
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <label htmlFor={readingLevelId} className="text-sm font-medium">
-                    변환 레벨
-                  </label>
-                  <select
-                    id={readingLevelId}
-                    className="min-h-11 max-w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground"
-                    value={readingLevel}
-                    aria-describedby={
-                      readingLevel === 'grade_3_4'
-                        ? `${readingLevelDescriptionId} ${readingLevelHintId}`
-                        : readingLevelDescriptionId
-                    }
-                    onChange={(event) => setReadingLevel(event.target.value as ReadingLevel)}
+              </div>
+              <div className="border-b border-border px-3 py-3 sm:px-4">
+                {/* 세 항목이 바로 보이는 라디오 그룹 — 입력 방식 선택과 같은 오버레이
+                    패턴이라 화살표 키 이동과 그룹 이름을 그대로 지킨다. 레벨 번호만으로는
+                    의미를 추측하게 되므로 대상 학년을 항상 함께 적는다. */}
+                <fieldset aria-label="변환 레벨">
+                  <div
+                    className={`grid grid-cols-1 gap-1 rounded-[12px] bg-muted p-1 ${
+                      visibleLevels.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                    }`}
                   >
-                    {READING_LEVEL_OPTIONS.map((option) => {
-                      if (option.value === 'middle_school' && !middleSchoolEnabled()) return null
+                    {visibleLevels.map((option) => {
+                      const disabled = option.value === 'grade_3_4' && !extraEasyEnabled()
+                      const selected = readingLevel === option.value
                       return (
-                        <option
+                        <label
                           key={option.value}
-                          value={option.value}
-                          disabled={option.value === 'grade_3_4' && !extraEasyEnabled()}
+                          className={`${LEVEL_CARD_CLASS} ${
+                            selected ? SEGMENT_ON : SEGMENT_OFF
+                          } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
                         >
-                          {option.name}
-                        </option>
+                          <input
+                            className={RADIO_OVERLAY_CLASS}
+                            type="radio"
+                            name="reading-level"
+                            value={option.value}
+                            checked={selected}
+                            disabled={disabled}
+                            aria-describedby={
+                              selected && option.value === 'grade_3_4'
+                                ? `${readingLevelDescriptionId} ${readingLevelHintId}`
+                                : readingLevelDescriptionId
+                            }
+                            onChange={() => setReadingLevel(option.value)}
+                          />
+                          <span className="font-semibold">{option.name}</span>{' '}
+                          <span className="text-xs">{option.audience}</span>
+                        </label>
                       )
                     })}
-                  </select>
-                </div>
-              </div>
-              <div className="border-b border-border px-3 py-2 sm:px-4">
-                <p id={readingLevelDescriptionId} className="field-hint" aria-live="polite">
-                  {
-                    READING_LEVEL_OPTIONS.find((option) => option.value === readingLevel)
-                      ?.description
-                  }
-                </p>
-                {readingLevel === 'grade_3_4' && (
-                  <p id={readingLevelHintId} className="field-hint mt-1">
-                    좀 더 긴 문장으로 바뀔 수 있어요(최소 1.2배의 크레딧 소요)
-                  </p>
-                )}
+                  </div>
+                  {/* 설명과 레벨 3 크레딧 안내 자리의 최소 높이를 고정한다 — 레벨을
+                      바꿀 때마다 아래 입력창과 제출 버튼이 밀리지 않게. 필요한 높이는
+                      화면 폭에 따라 다르다: sm 이상에서는 설명·안내가 한 줄씩이라
+                      두 줄(44px, min-h-11)이면 되지만, 320px에서는 각 문구가 두 줄로
+                      감겨 설명 40px + 간격 4px + 안내 40px = 84px까지 필요하다. */}
+                  <div className="mt-2 min-h-[5.25rem] sm:min-h-11">
+                    <p id={readingLevelDescriptionId} className="field-hint" aria-live="polite">
+                      {readingLevelDefinition(readingLevel).description}
+                    </p>
+                    {readingLevel === 'grade_3_4' && (
+                      <p id={readingLevelHintId} className="field-hint mt-1">
+                        좀 더 긴 문장으로 바뀔 수 있어요(최소 1.2배의 크레딧 소요)
+                      </p>
+                    )}
+                  </div>
+                </fieldset>
               </div>
 
               {mode === 'text' ? (

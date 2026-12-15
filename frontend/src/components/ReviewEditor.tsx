@@ -59,6 +59,7 @@ import {
   type SegmentedResultEditorCandidate,
 } from './SegmentedResultEditor'
 import { SourceTextPanel } from './SourceTextPanel'
+import { ReadingLevelBadge } from './ReadingLevelBadge'
 import { TermLookupPopover } from './TermLookupPopover'
 import { Badge } from './ui/Badge'
 import { Button } from './ui/Button'
@@ -1302,7 +1303,14 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
         )
       : []
   return (
-    <section className="flex flex-col gap-5" aria-labelledby="review-heading">
+    // 진행 화면에서 교체되는 순간의 진입 전환은 opacity 하나다(§12 — 카드·상태 패널
+    // 180~220ms, ease-out). 큰 이동이나 높이 애니메이션은 쓰지 않고, reduced-motion
+    // 에서는 끈다(`motion-reduce:animate-none`과 전역 규칙이 이중으로 보장한다).
+    // 완료 응답을 인위적으로 붙잡아 이 시간을 벌지는 않는다 — 결과가 준비되는 즉시 열린다.
+    <section
+      className="flex animate-review-enter flex-col gap-5 motion-reduce:animate-none"
+      aria-labelledby="review-heading"
+    >
       <p
         className="notice-warning flex items-center gap-2 px-3 py-2 text-sm font-semibold sm:px-4 sm:py-3 sm:text-base"
         role="note"
@@ -1323,7 +1331,6 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
             <h1 className="page-title" id="review-heading" ref={headingRef} tabIndex={-1}>
               쉬운 글 확인
             </h1>
-            <Badge tone="success">변환 완료</Badge>
           </div>
 
           {/* "저장했는가"를 말하는 곳은 이 영역 하나다. 색만으로 구분하지 않도록 배지에
@@ -1343,6 +1350,15 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
         <p className="body-copy text-muted-foreground">
           원문과 비교해 필요한 내용을 고치고, 저장한 뒤 내려받으세요.
         </p>
+
+        {/* 변환 레벨과 완료 사실의 요약 행 — 진행 화면 머리 아래 배지 자리와 같은 클래스
+            조합이다. 입력 화면에서 고른 레벨이 결과까지 이어진다는 것을 같은 말(변환 레벨
+            정의는 `conversion/readingLevels.ts`)로 보여준다. 완료 사실은 이 배지와 h1
+            초점 이동이 전달한다. */}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <ReadingLevelBadge level={conversion.reading_level} />
+          <Badge tone="success">변환 완료</Badge>
+        </div>
 
         {/* 의견을 보냈다는 사실은 저장 상태와 **다른 사실**이라 배지를 따로 둔다 —
             「저장 전」과 「의견 보냄」이 동시에 참일 수 있고, 하나로 뭉치면 어느 쪽이

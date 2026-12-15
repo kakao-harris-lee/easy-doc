@@ -1,3 +1,5 @@
+import type { ReadingLevel } from '../api/types'
+
 export const HOME_PATH = '/'
 export const LOGIN_PATH = '/login'
 export const SIGNUP_PATH = '/signup'
@@ -68,9 +70,15 @@ export interface HomeNoticeState {
   noticeTone?: 'success' | 'warning'
 }
 
-// sourceText는 최초 렌더 최적화용이며 서버 응답이 정본이다.
+// sourceText·readingLevel은 최초 렌더 최적화용이며 서버 응답이 정본이다.
 export interface SourceTextState {
   sourceText?: string
+  /**
+   * 생성 응답(`created.document.reading_level`)에서 옮긴 변환 레벨. 첫 폴링 응답이
+   * 오기 전까지 진행 화면이 사용자가 고른 레벨을 그대로 보여주기 위한 값이다 —
+   * 사용자 입력을 다시 신뢰하지 않고 서버가 접수한 값만 실어 보낸다.
+   */
+  readingLevel?: ReadingLevel
 }
 
 /**

@@ -10,7 +10,7 @@
  * 설정으로 기동한다.
  */
 
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
 import { ROUTES } from './contract'
@@ -72,6 +72,40 @@ function trackConversionStatuses(page: import('@playwright/test').Page) {
   return statuses
 }
 
+/**
+ * 첫 변환 조회 응답의 `status`만 `processing`으로 바꿔 진행 화면을 결정적으로 붙잡는다.
+ *
+ * fake worker는 첫 폴링보다 먼저 끝날 수 있어, 그대로 두면 진행 화면(선택 레벨 배지가
+ * 이어지는지를 재는 자리)이 16ms짜리 창이 될 수 있다. `a11y.spec.ts`의
+ * `forceFirstConversionReadToProcessing`과 같은 트릭이다 — 강제는 첫 응답 하나뿐이고,
+ * 두 번째 조회부터는 실제 상태를 그대로 통과시켜 검수 전환이 밀리지 않는다.
+ */
+async function forceFirstConversionReadToProcessing(page: Page): Promise<void> {
+  let forced = false
+  await page.route(/\/conversions\/[^/?]+$/, async (route) => {
+    if (forced) {
+      await route.continue()
+      return
+    }
+    try {
+      const response = await route.fetch()
+      if (!response.ok()) {
+        await route.fulfill({ response })
+        return
+      }
+      const body = await response.json()
+      await route.fulfill({ response, json: { ...body, status: 'processing' } })
+      forced = true
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught)
+      if (!/disposed|aborted/i.test(message)) {
+        throw caught
+      }
+      await route.abort().catch(() => {})
+    }
+  })
+}
+
 test.describe('변환 수직 흐름', () => {
   test('E13 붙여넣기 등록 → worker 완료 → 검수 저장 → 피드백 제출 → txt 내려받기', async ({
     page,
@@ -87,6 +121,11 @@ test.describe('변환 수직 흐름', () => {
 
     await page.getByLabel('문서 제목').fill('E2E 건강보험료 안내')
     await page.getByLabel('바꿀 글').fill(SOURCE_TEXT)
+    // 비기본 레벨을 골라 선택 → 진행 → 결과까지 같은 레벨이 이어지는지 함께 잰다.
+    await page.getByRole('radio', { name: '레벨 1 중등' }).check()
+    // fake worker가 첫 폴링 전에 끝날 수 있어, 첫 조회 응답의 status만 processing으로
+    // 고정해 진행 화면을 결정적으로 잡는다(위 forceFirstConversionReadToProcessing 참고).
+    await forceFirstConversionReadToProcessing(page)
 
     const [createdResponse] = await Promise.all([
       page.waitForResponse(
@@ -109,10 +148,16 @@ test.describe('변환 수직 흐름', () => {
     const conversionPath = `/conversions/${created.conversion_id}`
     expect(new URL(page.url()).pathname).toBe(conversionPath)
 
+    // 진행 화면에서 선택한 레벨이 그대로 보인다 — 입력 화면에서 사라지지 않는다.
+    await expect(page.getByRole('heading', { name: '쉬운 글로 바꾸는 중' })).toBeVisible()
+    await expect(page.getByText('변환 레벨 · 레벨 1 · 중등')).toBeVisible()
+
     // worker 가 fake LLM 으로 끝낼 때까지 기다린다 — 폴링 UI 가 검수 화면으로 바뀐다.
     await expect(page.getByRole('heading', { name: '쉬운 글 확인' })).toBeVisible({
       timeout: 90_000,
     })
+    // 결과 머리의 요약 행에도 같은 레벨이 남는다.
+    await expect(page.getByText('변환 레벨 · 레벨 1 · 중등')).toBeVisible()
 
     // segment_map이 있으면 문단별 편집기, 없으면 단일 편집기가 열린다. E13의 책임은
     // 등록부터 내보내기까지의 수직 흐름이므로 두 정상 표시 방식에서 같은 결과 입력을

@@ -55,6 +55,17 @@
   --shadow-2xl: 0 8px 28px rgba(23, 32, 51, 0.08);
   --shadow-card: 0 8px 28px rgba(23, 32, 51, 0.08);
   --font-sans: var(--font-pretendard);
+  /* 검수 결과의 진입 전환(DESIGN.md §12 — 카드·상태 패널 180~220ms, ease-out, opacity만). */
+  --animate-review-enter: review-enter 200ms ease-out;
+}
+
+@keyframes review-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 :root {

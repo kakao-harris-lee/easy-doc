@@ -759,7 +759,7 @@ describe('검수 에디터', () => {
     expect(bar).not.toHaveClass('grid-cols-2')
   })
 
-  it('제목·변환 완료 배지·저장 상태 배지가 한 줄 머리에 모이고 상태 영역은 하나다', () => {
+  it('제목 행에는 제목과 저장 상태가 모이고, 변환 완료·레벨 배지는 요약 행에 모인다 — 상태 영역은 하나다', () => {
     render(<ReviewEditor conversion={conversion()} source={sourceFailed()} />)
 
     const heading = screen.getByRole('heading', { level: 1, name: '쉬운 글 확인' })
@@ -770,7 +770,6 @@ describe('검수 에디터', () => {
     }
     expect(row).not.toBeNull()
     expect(row).not.toBe(document.body)
-    expect(within(row as HTMLElement).getByText('변환 완료')).toBeInTheDocument()
     expect(within(row as HTMLElement).queryByRole('note')).not.toBeInTheDocument()
     expect(screen.getAllByRole('status')).toHaveLength(1)
     expect(status).not.toHaveClass('contents')
@@ -780,6 +779,34 @@ describe('검수 에디터', () => {
     expect(screen.getByRole('button', { name: '검수 내용 저장' })).toHaveAccessibleDescription(
       /저장 전/,
     )
+
+    // 완료 사실과 변환 레벨은 머리 아래 요약 행에 함께 놓인다 — 진행 화면의 배지
+    // 자리와 같은 위치다.
+    const summary = screen.getByText('변환 완료').parentElement as HTMLElement
+    expect(within(summary).getByText('변환 레벨 · 레벨 2 · 초등 5~6학년')).toBeInTheDocument()
+    // 요약 행은 상태 live region과 다른 자리다 — 같은 사실을 두 번 낭독하지 않는다(§11).
+    expect(status).not.toContainElement(summary)
+  })
+
+  it('응답의 변환 레벨을 배지에 그대로 보여준다', () => {
+    render(
+      <ReviewEditor
+        conversion={conversion({ reading_level: 'grade_3_4' })}
+        source={sourceFailed()}
+      />,
+    )
+
+    expect(screen.getByText('변환 레벨 · 레벨 3 · 초등 3~4학년')).toBeInTheDocument()
+    expect(screen.getByText('변환 완료')).toBeInTheDocument()
+  })
+
+  it('결과 영역은 짧은 opacity 진입 전환을 쓰고 reduced-motion에서는 끈다', () => {
+    render(<ReviewEditor conversion={conversion()} source={sourceFailed()} />)
+
+    const section = screen
+      .getByRole('heading', { level: 1, name: '쉬운 글 확인' })
+      .closest('section')
+    expect(section).toHaveClass('animate-review-enter', 'motion-reduce:animate-none')
   })
 
   it('의견 보냄 배지는 저장 상태 영역 밖에 있다', () => {

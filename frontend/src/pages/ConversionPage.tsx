@@ -1,10 +1,11 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { CircleAlert, Clock, FilePlus2, FileQuestion, History, LoaderCircle } from 'lucide-react'
 
 import type { ConversionResponse } from '../api/types'
 import { ConversionStages, type StageStatus } from '../components/ConversionStages'
 import { PageHeader } from '../components/PageHeader'
+import { ReadingLevelBadge } from '../components/ReadingLevelBadge'
 import { ResultSkeleton } from '../components/ResultSkeleton'
 import { ReviewEditor } from '../components/ReviewEditor'
 import { SourceTextPanel } from '../components/SourceTextPanel'
@@ -67,6 +68,26 @@ export function ConversionPage() {
   // **첫 화면을 빠르게 그리기 위한 값일 뿐 최종 진실이 아니다** — 새로고침 한 번에
   // 사라지는 값이라 여기에만 기대면 파일 업로드·기록 재진입과 똑같이 원문이 빈다.
   const initialSourceText = (location.state as SourceTextState | null)?.sourceText ?? null
+  // 생성 응답이 실어 보낸 변환 레벨. 첫 폴링 응답이 오기 전까지 사용자가 고른 레벨을
+  // 그대로 보여주기 위한 값이다 — 기록 재진입처럼 이 값이 없으면 임의의 기본 레벨을
+  // 추정하지 않고 「확인 중」 자리를 유지한다.
+  const initialReadingLevel = (location.state as SourceTextState | null)?.readingLevel ?? null
+  // 업로드 화면에서 막 제출하고 들어온 경로인지. 라우터 state가 있는 진입에서만
+  // 상단 스크롤과 진행 h1 초점 이동을 한다 — 기록 재진입·새로고침에서는 브라우저의
+  // 스크롤·초점 복원을 그대로 둔다.
+  const isNewConversion = initialSourceText !== null || initialReadingLevel !== null
+  const headingRef = useRef<HTMLHeadingElement>(null)
+
+  // 긴 입력을 스크롤해 제출한 뒤에도 진행 화면은 맨 위에서 시작하고, 낭독기 사용자가
+  // 화면이 바뀐 것을 알 수 있게 진행 h1으로 초점을 옮긴다. 완료 뒤에는 ReviewEditor의
+  // 기존 h1 초점 이동이 이어받는다 — 사용자가 그 사이 다른 곳으로 옮긴 초점은 빼앗지 않는다.
+  useEffect(() => {
+    if (!isNewConversion) {
+      return
+    }
+    window.scrollTo(0, 0)
+    headingRef.current?.focus()
+  }, [isNewConversion])
 
   // 지금 고른 작업 공간. 변환 응답은 작업 공간을 싣지 않으므로 "이 문서의 작업 공간"이
   // 아니라 "지금 보고 있는 작업 공간"으로만 말한다.
@@ -219,6 +240,12 @@ export function ConversionPage() {
         title="쉬운 글로 바꾸는 중"
         description="변환이 끝나면 이 화면이 검수 화면으로 바뀝니다."
         titleId="conversion-heading"
+        titleRef={headingRef}
+        summary={
+          // 첫 폴링 전에는 접수 때 넘겨받은 레벨을, 응답이 오면 서버 값을 보여준다.
+          // 둘 다 없는 첫 순간에는 배지가 「확인 중」 자리를 유지한다.
+          <ReadingLevelBadge level={conversion?.reading_level ?? initialReadingLevel} />
+        }
       />
       <div className={`${CARD_CLASS} flex flex-col gap-8`}>
         <ConversionStages status={stageStatus(conversion)} />
@@ -252,17 +279,26 @@ export function ConversionPage() {
                 : PROGRESS_TEXT[conversion.status === 'processing' ? 'processing' : 'pending']}
             </p>
           )}
-          {error !== null && <p className="supporting-copy m-0 text-muted-foreground">{error}</p>}
+          {/* 조회 오류가 나타났다 사라질 때 진행 단계와 원문이 밀리지 않도록 한 줄
+              자리를 항상 남겨 둔다. */}
+          <div className="min-h-6">
+            {error !== null && <p className="supporting-copy m-0 text-muted-foreground">{error}</p>}
+          </div>
         </div>
 
         {/* 결과가 아직 없을 뿐 **원문은 이미 있다.** 기다리는 동안 무엇이 변환되고 있는지
             볼 수 있어야 한다(§6.3 «같은 URL 안에서 작업 단계가 전개되는 모습»). 읽기
-            순서도 검수 화면과 같게 둔다 — 원문 다음에 결과 자리다(§11). */}
-        <div className="rounded-[12px] border border-border bg-background p-5">
-          <SourceTextPanel source={source} textareaId={sourceId} rows={12} />
-        </div>
+            순서도 검수 화면과 같게 둔다 — 원문 다음에 결과 자리다(§11).
 
-        <ResultSkeleton />
+            골격도 검수 화면과 같은 `lg:grid-cols-2`다 — 완료 순간 열 구성이 갈라져
+            화면이 통째로 뛰지 않게 한다. 왼쪽 원문 패널은 검수 화면의 원문 패널과 같은
+            테두리·패딩·행 수를 쓰고, 오른쪽 스켈레톤은 쉬운 글 결과 패널 하나만 그린다. */}
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="min-w-0 rounded-[12px] border border-border bg-card p-4 sm:p-5">
+            <SourceTextPanel source={source} textareaId={sourceId} rows={20} />
+          </div>
+          <ResultSkeleton />
+        </div>
 
         {!timedOut && (
           <p className="supporting-copy field-hint">

@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, NETWORK_ERROR_STATUS, getConversion, getDocumentSource } from '../api/client'
+import type { ReadingLevel } from '../api/types'
 import { POLL_INTERVAL_MS, POLL_TIMEOUT_MS } from '../conversion/useConversionPolling'
 import { conversion, documentSource, workspaceContext } from '../test/factories'
 import { WorkspaceContext } from '../workspace/context'
@@ -17,11 +18,11 @@ vi.mock('../api/client', async (importOriginal) => ({
 /**
  * 화면을 연다.
  *
- * `sourceText`는 **붙여넣기 직후에만** 실려 오는 라우터 state다. 파일로 올렸거나
- * 기록에서 다시 들어왔거나 그냥 새로고침한 경로를 재려면 이 값을 주지 않는다 —
- * 그 세 경로가 옛 화면에서 왼쪽 패널이 비던 자리다.
+ * `state`는 **접수 직후에만** 실려 오는 라우터 state다(붙여넣기 원문 `sourceText`,
+ * 생성 응답의 `readingLevel`). 파일로 올렸거나 기록에서 다시 들어왔거나 그냥 새로고침한
+ * 경로를 재려면 이 값을 주지 않는다 — 그 세 경로가 옛 화면에서 왼쪽 패널이 비던 자리다.
  */
-function renderPage(sourceText?: string) {
+function renderPage(state?: { sourceText?: string; readingLevel?: ReadingLevel }) {
   return render(
     // 화면이 맥락으로 보여주는 작업 공간은 제공자에서 온다(§6.3).
     <WorkspaceContext.Provider value={workspaceContext()}>
@@ -29,7 +30,7 @@ function renderPage(sourceText?: string) {
         initialEntries={[
           {
             pathname: '/conversions/c1',
-            state: sourceText === undefined ? null : { sourceText },
+            state: state ?? null,
           },
         ]}
       >
@@ -352,7 +353,7 @@ describe('추출된 원문', () => {
     vi.mocked(getDocumentSource).mockResolvedValue(
       documentSource({ source_text: '서버가 뽑아 둔 원문.' }),
     )
-    renderPage('넘겨받은 원문.')
+    renderPage({ sourceText: '넘겨받은 원문.' })
 
     // 라우터 state 덕에 첫 화면부터 왼쪽이 비지 않는다.
     expect(screen.getByLabelText('원본 (읽기 전용)')).toHaveValue('넘겨받은 원문.')
@@ -421,5 +422,115 @@ describe('추출된 원문', () => {
 
     expect(vi.mocked(getConversion).mock.calls.length).toBeGreaterThan(1)
     expect(vi.mocked(getDocumentSource).mock.calls).toHaveLength(1)
+  })
+})
+
+/**
+ * 사용자가 입력 화면에서 고른 레벨이 진행·결과까지 이어지는가.
+ *
+ * 첫 폴링 전에는 생성 응답이 실어 보낸 라우터 state의 레벨을, 응답이 오면 서버 값을
+ * 보여준다. 기록 재진입처럼 둘 다 없는 첫 순간에는 임의의 기본 레벨을 추정하지 않고
+ * 「확인 중」 자리를 유지한다.
+ */
+describe('변환 레벨 표시', () => {
+  it('접수 직후에는 생성 응답의 레벨을 첫 조회 전부터 보여준다', () => {
+    // 첫 조회가 끝나지 않는 순간을 그대로 붙잡아 둔다.
+    vi.mocked(getConversion).mockReturnValue(new Promise(() => undefined))
+    renderPage({ sourceText: '원문.', readingLevel: 'grade_3_4' })
+
+    expect(screen.getByText('변환 레벨 · 레벨 3 · 초등 3~4학년')).toBeInTheDocument()
+    expect(screen.queryByText('변환 레벨 · 확인 중')).not.toBeInTheDocument()
+  })
+
+  it('첫 조회가 오면 서버 응답의 레벨로 갈아탄다', async () => {
+    vi.mocked(getConversion).mockResolvedValue(
+      conversion({ status: 'pending', easy_text: null, reading_level: 'grade_5_6' }),
+    )
+    renderPage({ sourceText: '원문.', readingLevel: 'grade_3_4' })
+
+    expect(screen.getByText('변환 레벨 · 레벨 3 · 초등 3~4학년')).toBeInTheDocument()
+
+    await act(async () => {})
+    expect(screen.getByText('변환 레벨 · 레벨 2 · 초등 5~6학년')).toBeInTheDocument()
+    expect(screen.queryByText(/레벨 3/)).not.toBeInTheDocument()
+  })
+
+  it('라우터 state가 없는 재진입은 첫 조회 전까지 확인 중 자리를 유지하고 기본 레벨을 추정하지 않는다', async () => {
+    vi.mocked(getConversion).mockReturnValue(new Promise(() => undefined))
+    renderPage()
+
+    expect(screen.getByText('변환 레벨 · 확인 중')).toBeInTheDocument()
+    expect(screen.queryByText(/레벨 2/)).not.toBeInTheDocument()
+  })
+
+  it('완료 뒤에도 같은 레벨이 결과 머리의 요약 행에 남는다', async () => {
+    vi.mocked(getConversion).mockResolvedValue(
+      conversion({ status: 'done', reading_level: 'grade_3_4' }),
+    )
+    renderPage()
+
+    await act(async () => {})
+
+    expect(screen.getByRole('heading', { name: '쉬운 글 확인' })).toBeInTheDocument()
+    expect(screen.getByText('변환 레벨 · 레벨 3 · 초등 3~4학년')).toBeInTheDocument()
+    expect(screen.getByText('변환 완료')).toBeInTheDocument()
+  })
+
+  it('레벨 배지는 live region을 만들지 않는다 — 상태 안내는 기존 하나뿐이다', async () => {
+    vi.mocked(getConversion).mockResolvedValue(
+      conversion({ status: 'processing', easy_text: null }),
+    )
+    renderPage({ readingLevel: 'grade_5_6' })
+
+    await act(async () => {})
+
+    expect(screen.getByText('변환 레벨 · 레벨 2 · 초등 5~6학년')).toBeInTheDocument()
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+  })
+})
+
+describe('진입 초점과 진행 골격', () => {
+  it('새 변환으로 진입하면 상단으로 스크롤하고 진행 h1으로 초점을 옮긴다', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    try {
+      vi.mocked(getConversion).mockResolvedValue(conversion({ status: 'pending', easy_text: null }))
+      renderPage({ sourceText: '원문.', readingLevel: 'grade_5_6' })
+
+      await act(async () => {})
+
+      expect(screen.getByRole('heading', { name: '쉬운 글로 바꾸는 중' })).toHaveFocus()
+      expect(scrollTo).toHaveBeenCalledWith(0, 0)
+    } finally {
+      scrollTo.mockRestore()
+    }
+  })
+
+  it('기록 재진입처럼 state가 없으면 초점과 스크롤을 건드리지 않는다', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    try {
+      vi.mocked(getConversion).mockResolvedValue(conversion({ status: 'pending', easy_text: null }))
+      renderPage()
+
+      await act(async () => {})
+
+      expect(screen.getByRole('heading', { name: '쉬운 글로 바꾸는 중' })).not.toHaveFocus()
+      expect(scrollTo).not.toHaveBeenCalled()
+    } finally {
+      scrollTo.mockRestore()
+    }
+  })
+
+  it('진행 화면의 원문과 스켈레톤은 검수 화면과 같은 lg 2열에 놓이고, 스켈레톤은 결과 패널 하나만 그린다', async () => {
+    vi.mocked(getConversion).mockResolvedValue(conversion({ status: 'pending', easy_text: null }))
+    renderPage()
+
+    await act(async () => {})
+
+    const skeletons = screen.getAllByRole('img', { name: /검수 화면 미리보기/ })
+    expect(skeletons).toHaveLength(1)
+    const skeleton = skeletons[0] as HTMLElement
+    // 검수 화면의 결과 패널과 같은 골격이다 — 완료 순간 열 구성이 갈라지지 않는다.
+    expect(skeleton.parentElement).toHaveClass('lg:grid-cols-2')
+    expect(skeleton).toHaveClass('border-primary/40')
   })
 })
