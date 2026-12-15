@@ -170,9 +170,8 @@ install -d -m 700 ~/project/easy-doc/backups/postgres
 
 ## 3. 이미지 빌드와 적재
 
-**운영 서버에서는 이미지를 만들지 않는다.** Gradle 이미지 빌드를 서비스와 같은 호스트에서
-돌리지 않는다 — 빌드 JVM이 위 §9의 여유를 그대로 먹고 Tomcat·MariaDB까지 끌어내린다.
-빌드 호스트에서 만들어 `docker save | gzip | ssh docker load`로 보낸다.
+빌드 호스트에서 운영 서버와 같은 아키텍처의 이미지를 만든다.
+Gradle 빌드가 운영 서비스의 가용 메모리를 소모하므로 운영 서버에서는 이미지를 빌드하지 않는다.
 
 ```bash
 # 빌드 호스트에서 — 먼저 적재 대상을 본다. 대상은 기본값 deploy@easydoc.kr 이다(머리말).
@@ -185,40 +184,26 @@ TAG="$(date +%Y%m%d)-$(git rev-parse --short HEAD)"
 export BACKEND_IMAGE="easy-doc-backend:${TAG}"
 export FRONTEND_IMAGE="easy-doc-frontend:${TAG}"
 docker compose -f compose.yml build backend-api frontend
-# 백업 이미지는 ops/postgres-backup.* 가 바뀌었을 때만 다시 만든다(태그는 :local 고정)
-docker compose -f compose.yml -f compose.pilot.yml build postgres-backup
 
-ops/production/ship-images.sh --dry-run
-ops/production/ship-images.sh
+ops/production/ship-images.sh --dry-run "$BACKEND_IMAGE" "$FRONTEND_IMAGE"
+ops/production/ship-images.sh "$BACKEND_IMAGE" "$FRONTEND_IMAGE"
 ```
 
-프런트 번들에는 Vite 빌드 인자가 박힌다(`VITE_EASYDOC_EXTRA_EASY_ENABLED` 등). compose가 그
-값을 **빌드 호스트의 `.env`**에서 읽으므로, 빌드 호스트의 기능 플래그가 운영 `.env`와 같아야
-한다. 다르면 화면의 선택지가 서버 설정과 어긋난 이미지가 나간다.
+빌드 호스트의 `.env`에서 읽는 Vite 기능 플래그는 운영 설정과 맞춘다.
+`--dry-run`은 네트워크 연결 없이 전송 대상과 이미지 이름을 표시한다.
+실행할 때마다 지정한 이미지를 압축해 한 번의 SSH 연결로 전송하고 `docker load`로 적재한다.
+전송 결과는 Docker의 출력과 종료 코드로 확인한다.
 
-`ship-images.sh`는 로컬에 세 이미지가 다 있는지 먼저 확인하고, 하나씩 전송한 뒤 원격 이미지의
-**내용 지문**이 로컬과 같은지 대조한다. 지문은 순서가 있는 RootFS 레이어 diff ID와 런타임 동작을
-정하는 Config 필드(Entrypoint·Cmd·Env·Shell·WorkingDir·User·StopSignal·ExposedPorts·Volumes·
-Labels·Healthcheck)를 양쪽에서 같은 방식으로 sha256 한 값이다. 레이어를 바꾸지 않는
-지시어(HEALTHCHECK·VOLUME·SHELL·STOPSIGNAL)도 지문에 들어간다 — 백업 이미지처럼 `:local`
-태그를 재사용하는 경우, 그런 변경만 있는 새 이미지를 "이미 있음"으로 건너뛰면 안 되기 때문이다.
-원격에 같은 지문의 이미지가 이미 있으면 건너뛴다(`--force`로 강제).
-`pgvector/pgvector:pg16`은 Docker Hub에서 서버가 직접 받는다. 적재 용량은 백엔드 약 420 MB,
-백업 이미지 약 590 MB, 프런트 약 60 MB(압축 전)로 첫 전송이 가장 오래 걸린다.
+최초 설치하거나 백업 이미지가 변경되면 빌드 호스트에서 백업 이미지도 빌드하고 전송한다.
 
-`--dry-run`은 원격 지문까지 **읽어서** 이미지별로 로컬·원격 지문과 "실제로 실행하면 보냄/건너뜀"을
-보여준다. 읽기만 하므로 서버 상태를 바꾸지 않으니, 전송 전에 한 번 돌려 무엇이 나가는지 확인한다.
+```bash
+docker compose -f compose.yml -f compose.pilot.yml build postgres-backup
+ops/production/ship-images.sh easy-doc-postgres-backup:local
+```
 
-**이 서버의 `docker image ls`가 보여주는 image ID와 SIZE는 빌드 호스트의 값과 다르다.** 운영
-서버는 containerd image store를 쓰고(`docker info`에 driver-type io.containerd.snapshotter.v1),
-이 저장소는 manifest digest를 image ID로 보고한다. 고전 image store인 빌드 호스트는 image
-config 파일의 해시를 보고하고 SIZE 집계 방식도 달라서, `docker save | docker load`로 바이트까지
-같은 이미지를 옮겨도 두 호스트의 ID와 표시 용량이 일치하지 않는다. 이미지가 제대로 갔는지는
-ID가 아니라 위의 지문으로 확인한다 — 처음 실전 전송에서 ID를 대조하던 옛 스크립트가 바로 이
-이유로 첫 이미지에서 멈췄다.
-
-프런트 태그는 배포마다 달라진다 — 프리렌더한 `landing.html`·`robots.txt`·`sitemap.xml`과
-Vite 설정이 이미지에 박히기 때문이다. 그래서 `FRONTEND_IMAGE`에는 기본값이 없다.
+이미지 인자를 생략하면 `BACKEND_IMAGE`, `FRONTEND_IMAGE`, `POSTGRES_BACKUP_IMAGE`를 사용한다.
+이 경우 `FRONTEND_IMAGE`는 필수이며 백엔드와 백업 이미지의 기본 태그는 `:local`이다.
+`pgvector/pgvector:pg16`은 운영 서버에서 Docker Hub로부터 받는다.
 
 ## 4. 데이터 이관 — **첫 `backend-api` 기동 전에** 복원한다
 
