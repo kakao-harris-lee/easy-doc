@@ -30,18 +30,18 @@ export function DocumentExamplePicker({
     <section aria-label="예시 불러오기">
       <details
         ref={detailsRef}
-        className="rounded-xl bg-muted/60"
+        className="rounded-xl border border-border bg-muted/40"
         onToggle={() => {
           if (detailsRef.current?.open === false) setPending(null)
         }}
       >
         <summary
           ref={summaryRef}
-          className="min-h-11 cursor-pointer px-3 py-3 text-sm font-semibold text-foreground"
+          className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-foreground"
         >
           예시 불러오기
         </summary>
-        <div className="px-3 pb-3">
+        <div className="px-4 pb-4">
           <p className="text-sm leading-6 text-muted-foreground">
             가상 원문 · 불러오기 무료 · 변환 시 크레딧 사용
           </p>
@@ -95,7 +95,10 @@ export function DocumentExamplePicker({
         </div>
       </details>
       {loaded !== null && (
-        <p className="mt-2 text-sm leading-6 text-brand-foreground" role="status">
+        <p
+          className="mt-2 rounded-lg bg-accent px-3 py-2 text-sm leading-6 text-accent-foreground"
+          role="status"
+        >
           {loaded}
         </p>
       )}

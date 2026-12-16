@@ -36,8 +36,7 @@ export interface PageHeaderProps {
    */
   titleRef?: Ref<HTMLHeadingElement>
   /**
-   * 설명 아래 같은 자리에 놓이는 요약 행(예: 변환 레벨 배지). 검수 화면 머리의 요약
-   * 행과 같은 클래스 조합(`mt-2 flex flex-wrap items-center gap-2`)으로 그린다.
+   * 설명 아래에 표시하는 요약 행. 좁은 화면에서 배지를 여러 줄로 배치한다.
    */
   summary?: ReactNode
   /**
@@ -52,7 +51,7 @@ export interface PageHeaderProps {
 
 /** 대표 행동이 링크일 때 쓰는 모양. `Button`의 primary와 같은 시각 언어를 맞춘다. */
 const ACTION_LINK_CLASS =
-  'inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-normal rounded-md bg-primary px-4 py-2 text-center text-[15px] font-semibold text-primary-foreground no-underline transition-colors hover:bg-primary-hover sm:w-auto'
+  'inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-normal rounded-full bg-primary px-4 py-2 text-center text-[15px] font-semibold text-primary-foreground no-underline transition-[background-color,color,translate] duration-150 hover:bg-primary-hover active:translate-y-px sm:w-auto'
 
 /**
  * 업무 화면의 첫머리. 맥락 라벨 → 제목 → 한 줄 설명 → (선택) 요약 행 → 대표 행동 순서를
@@ -63,7 +62,7 @@ const ACTION_LINK_CLASS =
  * 이유다 — 본문의 첫 제목이 화면마다 다른 단계에서 시작하면 낭독기 사용자가 목차를
  * 잃는다(머리말의 로고는 제목이 아니다).
  *
- * 아래 여백 24px은 "화면 제목과 첫 카드 사이 24px"(§5.2)을 컴포넌트가 직접 책임진 것이다.
+ * 아래 여백 24~32px은 화면 제목과 첫 작업 영역을 구분한다(§5.2).
  */
 export function PageHeader({
   context,
@@ -76,24 +75,26 @@ export function PageHeader({
 }: PageHeaderProps) {
   const Icon = action?.icon
   return (
-    <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <header className="mb-6 flex flex-col gap-5 border-b border-border pb-5 md:mb-8 md:flex-row md:items-end md:justify-between md:pb-6">
       <div className="min-w-0">
-        <p className="supporting-copy font-semibold text-accent-foreground">{context}</p>
+        <p className="inline-block max-w-full rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accent-foreground [overflow-wrap:anywhere]">
+          {context}
+        </p>
         <h1
           id={titleId}
-          className="page-title mt-1"
+          className="page-title mt-3"
           ref={titleRef}
           tabIndex={titleRef ? -1 : undefined}
         >
           {title}
         </h1>
-        <p className="supporting-copy mt-2 max-w-2xl text-muted-foreground">{description}</p>
+        <p className="body-copy mt-2 max-w-prose text-muted-foreground">{description}</p>
         {summary !== undefined && (
-          <div className="mt-2 flex flex-wrap items-center gap-2">{summary}</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">{summary}</div>
         )}
       </div>
       {action !== undefined && (
-        <div className="shrink-0 sm:pb-1">
+        <div className="shrink-0 md:pb-1">
           {action.to !== undefined ? (
             <Link className={ACTION_LINK_CLASS} to={action.to}>
               {Icon && <Icon className="size-[18px]" aria-hidden="true" />}

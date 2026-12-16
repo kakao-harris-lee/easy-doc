@@ -51,7 +51,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         // 3px·offset 2px·ring 색을 이미 그리고, DESIGN.md §11 이 요구하는 두께도 그
         // 한 곳에 있다. 예전에 있던 `focus-visible:outline-2` 삼종은 같은 말을 하면서
         // 두께만 2px 로 덮어써, 규정된 3px 이 앱 어디에도 그려지지 않게 만들었다.
-        'inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal rounded-md py-2 text-center font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+        // 필라인 참조 언어(DESIGN.md §8.3): 버튼은 완전한 pill, 호버 전이는 150ms(§12),
+        // active 피드백은 모든 변형에 1px 눌림을 공통으로 준다.
+        'inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal rounded-full py-2 text-center font-semibold transition-[background-color,color,border-color,translate] duration-150 enabled:active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50',
         variants[variant],
         sizes[size],
         fullWidth && 'w-full',

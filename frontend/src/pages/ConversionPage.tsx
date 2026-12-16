@@ -39,10 +39,10 @@ const CARD_CLASS = 'rounded-[16px] border border-border bg-card p-4 shadow-card 
 
 /** 보조 행동 링크(기록으로 나가기). 대표 행동과 구별되게 테두리형으로 둔다. */
 const QUIET_LINK_CLASS =
-  'inline-flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-md border border-input bg-card px-4 py-2 text-center text-[15px] font-semibold text-foreground no-underline transition-colors hover:bg-secondary'
+  'inline-flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-full border border-input bg-card px-4 py-2 text-center text-[15px] font-semibold text-foreground no-underline transition-colors duration-150 hover:bg-secondary active:translate-y-px'
 
 const ACTION_LINK_CLASS =
-  'inline-flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-md bg-primary px-4 py-2 text-center text-[15px] font-semibold text-primary-foreground no-underline transition-colors hover:bg-primary-hover'
+  'inline-flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-full bg-primary px-4 py-2 text-center text-[15px] font-semibold text-primary-foreground no-underline transition-colors duration-150 hover:bg-primary-hover active:translate-y-px'
 
 /**
  * 변환 화면.
@@ -293,8 +293,8 @@ export function ConversionPage() {
             골격도 검수 화면과 같은 `lg:grid-cols-2`다 — 완료 순간 열 구성이 갈라져
             화면이 통째로 뛰지 않게 한다. 왼쪽 원문 패널은 검수 화면의 원문 패널과 같은
             테두리·패딩·행 수를 쓰고, 오른쪽 스켈레톤은 쉬운 글 결과 패널 하나만 그린다. */}
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="min-w-0 rounded-[12px] border border-border bg-card p-4 sm:p-5">
+        <div className="grid gap-5 lg:grid-cols-2 lg:gap-6">
+          <div className="min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-5">
             <SourceTextPanel source={source} textareaId={sourceId} rows={20} />
           </div>
           <ResultSkeleton />
@@ -302,8 +302,14 @@ export function ConversionPage() {
 
         {!timedOut && (
           <p className="supporting-copy field-hint">
-            화면을 닫아도 됩니다. 변환이 끝난 결과는 <Link to={HISTORY_PATH}>변환 기록</Link>에서
-            다시 열 수 있습니다.
+            화면을 닫아도 됩니다. 변환이 끝난 결과는{' '}
+            <Link
+              className="font-semibold text-primary underline underline-offset-4"
+              to={HISTORY_PATH}
+            >
+              변환 기록
+            </Link>
+            에서 다시 열 수 있습니다.
           </p>
         )}
       </div>

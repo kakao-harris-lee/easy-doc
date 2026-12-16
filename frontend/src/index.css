@@ -41,19 +41,23 @@
   --color-admin: var(--admin);
   --color-admin-foreground: var(--admin-foreground);
   --color-admin-surface: var(--admin-surface);
+  --color-lime: var(--lime);
+  --color-lime-dark: var(--lime-dark);
+  --color-lime-ink: var(--lime-ink);
+  --color-lime-soft: var(--lime-soft);
   --radius-sm: 8px;
   --radius-md: 10px;
   --radius-lg: 12px;
   --radius-xl: 16px;
-  /* 카드 그림자는 파란 잉크를 아주 낮은 농도로 사용해 다크 모드에서도 번지지 않게 한다. */
-  --shadow-2xs: 0 1px 1px rgba(23, 32, 51, 0.03);
-  --shadow-xs: 0 1px 2px rgba(23, 32, 51, 0.04);
-  --shadow-sm: 0 1px 2px rgba(23, 32, 51, 0.05);
-  --shadow-md: 0 4px 14px rgba(23, 32, 51, 0.06);
-  --shadow-lg: 0 8px 28px rgba(23, 32, 51, 0.08);
-  --shadow-xl: 0 8px 28px rgba(23, 32, 51, 0.08);
-  --shadow-2xl: 0 8px 28px rgba(23, 32, 51, 0.08);
-  --shadow-card: 0 8px 28px rgba(23, 32, 51, 0.08);
+  /* 카드 그림자는 따뜻한 잉크를 아주 낮은 농도로 사용해 다크 모드에서도 번지지 않게 한다. */
+  --shadow-2xs: 0 1px 1px rgba(20, 18, 12, 0.03);
+  --shadow-xs: 0 1px 2px rgba(20, 18, 12, 0.04);
+  --shadow-sm: 0 1px 2px rgba(20, 18, 12, 0.05);
+  --shadow-md: 0 4px 14px rgba(20, 18, 12, 0.06);
+  --shadow-lg: 0 8px 28px rgba(20, 18, 12, 0.08);
+  --shadow-xl: 0 8px 28px rgba(20, 18, 12, 0.08);
+  --shadow-2xl: 0 8px 28px rgba(20, 18, 12, 0.08);
+  --shadow-card: 0 8px 28px rgba(20, 18, 12, 0.08);
   --font-sans: var(--font-pretendard);
   /* 검수 결과의 진입 전환(DESIGN.md §12 — 카드·상태 패널 180~220ms, ease-out, opacity만). */
   --animate-review-enter: review-enter 200ms ease-out;
@@ -70,34 +74,44 @@
 
 :root {
   color-scheme: light;
-  /* 디자인 토큰의 정본. Fluent 테마도 이 값을 읽어 같은 상태를 그린다. */
-  --background: #f7f9fc;
-  --foreground: #172033;
+  /*
+   * 디자인 토큰의 정본. Fluent 테마도 이 값을 읽어 같은 상태를 그린다.
+   * 필라인 참조의 크림 캔버스·잉크 글자·라임 포인트가 전역 언어다(DESIGN.md §8) —
+   * 랜딩의 --landing-* 토큰은 여기 값을 별칭으로 가리킨다(§6.8).
+   */
+  --background: #f5f3ef;
+  --foreground: #111111;
+  --foreground-strong: #000000;
+  --foreground-soft: #2a2a28;
   --card: #ffffff;
-  --card-foreground: #172033;
+  --card-foreground: #111111;
   --popover: #ffffff;
-  --popover-foreground: #172033;
-  --muted: #edf2f7;
-  --muted-foreground: #4b5870;
-  --secondary: #e8f0f8;
-  --secondary-foreground: #172033;
-  /* 노란색은 브랜드 장식과 짧은 혜택 강조에만 쓰고, 선택 상태는 selection 토큰을 사용한다. */
-  --accent: #fff4cf;
-  --accent-foreground: #4a3500;
-  --brand: #c58b1a;
-  --brand-foreground: #4a3500;
-  --brand-surface: #fff4cf;
-  --brand-hover: #a8730d;
-  --selection: #e7f2fc;
-  --selection-foreground: #125493;
-  --border: #d6dee8;
+  --popover-foreground: #111111;
+  --muted: #edeae3;
+  --muted-foreground: #575650;
+  --secondary: #e9e4d9;
+  --secondary-foreground: #111111;
+  /* 라임은 장식·강조와 선택 상태에 쓴다. 상태를 나타내는 색은 아래 semantic 토큰이 맡는다. */
+  --accent: #f2facd;
+  --accent-foreground: #1f2a05;
+  --brand: #b8d93d;
+  --brand-foreground: #1f2a05;
+  --brand-surface: #f2facd;
+  --brand-hover: #a4c22f;
+  --selection: #d4f25a;
+  --selection-foreground: #1f2a05;
+  --lime: #d4f25a;
+  --lime-dark: #b8d93d;
+  --lime-ink: #1f2a05;
+  --lime-soft: #f2facd;
+  --border: #e4e0d8;
   /* 컨트롤 외곽선은 카드와 캔버스 모두에서 3:1 이상 식별되도록 유지한다. */
-  --input: #64748b;
-  --ring: #1764b5;
-  --primary: #1764b5;
+  --input: #6b6a65;
+  --ring: #111111;
+  --primary: #111111;
   --primary-foreground: #ffffff;
-  --primary-hover: #125493;
-  --primary-active: #0f447a;
+  --primary-hover: #000000;
+  --primary-active: #000000;
   --success: #197a48;
   --success-foreground: #ffffff;
   --success-surface: #e8f5ee;
@@ -120,31 +134,35 @@
 
 html[data-theme='dark'] {
   color-scheme: dark;
-  --background: #111827;
-  --foreground: #e8edf5;
-  --card: #1b2535;
-  --card-foreground: #e8edf5;
-  --popover: #243247;
-  --popover-foreground: #e8edf5;
-  --muted: #243247;
-  --muted-foreground: #b8c4d4;
-  --secondary: #26364c;
-  --secondary-foreground: #e8edf5;
-  --accent: #4b3a17;
-  --accent-foreground: #ffe8a8;
-  --brand: #f6c963;
-  --brand-foreground: #ffe8a8;
-  --brand-surface: #4b3a17;
-  --brand-hover: #ffda85;
-  --selection: #183954;
-  --selection-foreground: #9cd4ff;
-  --border: #35445a;
-  --input: #8190a6;
-  --ring: #75bfff;
-  --primary: #75bfff;
-  --primary-foreground: #111827;
-  --primary-hover: #9cd4ff;
-  --primary-active: #c2e3ff;
+  --background: #1c1a14;
+  --foreground: #f5f3ec;
+  --foreground-strong: #ffffff;
+  --foreground-soft: #e3ded2;
+  --card: #262219;
+  --card-foreground: #f5f3ec;
+  --popover: #2e2a20;
+  --popover-foreground: #f5f3ec;
+  --muted: #2e2a20;
+  --muted-foreground: #a8a398;
+  --secondary: #353026;
+  --secondary-foreground: #f5f3ec;
+  --accent: #2b3413;
+  --accent-foreground: #d4f25a;
+  --brand: #d4f25a;
+  --brand-foreground: #d4f25a;
+  --brand-surface: #2b3413;
+  --brand-hover: #e0f78a;
+  --selection: #2b3413;
+  --selection-foreground: #d4f25a;
+  /* 라임 본색과 그 위 글자색은 두 테마에서 같다. */
+  --lime-soft: #2b3413;
+  --border: #3d382c;
+  --input: #a8a398;
+  --ring: #f5f3ec;
+  --primary: #f5f3ec;
+  --primary-foreground: #16140f;
+  --primary-hover: #ffffff;
+  --primary-active: #ffffff;
   --success: #65d6a0;
   --success-foreground: #0b2518;
   --success-surface: #163b2a;
@@ -191,8 +209,8 @@ html[data-theme='dark'] {
 @layer components {
   .page-title {
     @apply font-extrabold tracking-tight text-foreground;
-    font-size: clamp(1.5rem, 1.25rem + 1vw, 1.75rem);
-    line-height: 1.3;
+    font-size: clamp(1.75rem, 1.57rem + 0.9vw, 2.125rem);
+    line-height: 1.25;
     text-wrap: balance;
     overflow-wrap: anywhere;
   }
@@ -227,7 +245,9 @@ html[data-theme='dark'] {
   }
 
   .landing-glow {
-    @apply pointer-events-none absolute rounded-full bg-brand-surface opacity-40 blur-xl;
+    @apply pointer-events-none absolute rounded-full blur-xl;
+    background-color: var(--landing-lime);
+    opacity: 0.32;
   }
   .landing-glow-start {
     @apply left-0 top-12 size-16;
@@ -236,7 +256,7 @@ html[data-theme='dark'] {
     @apply right-0 bottom-10 size-24;
   }
   html[data-theme='dark'] .landing-glow {
-    opacity: 0.18;
+    opacity: 0.16;
   }
 
   .landing-flow-image-dark {
@@ -251,9 +271,159 @@ html[data-theme='dark'] {
     display: block;
   }
 
+  /*
+   * 랜딩 전용 필라인(pilain.co.kr) 참조 스코프 (DESIGN.md §6.8).
+   *
+   * 크림 캔버스·라임 포인트·잉크 버튼은 이제 전역 토큰의 언어다. --landing-* 은
+   * 전역 토큰을 가리키는 별칭일 뿐이라 두 테마 값이 한 곳(:root / [data-theme='dark'])에만
+   * 있다. `box-shadow + clip-path`로 콘텐츠 열 밖까지 배경을 펼친다 — 그림자는 스크롤
+   * 영역을 만들지 않으므로 가로 스크롤이 생기지 않는다.
+   */
+  .landing-root {
+    --landing-bg: var(--background);
+    --landing-surface: var(--card);
+    --landing-ink: var(--foreground);
+    --landing-ink-strong: var(--foreground-strong);
+    --landing-on-ink: var(--primary-foreground);
+    --landing-ink-2: var(--foreground-soft);
+    --landing-muted: var(--muted-foreground);
+    --landing-line: var(--border);
+    --landing-lime: var(--lime);
+    --landing-lime-dark: var(--lime-dark);
+    --landing-lime-ink: var(--lime-ink);
+    --landing-lime-soft: var(--lime-soft);
+
+    background-color: var(--landing-bg);
+    box-shadow: 0 0 0 100vmax var(--landing-bg);
+    /* 상하로는 앱 바·푸터 경계까지만, 좌우로는 뷰포트 끝까지 펼친다. */
+    clip-path: inset(-1.5rem -100vmax);
+    color: var(--landing-ink);
+    letter-spacing: -0.01em;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  /* 히어로 제목 — 56px/800/-0.035em, 모바일 36px. page-title 뒤에 정의해 이긴다. */
+  .landing-hero-title {
+    font-size: clamp(2.25rem, 1.35rem + 3.6vw, 3.5rem);
+    line-height: 1.24;
+    letter-spacing: -0.035em;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
+  .landing-root h2.section-title {
+    font-size: clamp(1.5rem, 1.32rem + 0.9vw, 2rem);
+    line-height: 1.3;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
+  /* 제목 안 라임 하이라이트 — 줄이 바뀌어도 상자가 이어지게 clone으로 그린다. */
+  .landing-highlight {
+    border-radius: 10px;
+    padding: 0 0.18em;
+    background-color: var(--landing-lime);
+    color: var(--landing-lime-ink);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  /* 섹션 제목 위에 놓는 짧은 맥락 라벨 */
+  .landing-eyebrow {
+    font-size: 0.875rem;
+    line-height: 1.5;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: var(--landing-muted);
+  }
+
+  /* pill 버튼 — 최소 48px 터치 영역, 눌림 1px 피드백. 호버 전환은 §12의 150ms다. */
+  .landing-btn {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 px-6 text-[15px] font-semibold;
+    border-radius: 999px;
+    transition:
+      background-color 150ms,
+      color 150ms,
+      border-color 150ms,
+      transform 100ms;
+  }
+  .landing-btn:active {
+    transform: translateY(1px);
+  }
+  .landing-btn-primary {
+    background-color: var(--landing-ink);
+    color: var(--landing-on-ink);
+  }
+  .landing-btn-primary:hover {
+    background-color: var(--landing-ink-strong);
+  }
+  .landing-btn-outline {
+    border: 1px solid var(--landing-ink);
+    /* 크림 캔버스 위에서 경계 대비를 재는 기준 배경을 명시한다. */
+    background-color: var(--landing-surface);
+    color: var(--landing-ink);
+  }
+  .landing-btn-outline:hover {
+    background-color: var(--landing-ink);
+    color: var(--landing-on-ink);
+  }
+
+  /* 둥근 카드 — 표면 + 얇은 경계, 그림자로 띄우지 않는다. */
+  .landing-card {
+    border: 1px solid var(--landing-line);
+    border-radius: 20px;
+    background-color: var(--landing-surface);
+  }
+  .landing-plan-card {
+    border: 1px solid var(--landing-line);
+    border-radius: 16px;
+    background-color: var(--landing-surface);
+  }
+  /* 바꾼 뒤 문장이 놓이는 라임 면과 그 위의 아이콘 동그라미. */
+  .landing-example-result {
+    background-color: var(--landing-lime-soft);
+  }
+  .landing-example-icon {
+    background-color: var(--landing-lime);
+    color: var(--landing-lime-ink);
+  }
+  .landing-text-lime-ink {
+    color: var(--landing-lime-ink);
+  }
+  /* 다크에서는 라임 면·크림이 어두워지므로 라임 글자로 뒤집는다. */
+  html[data-theme='dark'] .landing-text-lime-ink {
+    color: var(--landing-lime);
+  }
+  .landing-text-ink-2 {
+    color: var(--landing-ink-2);
+  }
+  .landing-divide {
+    border-color: var(--landing-line);
+  }
+
+  /*
+   * 작업 흐름 섹션의 잉크 밴드 — 두 테마에서 같은 어두운 면을 쓰는 디자인 요소다
+   * (필라인의 How it works 대역). 다크 모드에서 캔버스와 겹치지 않게 얇은 경계를 둔다.
+   */
+  .landing-band {
+    border: 1px solid rgba(247, 245, 239, 0.14);
+    border-radius: 24px;
+    background-color: #131109;
+    color: #f7f5ef;
+  }
+  .landing-band-heading {
+    color: #f7f5ef;
+  }
+  .landing-band-muted {
+    color: rgba(247, 245, 239, 0.8);
+    font-size: 0.9375rem;
+    line-height: 1.65;
+  }
+
   .skip-link {
-    /* 버튼이므로 §8.3 의 10px 을 따른다 (이 파일의 다른 버튼과 같은 값). */
-    @apply fixed -left-[9999px] top-2 z-50 inline-flex min-h-11 items-center rounded-[10px] bg-primary px-4 py-2 font-bold text-primary-foreground;
+    /* 버튼이므로 §8.3 의 pill 규칙을 따른다 (이 파일의 다른 버튼과 같은 형태). */
+    @apply fixed -left-[9999px] top-2 z-50 inline-flex min-h-11 items-center rounded-full bg-primary px-4 py-2 font-bold text-primary-foreground;
   }
   .skip-link:focus {
     @apply left-2;
@@ -322,7 +492,7 @@ html[data-theme='dark'] {
     @apply my-4 flex flex-wrap gap-2;
   }
   .review-actions button {
-    @apply inline-flex h-11 items-center justify-center rounded-[10px] bg-primary px-4 font-semibold text-primary-foreground hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex h-11 items-center justify-center rounded-full bg-primary px-4 font-semibold text-primary-foreground transition-[background-color,color,border-color,translate] duration-150 hover:bg-primary-hover enabled:active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50;
   }
   .review-actions button:not(:first-child) {
     @apply border border-input bg-card text-foreground hover:bg-secondary;
@@ -334,20 +504,23 @@ html[data-theme='dark'] {
   }
   .history-table caption,
   .usage-table caption {
-    @apply py-4 text-left text-sm text-muted-foreground;
+    @apply pt-4 pb-3 text-left text-sm text-muted-foreground;
   }
   .history-table th,
   .history-table td,
   .usage-table th,
   .usage-table td {
-    @apply border-t border-border px-3 py-3 text-left align-middle;
+    @apply border-t border-border px-3 py-3 text-left align-middle md:px-4;
   }
   .history-table thead th,
   .usage-table thead th {
-    @apply bg-background text-sm font-semibold text-muted-foreground;
+    @apply bg-muted text-sm font-semibold text-foreground;
+  }
+  .history-table tbody tr:focus-within {
+    @apply bg-accent;
   }
   .history-table button {
-    @apply inline-flex h-9 items-center rounded-[10px] border border-input bg-card px-3 text-sm font-semibold text-foreground hover:bg-secondary disabled:opacity-50;
+    @apply inline-flex h-9 items-center rounded-full border border-input bg-card px-3 text-sm font-semibold text-foreground transition-[background-color,color,border-color,translate] duration-150 hover:bg-secondary enabled:active:translate-y-px disabled:opacity-50;
   }
 
   /*
@@ -397,16 +570,16 @@ html[data-theme='dark'] {
 
   /* 가이드와 예시의 부가 설명은 키보드로 여는 native details를 공유한다. */
   .help-disclosure {
-    @apply bg-card text-foreground transition-colors;
+    @apply rounded-xl border border-border bg-card text-foreground transition-colors;
   }
   .help-disclosure[open] {
-    @apply bg-selection;
+    @apply bg-accent;
   }
   .help-disclosure > summary {
     @apply min-h-12 cursor-pointer px-4 py-3 font-semibold text-foreground transition-colors hover:text-primary;
   }
   .help-disclosure[open] > summary {
-    @apply text-selection-foreground;
+    @apply text-accent-foreground;
   }
   .help-disclosure > summary h2 {
     @apply inline text-base font-semibold;
@@ -416,8 +589,8 @@ html[data-theme='dark'] {
   }
   .guide-page .legal-document h1 {
     @apply font-extrabold tracking-tight text-foreground;
-    font-size: clamp(1.5rem, 1.25rem + 1vw, 1.75rem);
-    line-height: 1.3;
+    font-size: clamp(1.75rem, 1.57rem + 0.9vw, 2.125rem);
+    line-height: 1.25;
     text-wrap: balance;
     overflow-wrap: anywhere;
   }

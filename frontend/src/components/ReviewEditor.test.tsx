@@ -314,15 +314,15 @@ describe('검수 에디터', () => {
     expect(panel).toHaveAttribute('readonly')
   })
 
-  it('결과 패널만 파란 선택 표면이고 첫 도구는 항상 주행동이다', async () => {
+  it('결과 패널에는 옅은 강조 배경을 쓰고 저장은 주행동으로 표시한다', async () => {
     stubViewport(false)
     const user = userEvent.setup()
     render(<ReviewEditor conversion={conversion()} source={sourceReady('원문입니다.')} />)
 
     await user.click(screen.getByRole('tab', { name: '쉬운 글' }))
     const result = screen.getByRole('tabpanel', { name: '쉬운 글' })
-    expect(result).toHaveClass('border-2', 'border-primary/40', 'bg-selection')
-    expect(result).not.toHaveClass('bg-brand-surface')
+    expect(result).toHaveClass('border-2', 'border-primary/40', 'bg-accent')
+    expect(result).not.toHaveClass('bg-selection')
     expect(screen.getByRole('button', { name: '검수 내용 저장' })).toHaveClass(
       'bg-primary',
       'text-primary-foreground',

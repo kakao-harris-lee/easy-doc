@@ -38,8 +38,26 @@ describe('랜딩 화면', () => {
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('page-title')
     expect(screen.getByText(SERVICE_DEFINITION)).toHaveClass('body-copy')
-    expect(screen.getByRole('heading', { name: '뜻은 그대로, 문장은 쉽게' })).toHaveClass(
+    expect(screen.getByRole('heading', { name: '문서 예시 살펴보기', level: 2 })).toHaveClass(
       'section-title',
+    )
+  })
+
+  it('필라인 참조의 랜딩 전용 스코프와 pill 행동을 적용한다', () => {
+    const { container } = renderLanding()
+
+    expect(container.querySelector('.landing-root')).not.toBeNull()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass(
+      'page-title',
+      'landing-hero-title',
+    )
+    expect(screen.getByRole('link', { name: '무료로 체험하기' })).toHaveClass(
+      'landing-btn',
+      'landing-btn-primary',
+    )
+    expect(screen.getByRole('link', { name: '이용 가이드 보기' })).toHaveClass(
+      'landing-btn',
+      'landing-btn-outline',
     )
   })
 
@@ -88,7 +106,7 @@ describe('랜딩 화면', () => {
     ).toBeInTheDocument()
   })
 
-  it('핵심 예시만 파란 강조를 쓰고 설명 카드와 일러스트 번짐은 낮춘다', () => {
+  it('핵심 예시만 라임 강조를 쓰고 설명 카드와 일러스트 번짐은 낮춘다', () => {
     const { container } = renderLanding()
 
     const example = screen.getByRole('region', { name: '뜻은 그대로, 문장은 쉽게' })
@@ -98,23 +116,54 @@ describe('랜딩 화면', () => {
     })
     const simplified = screen.getByText(/행사에 참여하려면 신청 기간 안에/).closest('figure')
 
-    expect(example).toHaveClass('border-primary/40')
+    expect(example).toHaveClass('landing-card')
     expect(example).not.toHaveClass('shadow-card')
     expect(fit).not.toHaveClass('shadow-card')
     expect(workflow).not.toHaveClass('shadow-card')
-    expect(simplified).toHaveClass('bg-selection')
-    expect(simplified).not.toHaveClass('bg-brand-surface/70')
+    expect(simplified).toHaveClass('landing-example-result')
+    expect(simplified).not.toHaveClass('bg-selection')
     expect(container.querySelectorAll('.landing-glow')).toHaveLength(2)
     expect(container.querySelector('.landing-glow')).toHaveClass('landing-glow', 'blur-xl')
     expect(container.querySelector('.landing-glow')).not.toHaveClass('opacity-40')
     expect(container.querySelector('.landing-glow')).not.toHaveClass('blur-2xl')
   })
 
-  it('가입과 이용 가이드로 바로 보낸다', () => {
-    renderLanding()
+  it('첫 화면은 체험과 예시로, 마지막 구역은 가입과 이용 가이드로 보낸다', () => {
+    const { container } = renderLanding()
+    const article = screen.getByRole('article')
+    const hero = container.querySelector('header')!
+    const examples = screen.getByRole('region', { name: '문서 예시 살펴보기' })
+    const finalActions = screen.getByRole('region', { name: '내 문서를 쉬운 글로 바꿔 보세요' })
 
-    expect(screen.getByRole('link', { name: '무료로 체험하기' })).toHaveAttribute('href', '/signup')
-    expect(screen.getByRole('link', { name: '이용 가이드 보기' })).toHaveAttribute('href', '/guide')
+    expect(article.firstElementChild).toBe(hero)
+    expect(hero.nextElementSibling).toBe(examples)
+    expect(within(hero).getByRole('link', { name: '무료로 체험하기' })).toHaveAttribute(
+      'href',
+      '/signup',
+    )
+    expect(within(hero).getByRole('link', { name: '문서 예시 보기' })).toHaveAttribute(
+      'href',
+      '/examples',
+    )
+    expect(within(examples).getByRole('link', { name: '예시 모두 보기' })).toHaveAttribute(
+      'href',
+      '/examples',
+    )
+    expect(
+      within(examples).getByRole('heading', { name: '뜻은 그대로, 문장은 쉽게', level: 3 }),
+    ).toBeVisible()
+    expect(examples.nextElementSibling).toBe(
+      screen.getByRole('region', { name: '쉬운 글 만들기부터 문서로 저장하기까지' }),
+    )
+    expect(article.lastElementChild).toBe(finalActions)
+    expect(within(finalActions).getByRole('link', { name: '무료로 시작하기' })).toHaveAttribute(
+      'href',
+      '/signup',
+    )
+    expect(within(finalActions).getByRole('link', { name: '이용 가이드 보기' })).toHaveAttribute(
+      'href',
+      '/guide',
+    )
   })
 
   it('공개 요금 안내가 세 플랜의 실제 가격표와 이용 조건을 보여 준다', () => {
@@ -143,12 +192,14 @@ describe('랜딩 화면', () => {
     expect(section).toHaveTextContent('결제 승인일부터 한 달')
     expect(section).toHaveTextContent('매월 자동 결제')
     expect(section).toHaveTextContent('플랜·사용량 화면에서 구독 갱신 중단')
-    expect(screen.getByRole('link', { name: COMPANY_INFO.supportEmail })).toHaveAttribute(
-      'href',
-      `mailto:${COMPANY_INFO.supportEmail}`,
-    )
-    expect(screen.getByRole('link', { name: '이용약관' })).toHaveAttribute('href', '/terms')
-    expect(screen.getByRole('link', { name: '구독 안내 보기' })).toHaveAttribute('href', '/usage')
+    expect(section).not.toHaveTextContent('환불 문의')
+    expect(screen.queryByRole('link', { name: COMPANY_INFO.supportEmail })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '이용약관' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '구독 안내 보기' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('결제 가능 여부와 이용 시작은 플랜·사용량 화면에서 확인하세요.'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('로그인 후 확인할 수 있습니다.')).not.toBeInTheDocument()
   })
 
   it('경쟁 제품 이름이나 과장된 약속을 적지 않는다', () => {

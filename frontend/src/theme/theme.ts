@@ -14,8 +14,8 @@ export interface ThemeContextValue {
 }
 
 export const THEME_COLORS: Record<ResolvedTheme, string> = {
-  light: '#F7F9FC',
-  dark: '#111827',
+  light: '#F5F3EF',
+  dark: '#1C1A14',
 }
 
 function getLocalStorage(): StorageLike | null {

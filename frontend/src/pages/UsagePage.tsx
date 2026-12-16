@@ -14,14 +14,14 @@ import { Button } from '../components/ui/Button'
 import { HISTORY_PATH, USAGE_PATH, type UsageNoticeState } from '../routes/paths'
 import { useWorkspace } from '../workspace/context'
 
-const CARD_CLASS = 'rounded-xl border border-border bg-card p-5'
+const CARD_CLASS = 'rounded-2xl border border-border bg-card p-5 sm:p-6'
 const count = (value: number) => value.toLocaleString('ko-KR')
 const usageDate = (value: string) =>
   new Date(value).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' })
 
 function RemainingUsage({ credits }: { credits: WorkspaceCreditsResponse }) {
   return (
-    <div className="mt-5 border-t border-border pt-4">
+    <div className="mt-6 rounded-xl bg-muted p-4 sm:p-5">
       <dl>
         <dt className="text-sm text-muted-foreground">남은 이용량</dt>
         <dd className="mt-1 min-w-0 break-words text-2xl font-bold tabular-nums text-foreground">
@@ -99,7 +99,7 @@ function WorkspaceUsage({ workspaceId }: { workspaceId: string }) {
 
   return (
     <section aria-labelledby="cycle-usage-heading" className={`order-2 ${CARD_CLASS}`}>
-      <h2 id="cycle-usage-heading" className="text-sm font-semibold text-muted-foreground">
+      <h2 id="cycle-usage-heading" className="text-lg font-semibold">
         현재 이용 기간 사용량
       </h2>
       {usageError !== null ? (
@@ -189,7 +189,7 @@ export function UsagePage() {
           {notice}
         </p>
       )}
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-6 md:grid-cols-2">
         {currentId !== null && (
           <SubscriptionCard
             key={`subscription:${currentId}:${subscriptionReload}`}
@@ -206,14 +206,14 @@ export function UsagePage() {
           <WorkspaceUsage key={`usage:${currentId}:${reload}`} workspaceId={currentId} />
         )}
       </div>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-border pt-4 text-sm text-muted-foreground sm:mt-8 sm:pt-5">
         <p className="supporting-copy min-w-0 flex-1 basis-64">
           공백 포함 원문 100자마다 0.1크레딧으로 계산하며, 1자라도 남으면 올림합니다.
         </p>
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
           <Link
             to={HISTORY_PATH}
-            className="inline-flex min-h-11 items-center text-primary hover:underline"
+            className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4"
           >
             변환 기록 보기
           </Link>

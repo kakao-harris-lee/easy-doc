@@ -46,7 +46,7 @@ export function PhoneVerificationBanner({ onNavigate }: PhoneVerificationBannerP
         <Link
           to={target}
           onClick={onNavigate}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground no-underline hover:bg-primary-hover"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-primary px-3 text-sm font-semibold text-primary-foreground no-underline transition-colors duration-150 hover:bg-primary-hover active:translate-y-px"
         >
           {action}
         </Link>

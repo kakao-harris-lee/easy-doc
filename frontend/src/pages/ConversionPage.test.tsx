@@ -531,6 +531,6 @@ describe('진입 초점과 진행 골격', () => {
     const skeleton = skeletons[0] as HTMLElement
     // 검수 화면의 결과 패널과 같은 골격이다 — 완료 순간 열 구성이 갈라지지 않는다.
     expect(skeleton.parentElement).toHaveClass('lg:grid-cols-2')
-    expect(skeleton).toHaveClass('border-primary/40')
+    expect(skeleton).toHaveClass('border-primary/40', 'bg-accent')
   })
 })

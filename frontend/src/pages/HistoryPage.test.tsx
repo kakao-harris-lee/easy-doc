@@ -173,6 +173,23 @@ describe('변환 기록', () => {
     )
   })
 
+  it('열 수 있는 제목만 항상 밑줄을 표시한다', async () => {
+    vi.mocked(listDocuments).mockResolvedValue({
+      items: [
+        documentItem({ id: 'd1', title: '링크가 있는 문서' }),
+        documentItem({ id: 'd2', title: '변환이 없는 문서', status: null, conversion_id: null }),
+      ],
+      limit: 20,
+      offset: 0,
+      has_more: false,
+    })
+    renderPage()
+
+    expect(await screen.findByRole('link', { name: '링크가 있는 문서' })).toHaveClass('underline')
+    expect(screen.getByText('변환이 없는 문서')).not.toHaveClass('underline')
+    expect(screen.queryByRole('link', { name: '변환이 없는 문서' })).not.toBeInTheDocument()
+  })
+
   it('긴 문서 제목이 목록 컨트롤을 밀어 내지 않게 줄바꿈한다', async () => {
     const longTitle = '긴 문서 제목 '.repeat(12).trim()
     vi.mocked(listDocuments).mockResolvedValue({

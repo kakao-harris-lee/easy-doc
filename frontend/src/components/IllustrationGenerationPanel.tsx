@@ -541,7 +541,7 @@ export function IllustrationGenerationPanel({
   return (
     <section
       aria-labelledby={`${id}-heading`}
-      className="space-y-3 rounded-lg border border-border p-4"
+      className="space-y-5 rounded-xl border border-border bg-background p-4 sm:p-6"
     >
       <h3 id={`${id}-heading`} ref={headingRef} tabIndex={-1} className="font-semibold">
         그림 생성과 적용
@@ -561,7 +561,7 @@ export function IllustrationGenerationPanel({
       )}
       {showUsage && (
         <a
-          className="inline-flex min-h-11 items-center font-semibold text-primary"
+          className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4"
           href={USAGE_PATH}
         >
           기존 이용량 확인·충전으로 이동
@@ -694,7 +694,7 @@ export function IllustrationGenerationPanel({
         const guidanceId = `${id}-asset-review-guidance-${asset.asset_id}`
         const editHintId = `${id}-asset-review-edit-hint-${asset.asset_id}`
         return (
-          <article key={asset.asset_id} className="space-y-3 border-t border-border pt-3">
+          <article key={asset.asset_id} className="space-y-4 border-t border-border pt-5">
             <h4 className="font-semibold">
               그림 {index + 1} 미리보기{asset.applied ? ' · 적용됨' : ''}
             </h4>

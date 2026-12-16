@@ -2,8 +2,8 @@
   "name": "EASY-DOC AI",
   "short_name": "EASY-DOC",
   "lang": "ko",
-  "theme_color": "#1764b5",
-  "background_color": "#f7f9fc",
+  "theme_color": "#F5F3EF",
+  "background_color": "#F5F3EF",
   "icons": [
     {
       "src": "/icons/icon-192.png",

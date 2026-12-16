@@ -485,7 +485,7 @@ export function IllustrationSuggestionsPanel({
     <section
       aria-labelledby={headingId}
       aria-busy={isLoading || undefined}
-      className="mt-6 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6"
+      className="mt-6 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
@@ -527,7 +527,7 @@ export function IllustrationSuggestionsPanel({
       )}
       {!isLoading && (insufficientCredits || error?.startsWith('이용량이 부족합니다')) && (
         <a
-          className="inline-flex min-h-11 items-center font-semibold text-primary"
+          className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4"
           href={USAGE_PATH}
         >
           이용량 화면으로 이동

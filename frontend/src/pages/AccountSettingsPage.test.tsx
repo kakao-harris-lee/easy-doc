@@ -77,7 +77,7 @@ describe('계정 설정 화면', () => {
   it('내용을 가운데 정렬한 동일 너비 영역에 배치한다', () => {
     const { container } = renderPage()
 
-    expect(container.firstElementChild).toHaveClass('mx-auto', 'w-full', 'max-w-5xl')
+    expect(container.firstElementChild).toHaveClass('mx-auto', 'w-full', 'max-w-4xl')
   })
 
   it('휴대폰 인증 절이 렌더된다', () => {

@@ -127,19 +127,19 @@ export function ReviewFeedback({ conversionId, onSubmitted }: ReviewFeedbackProp
 
   return (
     <section
-      className="rounded-[12px] border border-border bg-card p-5"
+      className="rounded-xl border border-border bg-background p-4 sm:p-5"
       aria-labelledby="feedback-heading"
     >
-      <h2 className="font-bold" id="feedback-heading">
+      <h2 className="text-lg font-bold" id="feedback-heading">
         이번 결과에 대한 의견
       </h2>
-      <p className="field-hint">
+      <p className="field-hint mt-2">
         결과 개선에 참고할 의견입니다. 문서 한 건마다 한 번만 보내 주세요.
       </p>
 
       {/* 자유 의견에 문서 본문이 섞여 들어오지 않게 하는 고지. 조건 없이 늘 보인다 —
           이 칸은 결과가 어땠는지를 적는 자리이지 문서 내용을 옮겨 적는 자리가 아니다. */}
-      <p className="field-hint" id={noticeId}>
+      <p className="field-hint mt-4 rounded-lg border border-border bg-card p-3" id={noticeId}>
         <strong>문서 내용은 적지 마세요.</strong> 문서 본문은 옮겨 적지 말고, 결과가 어땠는지만 적어
         주세요.
       </p>
@@ -148,7 +148,7 @@ export function ReviewFeedback({ conversionId, onSubmitted }: ReviewFeedbackProp
           우리 안내(field-error·alert)가 뜨지 않고, 대신 번역도 스타일도 우리 것이 아닌
           말풍선이 뜬다. 검증은 아래 handleSubmit 한 곳에서만 한다. */}
       <form
-        className="mt-4 flex flex-col gap-5"
+        className="mt-6 flex flex-col gap-6"
         noValidate
         onSubmit={(event) => void handleSubmit(event)}
       >
@@ -165,7 +165,7 @@ export function ReviewFeedback({ conversionId, onSubmitted }: ReviewFeedbackProp
           aria-invalid={intentInvalid}
           aria-describedby={intentInvalid ? `${intentId}-error` : undefined}
         >
-          <legend className="mb-1.5 text-[15px] font-semibold">
+          <legend className="mb-2 text-[15px] font-semibold">
             이 결과를 실제로 배포할 수 있나요?
           </legend>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
@@ -211,7 +211,7 @@ export function ReviewFeedback({ conversionId, onSubmitted }: ReviewFeedbackProp
           aria-invalid={scoreInvalid}
           aria-describedby={scoreInvalid ? `${scoreId}-hint ${scoreId}-error` : `${scoreId}-hint`}
         >
-          <legend className="mb-1.5 text-[15px] font-semibold">품질 만족도</legend>
+          <legend className="mb-2 text-[15px] font-semibold">품질 만족도</legend>
           <div className="flex flex-wrap gap-2">
             {QUALITY_SCORES.map((value) => (
               <label
@@ -297,7 +297,7 @@ export function ReviewFeedback({ conversionId, onSubmitted }: ReviewFeedbackProp
                 "돌아가기"만 덩그러니 들리지 않는다. */}
             {result.kind === 'success' && (
               <Link
-                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border px-4 text-[15px] font-semibold text-primary no-underline transition-colors hover:bg-muted"
+                className="inline-flex min-h-11 items-center gap-2 rounded-full border border-input bg-card px-4 text-[15px] font-semibold text-foreground no-underline transition-colors duration-150 hover:bg-secondary active:bg-muted active:translate-y-px"
                 to={HISTORY_PATH}
               >
                 <ListChecks className="size-[18px]" aria-hidden="true" />

@@ -56,7 +56,7 @@ export { CONTAINER } from './layoutStyles'
  */
 function navLinkClass({ isActive }: { isActive: boolean }): string {
   return cn(
-    'flex min-h-11 items-center gap-2 rounded-[10px] px-3 text-[15px] transition-colors',
+    'flex min-h-11 items-center gap-2 rounded-full px-3 text-[15px] transition-colors duration-150',
     isActive
       ? 'bg-selection font-bold text-selection-foreground'
       : 'font-medium text-muted-foreground hover:bg-secondary hover:text-foreground active:bg-muted',
@@ -161,7 +161,7 @@ function AccountMenu({
       {open && (
         <div
           id={panelId}
-          className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-[12px] border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+          className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-lg"
         >
           <p className="text-xs font-semibold text-muted-foreground">로그인 계정</p>
           {/* 긴 주소는 잘라 보이되 title로 전체를 남긴다. */}
@@ -182,7 +182,7 @@ function AccountMenu({
           {/* 저장하지 않은 수정이 있으면 확인한 뒤 메뉴를 닫는다. */}
           <Link
             to={ACCOUNT_SETTINGS_PATH}
-            className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-md px-3 font-medium text-foreground hover:bg-secondary"
+            className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-full px-3 font-medium text-foreground hover:bg-secondary"
             onClick={(event) => {
               if (!confirmDiscardUnsaved()) {
                 event.preventDefault()
@@ -199,7 +199,7 @@ function AccountMenu({
           {isAdmin && (
             <Link
               to={ADMIN_PATH}
-              className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-md px-3 font-semibold text-foreground hover:bg-secondary"
+              className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-full px-3 font-semibold text-foreground hover:bg-secondary"
               onClick={(event) => {
                 if (!confirmDiscardUnsaved()) {
                   event.preventDefault()
@@ -314,11 +314,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
       </a>
       <header
         ref={headerRef}
-        className="sticky top-0 z-40 border-b border-border bg-card/95 backdrop-blur"
+        className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur"
       >
         <div className={cn(CONTAINER, 'flex min-h-14 items-center gap-2 lg:min-h-16 lg:gap-3')}>
           <NavLink
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full"
             to={HOME_PATH}
             end
             onClick={guard}
@@ -393,7 +393,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   aria-expanded={mobileOpen}
                   aria-controls={mobileOpen ? mobileNavId : undefined}
                   onClick={() => setMobileOpen((open) => !open)}
-                  className="flex size-11 shrink-0 items-center justify-center rounded-[10px] border border-border text-foreground hover:bg-secondary lg:hidden"
+                  className="flex size-11 shrink-0 items-center justify-center rounded-full border border-border text-foreground hover:bg-secondary lg:hidden"
                 >
                   {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
                 </button>
@@ -409,7 +409,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           id={mobileNavId}
           aria-label="주요 메뉴 (모바일)"
           style={headerHeight === null ? undefined : { top: headerHeight }}
-          className="fixed inset-x-0 bottom-0 z-40 overflow-y-auto overscroll-contain bg-card lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-40 overflow-y-auto overscroll-contain bg-background lg:hidden"
         >
           <div className={cn(CONTAINER, 'flex min-h-full flex-col gap-1 py-4')}>
             <WorkspaceMenu variant="row" />
@@ -465,7 +465,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       <div className="flex flex-1 flex-col" {...(sheetOpen ? { inert: '' } : {})}>
         {status === 'authenticated' && <AnnouncementBanner />}
         {status === 'authenticated' && <PhoneVerificationBanner onNavigate={guard} />}
-        <main id="main" className={cn(CONTAINER, 'flex-1 py-6')}>
+        <main id="main" className={cn(CONTAINER, 'flex-1 pt-6 pb-8 md:pt-8 md:pb-12')}>
           {children}
         </main>
         {/*

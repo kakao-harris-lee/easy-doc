@@ -56,8 +56,8 @@ describe('공개 문서 예시', () => {
       // 검색 결과 설명문과 같은 문장을 머리말에 보여 준다.
       expect(screen.getByText(exampleDescription(example))).toBeVisible()
       expect(screen.getByText(EXAMPLE_NOTICE)).toBeVisible()
-      expect(document.getElementById('example-simplified')).toHaveClass('bg-selection')
-      expect(document.getElementById('example-original')).not.toHaveClass('bg-selection')
+      expect(document.getElementById('example-simplified')).toHaveClass('bg-accent')
+      expect(document.getElementById('example-original')).toHaveClass('bg-card')
       expect(screen.getByRole('button', { name: '쉬운 글', pressed: true })).toHaveClass(
         'bg-selection',
         'text-selection-foreground',

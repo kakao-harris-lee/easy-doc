@@ -526,19 +526,28 @@ async function expectThemeSettled(
   page: Page,
   theme: Exclude<Theme, 'system'>,
   primaryAction: Locator,
+  /**
+   * 대표 행동의 기대 배경·글자색. 기본값은 전역 `--primary` 계열이다 — 랜딩처럼
+   * 스코프 토큰(§6.8 `.landing-btn-primary`)을 쓰는 화면만 실제 토큰값을 넘긴다.
+   */
+  actionColors?: { background: string; foreground: string },
 ): Promise<void> {
   const colors =
     theme === 'dark'
       ? {
-          background: 'rgb(17, 24, 39)',
-          primary: 'rgb(117, 191, 255)',
-          primaryForeground: 'rgb(17, 24, 39)',
+          background: 'rgb(28, 26, 20)',
+          primary: 'rgb(245, 243, 236)',
+          primaryForeground: 'rgb(22, 20, 15)',
         }
       : {
-          background: 'rgb(247, 249, 252)',
-          primary: 'rgb(23, 100, 181)',
+          background: 'rgb(245, 243, 239)',
+          primary: 'rgb(17, 17, 17)',
           primaryForeground: 'rgb(255, 255, 255)',
         }
+  const expectedAction = actionColors ?? {
+    background: colors.primary,
+    foreground: colors.primaryForeground,
+  }
   await expect.poll(() => currentTheme(page)).toBe(theme)
   await expect(
     page.locator(`button[role="switch"][aria-label="${THEME_SWITCH_NAME}"]`).first(),
@@ -553,7 +562,7 @@ async function expectThemeSettled(
         return { background: style.backgroundColor, color: style.color }
       }),
     )
-    .toEqual({ background: colors.primary, color: colors.primaryForeground })
+    .toEqual({ background: expectedAction.background, color: expectedAction.foreground })
 }
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
@@ -568,6 +577,12 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 }
 
 function channels(color: string): [number, number, number] {
+  // Tailwind의 `bg-card/95` 같은 반투명 면은 color-mix(in oklab, …)로 계산되어
+  // Chrome이 computed 값을 `oklab(L a b / α)`로 직렬화한다. 숫자만 뽑으면 L·a·b를
+  // RGB로 오독하므로 여기서 sRGB로 변환한다(알파는 무시 — 걷기가 첫 불투명 조상을 고른다).
+  if (color.startsWith('oklab(')) {
+    return oklabToSrgbChannels(color)
+  }
   const values = color
     .match(/[\d.]+/g)
     ?.map(Number)
@@ -576,6 +591,27 @@ function channels(color: string): [number, number, number] {
     throw new Error(`RGB 색을 해석할 수 없습니다: ${color}`)
   }
   return values as [number, number, number]
+}
+
+function oklabToSrgbChannels(color: string): [number, number, number] {
+  const values = color.match(/-?[\d.eE+-]+/g)?.map(Number)
+  if (values === undefined || values.length < 3) {
+    throw new Error(`oklab 색을 해석할 수 없습니다: ${color}`)
+  }
+  const [lightness, a, b] = values as [number, number, number]
+  const lCube = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const mCube = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const sCube = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3
+  const linear = [
+    4.0767416621 * lCube - 3.3077115913 * mCube + 0.2309699292 * sCube,
+    -1.2684380046 * lCube + 2.6097574011 * mCube - 0.3413193965 * sCube,
+    -0.0041960863 * lCube - 0.7034186147 * mCube + 1.707614701 * sCube,
+  ]
+  return linear.map((channel) => {
+    const clamped = Math.min(1, Math.max(0, channel))
+    const encoded = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * clamped ** (1 / 2.4) - 0.055
+    return Math.round(encoded * 255)
+  }) as [number, number, number]
 }
 
 function luminance(color: string): number {
@@ -903,16 +939,19 @@ test.describe('테마 디자인 브라우저 검증', () => {
     const source = page.getByLabel('바꿀 글')
     const text = '테마를 바꿔도 작성 중인 문장은 그대로 남아야 합니다.'
     await source.fill(text)
-    const level = page.getByRole('combobox', { name: '변환 레벨' })
-    await expect(
-      page.getByRole('region', { name: '변환 입력' }).getByRole('combobox', { name: '변환 레벨' }),
-    ).toBeVisible()
-    await level.selectOption('middle_school')
+    const levels = page
+      .getByRole('region', { name: '변환 입력' })
+      .getByRole('group', { name: '변환 레벨' })
+    const level = levels.getByRole('radio', { name: /레벨 1 중등/ })
+    await expect(level).not.toBeChecked()
+    await level.check()
+    await expect(level).toBeChecked()
     await expect(level).toHaveAccessibleDescription('익숙한 표현으로 핵심 내용을 쉽게 풀어 써요.')
     await expectNoHorizontalOverflow(page)
     await selectTheme(page, 'dark')
     await expect(source).toHaveValue(text)
-    await expect(level).toHaveValue('middle_school')
+    await expect(level).toBeChecked()
+    await expect(level).toHaveAccessibleDescription('익숙한 표현으로 핵심 내용을 쉽게 풀어 써요.')
     await expectNoHorizontalOverflow(page)
     expect(documentPosts).toEqual([])
   })
@@ -1033,9 +1072,24 @@ test.describe('테마 디자인 브라우저 검증', () => {
       await page.setViewportSize({ width: 1440, height: 1000 })
       await page.goto('/')
       await selectTheme(page, theme)
-      await expectThemeSettled(page, theme, page.getByRole('link', { name: /무료로 체험하기/ }))
+      // 랜딩 대표 행동은 전역 --primary가 아니라 스코프 토큰(--landing-ink 채움,
+      // --landing-on-ink 글자)을 쓴다 — DESIGN.md §6.8의 .landing-btn-primary.
+      await expectThemeSettled(
+        page,
+        theme,
+        page.getByRole('link', { name: '무료로 체험하기', exact: true }),
+        theme === 'dark'
+          ? { background: 'rgb(245, 243, 236)', foreground: 'rgb(22, 20, 15)' }
+          : { background: 'rgb(17, 17, 17)', foreground: 'rgb(255, 255, 255)' },
+      )
       await page.screenshot({
         path: testInfo.outputPath(`landing-${theme}-desktop.png`),
+        fullPage: true,
+      })
+      await page.setViewportSize({ width: 375, height: 900 })
+      await expectNoHorizontalOverflow(page)
+      await page.screenshot({
+        path: testInfo.outputPath(`landing-${theme}-375.png`),
         fullPage: true,
       })
     }
@@ -1085,15 +1139,27 @@ test.describe('테마 디자인 브라우저 검증', () => {
             const warning = page.getByRole('note')
             await expectTextContrast(warning)
             await expectTextContrast(warning.locator('svg'), 3)
-            await expectTextContrast(page.getByText(/가정통신문부터/))
+            const examples = page.getByRole('region', { name: '문서 예시 살펴보기' })
+            await expectTextContrast(examples.getByText(/가정통신문부터/))
             await expectTextContrast(page.getByText('쉬운 글 변환 AI', { exact: true }))
             await expectTextContrast(page.getByText(/카드 등록 없이 체험 5크레딧/))
-            await expectBorderContrast(page.getByRole('link', { name: '이용 가이드 보기' }))
+            const heroExample = page.getByRole('link', { name: '문서 예시 보기', exact: true })
+            await expect(heroExample).toHaveAttribute('href', '/examples')
+            await expectTextContrast(heroExample)
+            await expectBorderContrast(heroExample)
+
+            const start = page.getByRole('link', { name: '무료로 시작하기', exact: true })
+            const guide = page.getByRole('link', { name: '이용 가이드 보기', exact: true })
+            await expect(start).toHaveAttribute('href', '/signup')
+            await expect(guide).toHaveAttribute('href', '/guide')
+            await expectTextContrast(start)
+            await expectTextContrast(guide)
+            await expectBorderContrast(guide)
             const glowOpacity = await page
               .locator('.landing-glow')
               .first()
               .evaluate((element) => getComputedStyle(element).opacity)
-            expect(glowOpacity).toBe(theme === 'dark' ? '0.18' : '0.4')
+            expect(glowOpacity).toBe(theme === 'dark' ? '0.16' : '0.32')
           }
           if (path === '/guide') {
             await expectTextContrast(page.locator('.guide-page blockquote'))
@@ -1103,13 +1169,21 @@ test.describe('테마 디자인 브라우저 검증', () => {
             await expect(disclosure).toHaveAttribute('open', '')
             await expect(disclosure).toHaveCSS(
               'background-color',
-              theme === 'dark' ? 'rgb(24, 57, 84)' : 'rgb(231, 242, 252)',
+              theme === 'dark' ? 'rgb(43, 52, 19)' : 'rgb(242, 250, 205)',
             )
             await expectTextContrast(summary)
           }
           if (path === '/examples/school-notice') {
             await expectTextContrast(page.getByText(/AI가 만든 가상 예시입니다/))
             await expectTextContrast(page.locator('#example-simplified .body-copy'))
+            const explanation = page.locator('details').filter({ hasText: '바뀐 표현과 편집 제안' })
+            await explanation.locator('summary').click()
+            await expect(explanation).toHaveAttribute('open', '')
+            await expect(explanation).toHaveCSS(
+              'background-color',
+              theme === 'dark' ? 'rgb(43, 52, 19)' : 'rgb(242, 250, 205)',
+            )
+            await expectTextContrast(explanation.getByRole('listitem').first())
             await expectBorderContrast(
               page
                 .getByRole('region', { name: '예시로 변환 시작하기' })
@@ -1149,7 +1223,7 @@ test.describe('테마 디자인 브라우저 검증', () => {
         await expectBorderContrast(page.getByRole('button', { name: /TXT로/ }))
         await expectFocusRing(
           page.getByRole('button', { name: '검수 내용 저장' }),
-          theme === 'dark' ? 'rgb(117, 191, 255)' : 'rgb(23, 100, 181)',
+          theme === 'dark' ? 'rgb(245, 243, 236)' : 'rgb(17, 17, 17)',
         )
       }
     })
@@ -1160,10 +1234,13 @@ test.describe('테마 디자인 브라우저 검증', () => {
     await page.setViewportSize({ width: 1024, height: 900 })
     await page.goto('/')
 
-    const primary = page.getByRole('link', { name: /체험하기/ })
+    const primary = page.getByRole('link', { name: '무료로 체험하기', exact: true })
     await primary.hover()
+    // 랜딩 pill 버튼(§6.8)의 상호작용 피드백: hover는 잉크 강조(--landing-ink-strong),
+    // active는 색이 아니라 1px 눌림으로 표현한다.
+    await expect(primary).toHaveCSS('background-color', 'rgb(0, 0, 0)')
     await page.mouse.down()
-    await expect(primary).toHaveCSS('background-color', 'rgb(15, 68, 122)')
+    await expect(primary).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 1)')
     await page.mouse.up()
 
     await page.goto('/examples')
@@ -1172,9 +1249,10 @@ test.describe('테마 디자인 브라우저 검증', () => {
     await card.hover()
     const after = await card.boundingBox()
     expect(after).toEqual(before)
-    await expect(card).toHaveCSS('background-color', 'rgb(231, 242, 252)')
+    await expect(card).toHaveCSS('background-color', 'rgb(212, 242, 90)')
+    await expectTextContrast(card.locator('.supporting-copy'))
     await tabTo(page, card)
-    await expectFocusRing(card, 'rgb(23, 100, 181)')
+    await expectFocusRing(card, 'rgb(17, 17, 17)')
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL('/examples/school-notice')
     await expect(
@@ -1184,7 +1262,7 @@ test.describe('테마 디자인 브라우저 검증', () => {
     await page.goto('/guide')
     const summary = page.locator('details.help-disclosure summary').first()
     await tabTo(page, summary)
-    await expectFocusRing(summary, 'rgb(23, 100, 181)')
+    await expectFocusRing(summary, 'rgb(17, 17, 17)')
     await page.keyboard.press('Enter')
     await expect(summary.locator('..')).toHaveAttribute('open', '')
 
@@ -1194,7 +1272,7 @@ test.describe('테마 디자인 브라우저 검증', () => {
       .getByRole('navigation', { name: '주요 메뉴', exact: true })
       .getByRole('link', { name: '변환 기록' })
     await expect(current).toHaveAttribute('aria-current', 'page')
-    await expect(current).toHaveCSS('background-color', 'rgb(231, 242, 252)')
+    await expect(current).toHaveCSS('background-color', 'rgb(212, 242, 90)')
 
     const account = page.getByRole('button', { name: '계정 메뉴' })
     await account.focus()
@@ -1210,9 +1288,12 @@ test.describe('테마 디자인 브라우저 검증', () => {
     const mobileCurrent = page
       .getByRole('navigation', { name: '주요 메뉴 (모바일)' })
       .getByRole('link', { name: '변환 기록' })
-    await expect(mobileCurrent).toHaveCSS('background-color', 'rgb(231, 242, 252)')
+    await expect(mobileCurrent).toHaveCSS('background-color', 'rgb(212, 242, 90)')
     await page.keyboard.press('Escape')
     await expect(menu).toBeFocused()
+
+    const documentTitle = page.getByRole('link', { name: DOCUMENT.title, exact: true })
+    await expect(documentTitle).toHaveCSS('text-decoration-line', 'underline')
 
     await page.goto(`/conversions/${CONVERSION_ID}`)
     await expect(page.getByRole('heading', { name: '쉬운 글 확인' })).toBeVisible()
@@ -1247,7 +1328,7 @@ test.describe('테마 디자인 브라우저 검증', () => {
     await expect(save).toHaveCSS('opacity', '0.5')
     await expect(save).toHaveCSS('cursor', 'not-allowed')
     await page.mouse.move(0, 0)
-    await expect(save).toHaveCSS('background-color', 'rgb(23, 100, 181)')
+    await expect(save).toHaveCSS('background-color', 'rgb(17, 17, 17)')
     const disabledBackground = await save.evaluate(
       (element) => getComputedStyle(element).backgroundColor,
     )
@@ -1311,7 +1392,12 @@ test('관리자 처리할 일에서 상세로 이동하고 URL과 뒤로 가기�
   await page.getByRole('link', { name: '처리할 일', exact: true }).click()
   await expect(page.getByRole('heading', { name: '처리할 일', exact: true })).toBeVisible()
   await expect(page.getByText('합성 고객', { exact: true })).toBeVisible()
-  await page.getByRole('link', { name: '상세 확인', exact: true }).click()
+  const operationDetails = page.getByRole('link', { name: '상세 확인', exact: true })
+  await expect(operationDetails).toHaveAttribute(
+    'data-admin-focus',
+    'operation-작업 목록-invoice-invoice-1',
+  )
+  await operationDetails.click()
   await expect(page).toHaveURL(/tab=invoices.*invoice=invoice-1/)
   await expect(page.getByRole('link', { name: '세금계산서', exact: true })).toHaveAttribute(
     'aria-current',
@@ -1322,6 +1408,7 @@ test('관리자 처리할 일에서 상세로 이동하고 URL과 뒤로 가기�
     'aria-current',
     'page',
   )
+  await expect(operationDetails).toBeFocused()
   await page.getByRole('link', { name: '처리할 일', exact: true }).focus()
   await page.keyboard.press('End')
   await expect(page.getByRole('link', { name: '공지', exact: true })).toBeFocused()

@@ -24,7 +24,7 @@ export function ResultSkeleton() {
     <div
       role="img"
       aria-label="검수 화면 미리보기입니다. 결과를 준비하고 있습니다."
-      className="min-w-0 rounded-[12px] border-2 border-primary/40 bg-selection p-4 sm:p-5"
+      className="min-w-0 rounded-2xl border-2 border-primary/40 bg-accent p-4 sm:p-5"
     >
       {/* 검수 화면 결과 패널의 제목 행과 같은 자리(제목 + 배지). */}
       <div className="mb-2 flex items-center justify-between gap-2">

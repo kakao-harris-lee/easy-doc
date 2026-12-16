@@ -637,7 +637,7 @@ export function ActionGuidePanel({
   return (
     <section
       aria-labelledby={headingId}
-      className="space-y-5 rounded-xl border border-border bg-card p-4 sm:p-6"
+      className="space-y-6 rounded-2xl border border-border bg-card p-4 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id={headingId} className="text-lg font-semibold">
@@ -663,7 +663,7 @@ export function ActionGuidePanel({
       )}
       {!isLoading && insufficientCredits && (
         <a
-          className="inline-flex min-h-11 items-center font-semibold text-primary"
+          className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4"
           href={USAGE_PATH}
         >
           이용량 화면으로 이동
@@ -852,7 +852,7 @@ export function ActionGuidePanel({
       {candidate !== null && (
         <section
           aria-labelledby={`${headingId}-candidate`}
-          className="space-y-3 rounded-md border border-primary p-4"
+          className="space-y-4 rounded-xl border border-border bg-accent p-4"
         >
           <h3 id={`${headingId}-candidate`} className="font-semibold">
             행동 안내 보조자료 미리보기

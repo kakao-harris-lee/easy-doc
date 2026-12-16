@@ -32,7 +32,7 @@ describe('페이지 헤더', () => {
     )
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('page-title')
-    expect(screen.getByText(BASE.description)).toHaveClass('supporting-copy')
+    expect(screen.getByText(BASE.description)).toHaveClass('body-copy')
   })
 
   it('대표 행동은 최소 높이를 유지하면서 긴 문구를 여러 줄로 표시한다', () => {

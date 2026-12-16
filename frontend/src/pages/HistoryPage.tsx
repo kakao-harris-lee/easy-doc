@@ -374,9 +374,7 @@ export function HistoryPage() {
    * 옆의 `변환 없음` 배지가 말한다.
    */
   function documentTitle(item: DocumentListItem) {
-    // 모바일에서만 터치 대상 44px을 확보한다(§10). 표에서까지 44px을 잡으면 두 줄짜리
-    // 제목 셀이 §6.6의 56~64px 행 높이를 넘긴다. 표에서는 22px 줄 높이를 고정해
-    // 보조 정보 16px·셀 여백 24px과 합쳐 62px에 앉힌다.
+    // 모바일 제목 링크는 높이 44px을 유지한다. 표에서는 밑줄로 링크를 식별한다.
     const shape = tableView
       ? 'long-text min-w-0 text-[15px] font-semibold leading-[22px]'
       : 'long-text inline-flex min-h-11 min-w-0 max-w-full items-center text-[17px] font-bold leading-6'
@@ -385,7 +383,7 @@ export function HistoryPage() {
     ) : (
       <Link
         data-document-title={item.id}
-        className={`${shape} text-primary underline-offset-4 hover:underline`}
+        className={`${shape} text-primary underline decoration-current underline-offset-4`}
         to={conversionPath(item.conversion_id)}
       >
         {item.title}
@@ -447,7 +445,13 @@ export function HistoryPage() {
           </p>
         )}
 
-        <div className="rounded-[16px] border border-border bg-card px-5 pb-5 shadow-sm">
+        <div
+          className={
+            tableView || items.length === 0
+              ? 'rounded-2xl border border-border bg-card px-4 pb-5 sm:px-6 sm:pb-6'
+              : ''
+          }
+        >
           {items.length === 0 && !loading && error === null ? (
             // 빈 상태도 지금 작업 공간의 이야기로 말하고, 다음 할 일 하나를 함께 준다(§6.6).
             <div className="flex flex-col items-center gap-4 py-14 text-center">
@@ -458,7 +462,7 @@ export function HistoryPage() {
                   : `‘${currentName}’에는 아직 변환한 문서가 없습니다.`}
               </p>
               <Link
-                className="inline-flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-md bg-primary px-4 py-2 text-center text-[15px] font-semibold text-primary-foreground no-underline transition-colors hover:bg-primary-hover"
+                className="inline-flex min-h-11 items-center justify-center gap-2 whitespace-normal rounded-full bg-primary px-4 py-2 text-center text-[15px] font-semibold text-primary-foreground no-underline transition-colors duration-150 hover:bg-primary-hover active:translate-y-px"
                 to={HOME_PATH}
               >
                 <FilePlus2 className="size-[18px]" aria-hidden="true" />첫 문서 변환하기
@@ -482,12 +486,10 @@ export function HistoryPage() {
               </thead>
               <tbody>
                 {items.map((item) => (
-                  // 행 높이 56~64px(§6.6). 제목 22px + 보조 정보 16px에 셀 위아래 여백
-                  // 24px을 더해 62px에 앉으므로, h-[60px]은 그보다 짧아지지 않게 하는 바닥이다.
-                  <tr className="h-[60px]" key={item.id}>
+                  <tr className="h-[72px]" key={item.id}>
                     <th scope="row">
                       {documentTitle(item)}
-                      <p className="text-[13px] font-normal leading-4 text-muted-foreground">
+                      <p className="mt-1 text-[13px] font-normal leading-5 text-muted-foreground">
                         {secondaryInfo(item)}
                       </p>
                     </th>
@@ -501,10 +503,10 @@ export function HistoryPage() {
           ) : (
             // 767px 이하에서는 표를 가로로 밀지 않고 카드 목록으로 바꾼다(§6.6·§10).
             // 카드 안 DOM 순서: 할 일 → 제목 → 보조 정보. 더보기는 오른쪽 위에 얹는다.
-            <ul aria-label={listDescription} className="flex flex-col gap-3 py-4">
+            <ul aria-label={listDescription} className="mb-4 flex flex-col gap-3">
               {items.map((item) => (
                 <li
-                  className="relative flex flex-col items-start gap-2 rounded-[12px] border border-border p-4 pr-16"
+                  className="relative flex flex-col items-start gap-2 rounded-2xl border border-border bg-card p-4 pr-16"
                   key={item.id}
                 >
                   {actionBadge(item)}

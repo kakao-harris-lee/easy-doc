@@ -28,6 +28,6 @@
 
   var themeColor = document.querySelector('meta[name="theme-color"]')
   if (themeColor !== null) {
-    themeColor.setAttribute('content', resolved === 'dark' ? '#111827' : '#F7F9FC')
+    themeColor.setAttribute('content', resolved === 'dark' ? '#1C1A14' : '#F5F3EF')
   }
 })()

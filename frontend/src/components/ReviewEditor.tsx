@@ -1308,18 +1308,18 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
     // 에서는 끈다(`motion-reduce:animate-none`과 전역 규칙이 이중으로 보장한다).
     // 완료 응답을 인위적으로 붙잡아 이 시간을 벌지는 않는다 — 결과가 준비되는 즉시 열린다.
     <section
-      className="flex animate-review-enter flex-col gap-5 motion-reduce:animate-none"
+      className="flex animate-review-enter flex-col gap-6 motion-reduce:animate-none md:gap-8"
       aria-labelledby="review-heading"
     >
       <p
-        className="notice-warning flex items-center gap-2 px-3 py-2 text-sm font-semibold sm:px-4 sm:py-3 sm:text-base"
+        className="notice-warning flex items-start gap-2 px-3 py-2 text-sm font-semibold sm:px-4 sm:py-3 sm:text-base"
         role="note"
       >
-        <ShieldAlert className="size-5 shrink-0" aria-hidden="true" />
+        <ShieldAlert className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
         AI가 만든 초안입니다 — 반드시 검토 후 사용하세요.
       </p>
 
-      <header className="flex flex-col gap-2 [&>*]:min-w-0">
+      <header className="flex flex-col gap-3 [&>*]:min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <div className="flex items-center gap-2">
             {/*
@@ -1383,7 +1383,7 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
             묶음 안에서 끝나야 피드백 폼과 대응표를 가리지 않는다. */}
       <div className="flex flex-col">
         {supportsParagraphComparison && !focusedReviewEnabled && (
-          <div className="mb-3 flex justify-end">
+          <div className="mb-4 flex justify-end">
             <Button
               type="button"
               variant="outline"
@@ -1403,7 +1403,7 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
         )}
         {showTabs && (
           <div
-            className="mb-3 flex gap-1 rounded-[12px] border border-border bg-muted p-1"
+            className="mb-4 flex gap-1 rounded-[12px] border border-border bg-muted p-1"
             role="tablist"
             aria-label="검수 화면"
           >
@@ -1438,12 +1438,12 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
         )}
 
         {/* 읽기 순서는 넓은 화면에서도 탭에서도 원문 다음 결과다. */}
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid gap-5 lg:grid-cols-2 lg:gap-6">
           {/* 초점 추적은 패널 상자에 건다 — 초점 사건은 거품처럼 올라오므로 상자 하나가
               그 안의 입력칸과 버튼을 모두 대신한다(위 `focusedPanel`). */}
           <div
             ref={sourcePanelRef}
-            className="min-w-0 rounded-[12px] border border-border bg-card p-4 sm:p-5"
+            className="min-w-0 rounded-2xl border border-border bg-card p-4 sm:p-5"
             onFocus={() => setFocusedPanel('source')}
             onBlur={() => setFocusedPanel(null)}
             {...panelProps('source')}
@@ -1492,15 +1492,15 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
             )}
           </div>
 
-          {/* 포인트색 경계로 "여기가 고치는 쪽"임을 원문 패널과 구분한다. */}
+          {/* 옅은 강조 배경과 편집 라벨로 결과 영역을 원문과 구분한다. */}
           <div
             ref={resultPanelRef}
-            className="min-w-0 rounded-[12px] border-2 border-primary/40 bg-selection p-4 sm:p-5"
+            className="min-w-0 rounded-2xl border-2 border-primary/40 bg-accent p-4 sm:p-5"
             onFocus={() => setFocusedPanel('result')}
             onBlur={() => setFocusedPanel(null)}
             {...panelProps('result')}
           >
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-primary" id={resultHeadingId}>
                 {/* 단위 목록 모드에는 단일 입력이 없어 `label htmlFor`로 묶을 대상이
                     없다 — `SegmentedResultEditor`의 `role="group"`이 이 id를
@@ -1821,7 +1821,7 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
             인디케이터가 있는 기기에서 버튼이 잘리지 않게 안전 영역만큼 더 준다. */}
         <div
           className={cn(
-            'sticky bottom-0 z-10 mt-4 grid gap-2 border-t border-border bg-background/95 pt-3 backdrop-blur-sm sm:flex sm:flex-wrap sm:items-center [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))]',
+            'sticky bottom-0 z-10 mt-6 grid gap-2 border-t border-border bg-background/95 pt-3 backdrop-blur-sm sm:flex sm:flex-wrap sm:items-center [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))]',
             formats.length > 0 ? 'grid-cols-2' : 'grid-cols-1',
           )}
         >
@@ -1910,7 +1910,10 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
         )}
 
         {(illustrationsEnabled || illustrationSuggestionsRead || illustrationGenerationRead) && (
-          <section aria-label="선택 그림" className="mt-4 rounded-xl border border-border p-4">
+          <section
+            aria-label="선택 그림"
+            className="mt-6 rounded-2xl border border-border bg-card p-4 sm:p-6"
+          >
             <Button
               type="button"
               variant="outline"
@@ -1987,7 +1990,10 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
           409로 막는 조건과 화면이 같다. */}
       <div>
         {!hasFeedback && (
-          <section aria-label="선택 의견" className="rounded-xl border border-border p-4">
+          <section
+            aria-label="선택 의견"
+            className="rounded-2xl border border-border bg-card p-4 sm:p-6"
+          >
             <Button
               type="button"
               variant="outline"
@@ -2013,12 +2019,12 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
           <div
             ref={feedbackSuccessRef}
             tabIndex={-1}
-            className="rounded-xl border border-border bg-card p-4"
+            className="rounded-2xl border border-border bg-card p-4 sm:p-6"
           >
             <p>의견을 보냈습니다. 감사합니다.</p>
             <Link
               to={HISTORY_PATH}
-              className="inline-flex min-h-11 items-center font-semibold text-primary"
+              className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4"
             >
               변환 기록으로 돌아가기
             </Link>
@@ -2027,7 +2033,10 @@ export function ReviewEditor({ conversion, source }: ReviewEditorProps) {
       </div>
 
       {historyEnabled && (
-        <section aria-label="수정 기록" className="rounded-xl border border-border p-4">
+        <section
+          aria-label="수정 기록"
+          className="rounded-2xl border border-border bg-card p-4 sm:p-6"
+        >
           <Button
             type="button"
             variant="outline"

@@ -150,26 +150,33 @@ export function AccountSettingsPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 sm:gap-8 [&>header]:mb-0">
       <PageHeader
         context="계정"
         title="계정 설정"
         description="로그인 계정, 로그인 연결, 비밀번호, 휴대폰 인증과 회원 탈퇴를 관리합니다."
       />
 
-      <section className="rounded-[16px] border border-border bg-card p-5 shadow-sm">
-        <h2 className="text-[15px] font-semibold text-foreground">로그인 계정</h2>
-        <p className="mt-2 text-sm text-foreground">{user.email}</p>
+      <section
+        className="rounded-2xl border border-border bg-muted px-5 py-4 sm:flex sm:items-baseline sm:justify-between sm:gap-6 sm:px-7"
+        aria-labelledby="sign-in-account-heading"
+      >
+        <h2 id="sign-in-account-heading" className="text-base font-semibold">
+          로그인 계정
+        </h2>
+        <p className="long-text mt-1 text-sm sm:mt-0">{user.email}</p>
       </section>
 
       <section
-        className="rounded-[16px] border border-border bg-card p-5 shadow-sm"
+        className="rounded-2xl border border-border bg-card p-5 sm:p-7"
         aria-labelledby="social-link-heading"
       >
-        <h2 id="social-link-heading" className="text-[15px] font-semibold text-foreground">
+        <h2 id="social-link-heading" className="text-lg font-semibold text-foreground">
           로그인 연결
         </h2>
-        <p className="mt-2 text-sm text-muted-foreground">연결한 계정으로도 로그인할 수 있어요.</p>
+        <p className="supporting-copy mt-2 max-w-prose text-muted-foreground">
+          연결한 계정으로도 로그인할 수 있어요.
+        </p>
         <SocialLinkStatus
           className="mt-4"
           identities={user.identities}
@@ -180,20 +187,23 @@ export function AccountSettingsPage() {
 
       {!user.has_password && (
         <section
-          className="rounded-[16px] border border-border bg-card p-5 shadow-sm"
+          className="rounded-2xl border border-border bg-card p-5 sm:p-7"
           aria-labelledby="set-password-heading"
         >
-          <h2 id="set-password-heading" className="text-[15px] font-semibold text-foreground">
+          <h2 id="set-password-heading" className="text-lg font-semibold text-foreground">
             비밀번호
           </h2>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="supporting-copy mt-2 max-w-prose text-muted-foreground">
             비밀번호를 만들면 이메일로도 로그인할 수 있어요.
           </p>
           {user.email_verified ? (
             <SetPasswordForm className="mt-4" onCreated={() => void refreshMe()} />
           ) : (
             <p className="mt-4 text-sm text-muted-foreground">
-              <Link to={EMAIL_VERIFICATION_PATH} className="inline-block py-3">
+              <Link
+                to={EMAIL_VERIFICATION_PATH}
+                className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4"
+              >
                 이메일 인증
               </Link>{' '}
               후 비밀번호를 만들 수 있어요.
@@ -205,13 +215,13 @@ export function AccountSettingsPage() {
       <PhoneVerificationSection />
 
       <section
-        className="rounded-[16px] border border-danger bg-card p-5 shadow-sm"
+        className="mt-2 rounded-2xl border border-danger/35 bg-card p-5 sm:mt-4 sm:p-7"
         aria-labelledby="account-deletion-heading"
       >
-        <h2 id="account-deletion-heading" className="text-[15px] font-semibold text-foreground">
+        <h2 id="account-deletion-heading" className="text-lg font-semibold text-foreground">
           회원 탈퇴
         </h2>
-        <p className="mt-2 text-sm text-muted-foreground">
+        <p className="supporting-copy mt-2 max-w-prose text-muted-foreground">
           계정과 문서, 변환 기록을 파기합니다. 법령상 보존하는 결제·거래 기록은 계정과 분리해 남을
           수 있습니다. 되돌릴 수 없습니다.
         </p>
@@ -237,7 +247,7 @@ export function AccountSettingsPage() {
               </p>
             </div>
 
-            <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+            <dl className="grid grid-cols-1 gap-4 rounded-xl bg-muted p-4 text-sm sm:grid-cols-2 sm:p-5">
               <div>
                 <dt className="text-muted-foreground">남은 이용량</dt>
                 <dd className="font-semibold tabular-nums text-foreground">

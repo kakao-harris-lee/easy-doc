@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent, RefObject } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CircleCheck,
   FileCheck2,
   FileText,
@@ -129,7 +130,7 @@ const SEGMENT_OFF = 'text-muted-foreground'
  * 선택 색·배경만 120~160ms(`duration-150`)로 전환한다 — 크기나 위치는 바꾸지 않는다(§12).
  */
 const LEVEL_CARD_CLASS =
-  'relative flex min-h-11 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-[10px] px-3 py-2 text-sm transition-colors duration-150 motion-reduce:transition-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring'
+  'relative flex min-h-12 min-w-0 cursor-pointer flex-col items-start gap-1 rounded-[10px] border px-1.5 py-2 transition-colors sm:px-2.5 duration-150 motion-reduce:transition-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring'
 
 type InputMode = 'text' | 'file'
 
@@ -780,13 +781,13 @@ export function UploadPage() {
 
       {/* 1280px 이상에서만 3:2로 나눈다. 그 아래에서는 한 열로 접히고, 안내 카드는
       DOM 순서 그대로 폼 **뒤에** 놓여 입력과 대표 버튼 사이에 끼지 않는다. */}
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
+      <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
         <form
-          className="rounded-2xl border border-border bg-card shadow-card"
+          className="rounded-2xl border border-border bg-card"
           onSubmit={(event) => void handleSubmit(event)}
           noValidate
         >
-          <div className="flex flex-col gap-5 px-4 py-5 sm:px-6">
+          <div className="flex flex-col gap-6 px-4 pt-6 sm:gap-8 sm:px-7 sm:pb-7 sm:pt-7">
             <DocumentExamplePicker
               hasInput={title.length > 0 || text.length > 0 || file !== null}
               disabled={submitting}
@@ -878,23 +879,15 @@ export function UploadPage() {
               aria-label="변환 입력"
               className={`overflow-hidden rounded-xl border bg-card ${mode === 'text' && (tooLong || tooShort) ? 'border-danger' : 'border-border'}`}
             >
-              <div className="flex flex-wrap items-center gap-3 border-b border-border bg-muted/40 px-3 py-3 sm:px-4">
-                {mode === 'text' ? (
-                  <label htmlFor={textareaId} className="text-[15px] font-semibold">
-                    바꿀 글
-                  </label>
-                ) : (
-                  <span className="text-[15px] font-semibold">파일 변환</span>
-                )}
-              </div>
-              <div className="border-b border-border px-3 py-3 sm:px-4">
+              <div className="border-b border-border bg-muted/40 px-3 pt-4 sm:px-5 sm:pt-5">
                 {/* 세 항목이 바로 보이는 라디오 그룹 — 입력 방식 선택과 같은 오버레이
                     패턴이라 화살표 키 이동과 그룹 이름을 그대로 지킨다. 레벨 번호만으로는
                     의미를 추측하게 되므로 대상 학년을 항상 함께 적는다. */}
-                <fieldset aria-label="변환 레벨">
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-[15px] font-semibold">변환 레벨</legend>
                   <div
-                    className={`grid grid-cols-1 gap-1 rounded-[12px] bg-muted p-1 ${
-                      visibleLevels.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                    className={`grid gap-1.5 sm:gap-2 ${
+                      visibleLevels.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
                     }`}
                   >
                     {visibleLevels.map((option) => {
@@ -904,7 +897,9 @@ export function UploadPage() {
                         <label
                           key={option.value}
                           className={`${LEVEL_CARD_CLASS} ${
-                            selected ? SEGMENT_ON : SEGMENT_OFF
+                            selected
+                              ? 'border-primary bg-accent text-foreground'
+                              : 'border-border bg-card text-foreground'
                           } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
                         >
                           <input
@@ -921,8 +916,22 @@ export function UploadPage() {
                             }
                             onChange={() => setReadingLevel(option.value)}
                           />
-                          <span className="font-semibold">{option.name}</span>{' '}
-                          <span className="text-xs">{option.audience}</span>
+                          <span className="flex items-center gap-1 text-sm font-semibold">
+                            <span
+                              aria-hidden="true"
+                              className={`flex size-3.5 shrink-0 items-center justify-center rounded-full border ${
+                                selected
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : 'border-input'
+                              }`}
+                            >
+                              {selected && <Check className="size-2.5" strokeWidth={3} />}
+                            </span>
+                            {option.name}
+                          </span>{' '}
+                          <span className="break-keep text-xs [overflow-wrap:anywhere]">
+                            {option.audience}
+                          </span>
                         </label>
                       )
                     })}
@@ -946,10 +955,11 @@ export function UploadPage() {
               </div>
 
               {mode === 'text' ? (
-                <div className="field p-3 sm:p-4">
+                <div className="field gap-2 px-3 py-4 sm:px-5 sm:py-5">
+                  <label htmlFor={textareaId}>바꿀 글</label>
                   <Textarea
                     id={textareaId}
-                    className="upload-textarea field-sizing-fixed min-h-52 border-0 px-3.5 py-3 leading-relaxed sm:min-h-80"
+                    className="upload-textarea field-sizing-fixed min-h-52 px-3.5 py-3 leading-relaxed sm:min-h-80"
                     value={text}
                     rows={14}
                     aria-describedby={
@@ -1000,7 +1010,7 @@ export function UploadPage() {
                   </div>
                 </div>
               ) : (
-                <div className="space-y-4 p-3 sm:p-4">
+                <div className="space-y-5 px-3 py-4 sm:px-5 sm:py-5">
                   {/* 파일을 고르면 이 묶음을 화면에서 내리되 DOM에는 남긴다 — 같은 파일을
                 다시 고를 수 있게 하려면 removeFile이 이 입력의 value를 비워야 한다. */}
                   <div className={file === null ? 'field' : 'hidden'}>
@@ -1068,19 +1078,19 @@ export function UploadPage() {
 
         <aside>
           <section
-            className="rounded-2xl border border-border bg-card p-5 sm:p-6"
+            className="rounded-2xl border border-border bg-muted/50 p-5 sm:p-6"
             aria-labelledby={guideId}
           >
             {/* 대표 행동은 폼의 제출 버튼 하나뿐이다. 헤더 대신 이 카드가 AI 초안
             이라는 사실을 알린다 — 안내 카드가 그 사실이 필요한 자리다. */}
-            <Badge tone="primary" withIcon={false}>
+            <Badge tone="warning" withIcon={false}>
               <FileCheck2 className="size-4" aria-hidden="true" />
               AI 초안 · 사람 검토 필수
             </Badge>
             <h2 id={guideId} className="mt-4 text-[17px] font-bold leading-6 text-foreground">
               이 작업에서 일어나는 일
             </h2>
-            <ol className="mt-4 flex flex-col gap-4">
+            <ol className="mt-5 flex flex-col gap-5">
               {GUIDE_STEPS.map((step, index) => (
                 <li key={step.title} className="flex items-start gap-3">
                   <span
@@ -1102,7 +1112,7 @@ export function UploadPage() {
             </ol>
             {/* 지원 형식·크기는 코드 상수에서 만든다 — 안내 문구와 실제 상한이 갈리면
             사용자는 화면을 믿고 거절당한다. */}
-            <dl className="mt-5 flex flex-col gap-2 border-t border-border pt-4 text-sm">
+            <dl className="mt-6 flex flex-col gap-2.5 border-t border-border pt-5 text-sm">
               <div className="flex flex-col gap-1 sm:flex-row sm:gap-3">
                 <dt className="w-[4.5rem] shrink-0 text-muted-foreground">지원 형식</dt>
                 <dd className="font-medium text-foreground">{SUPPORTED_FORMAT_LABEL}</dd>

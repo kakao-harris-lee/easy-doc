@@ -9,27 +9,31 @@ import type { ReactNode } from 'react'
 
 import { ThemeProvider, useTheme } from '../theme'
 
-const easyDocBlue: BrandVariants = {
-  10: '#071A2D',
-  20: '#0A2947',
-  30: '#0D385F',
-  40: '#104777',
-  50: '#12558E',
-  60: '#1563A1',
-  70: '#0F4E91',
-  80: '#1764B5',
-  90: '#3B82C6',
-  100: '#5B9DD2',
-  110: '#75BFFF',
-  120: '#94CCFF',
-  130: '#B0DAFF',
-  140: '#C9E5FF',
-  150: '#DCEBFF',
-  160: '#E8F3FF',
+/*
+ * 필라인 참조의 잉크 램프. 실제 색은 아래에서 CSS 변수(--primary 등)로 덮어쓰므로
+ * 이 램프는 덮지 않은 Fluent 내부 토큰의 중립 기준값 역할만 한다.
+ */
+const easyDocInk: BrandVariants = {
+  10: '#12110F',
+  20: '#1C1B18',
+  30: '#262521',
+  40: '#302F2A',
+  50: '#3B3A34',
+  60: '#464540',
+  70: '#111111',
+  80: '#2A2A28',
+  90: '#54534D',
+  100: '#6B6A65',
+  110: '#8A887F',
+  120: '#A8A398',
+  130: '#C4C1B8',
+  140: '#DCD9D0',
+  150: '#ECEAE3',
+  160: '#F5F3EF',
 }
 
 const lightTheme: Theme = {
-  ...createLightTheme(easyDocBlue),
+  ...createLightTheme(easyDocInk),
   colorBrandBackground: 'var(--primary)',
   colorBrandBackgroundHover: 'var(--primary-hover)',
   colorBrandBackgroundPressed: 'var(--primary-hover)',
@@ -55,7 +59,7 @@ const lightTheme: Theme = {
 }
 
 const darkTheme: Theme = {
-  ...createDarkTheme(easyDocBlue),
+  ...createDarkTheme(easyDocInk),
   colorBrandBackground: 'var(--primary)',
   colorBrandBackgroundHover: 'var(--primary-hover)',
   colorBrandBackgroundPressed: 'var(--primary-hover)',
