@@ -118,12 +118,16 @@ jobs:
         # .dockerignore 의 `.DS_Store` 는 컨텍스트 루트만 가린다. macOS 에서 빌드하면
         # public/ 아래의 .DS_Store 가 이미지 웹 루트까지 들어가 공개로 서빙된다(2026-12-16
         # 운영 이미지에서 실제로 그랬다). 어느 깊이에서도 컨텍스트에 들어오지 않는지 본다.
+        # 체크아웃에 파일을 심지 않도록 무시 규칙만 임시 컨텍스트로 옮겨서 본다.
         # nginx:alpine 은 위 nginx 설정 검증 단계가 이미 받아 둔 이미지다.
         run: |
           set -euo pipefail
-          touch frontend/.DS_Store frontend/public/.DS_Store frontend/public/icons/.DS_Store
+          CTX="$(mktemp -d)"
+          cp frontend/.dockerignore frontend/package.json "$CTX/"
+          mkdir -p "$CTX/public/icons"
+          touch "$CTX/.DS_Store" "$CTX/public/.DS_Store" "$CTX/public/icons/.DS_Store"
           printf 'FROM nginx:alpine\nCOPY . /ctx\nRUN test -f /ctx/package.json && test -z "$(find /ctx -name .DS_Store)"\n' \
-            | docker build --no-cache -f - frontend
+            | docker build --no-cache -f - "$CTX"
 
   backend:
     runs-on: ubuntu-latest
