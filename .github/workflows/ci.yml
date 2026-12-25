@@ -114,20 +114,48 @@ jobs:
           PATH="$STUB:$PATH" "$SHIP" --target ci@target.invalid easy-doc-backend:ci
           grep -Fx -- '-- ci@target.invalid docker load' "$STUB/ssh-args"
 
-      - name: 프런트 빌드 컨텍스트가 .DS_Store 를 걸러내는지 검증
-        # .dockerignore 의 `.DS_Store` 는 컨텍스트 루트만 가린다. macOS 에서 빌드하면
+      - name: 프런트 빌드 컨텍스트가 빌드 호스트의 잡파일을 걸러내는지 검증
+        # .dockerignore 에서 `**/` 없는 패턴은 컨텍스트 루트만 가린다. macOS 에서 빌드하면
         # public/ 아래의 .DS_Store 가 이미지 웹 루트까지 들어가 공개로 서빙된다(2026-12-16
-        # 운영 이미지에서 실제로 그랬다). 어느 깊이에서도 컨텍스트에 들어오지 않는지 본다.
-        # 체크아웃에 파일을 심지 않도록 무시 규칙만 임시 컨텍스트로 옮겨서 본다.
+        # 운영 이미지에서 실제로 그랬다). 빌드 호스트의 .env* 는 Vite 가 읽어 번들에 넣을 수
+        # 있다. 무시 규칙만 임시 컨텍스트로 옮겨, 표본으로 심은 정상 파일(설정·public·소스)만
+        # 정확히 남는지 본다 — 잡파일이 들어와도, 심어 둔 정상 파일이 빠져도 실패한다.
         # nginx:alpine 은 위 nginx 설정 검증 단계가 이미 받아 둔 이미지다.
         run: |
           set -euo pipefail
-          CTX="$(mktemp -d)"
-          cp frontend/.dockerignore frontend/package.json "$CTX/"
-          mkdir -p "$CTX/public/icons"
-          touch "$CTX/.DS_Store" "$CTX/public/.DS_Store" "$CTX/public/icons/.DS_Store"
-          printf 'FROM nginx:alpine\nCOPY . /ctx\nRUN test -f /ctx/package.json && test -z "$(find /ctx -name .DS_Store)"\n' \
-            | docker build --no-cache -f - "$CTX"
+          WORK="$(mktemp -d)"
+          CTX="$WORK/ctx"
+          mkdir -p "$CTX/public/icons" "$CTX/src/.omc/state" "$CTX/.omc/state" \
+            "$CTX/test-results" "$CTX/src/test-results" \
+            "$CTX/test-results-enforced" "$CTX/src/test-results-enforced" \
+            "$CTX/playwright-report" "$CTX/src/playwright-report" \
+            "$CTX/playwright-report-enforced" "$CTX/src/playwright-report-enforced" \
+            "$CTX/blob-report" "$CTX/src/blob-report" \
+            "$CTX/node_modules/pkg" "$CTX/dist/assets" "$CTX/dist-ssr"
+          cp frontend/.dockerignore frontend/package.json frontend/.env.example "$CTX/"
+          # 남아야 하는 파일 — 위 cp 가 가져오는 셋과 합쳐 아래 Dockerfile 의 기대 목록과 같아야 한다.
+          touch "$CTX/public/favicon.svg" "$CTX/public/icons/icon.png" \
+            "$CTX/src/main.tsx" "$CTX/src/vite-env.d.ts"
+          # 걸러져야 하는 파일 — `**/` 패턴은 루트와 하위 폴더에 하나씩, 루트 고정 패턴
+          # (node_modules·dist·dist-ssr)은 루트에만.
+          touch "$CTX/.DS_Store" "$CTX/public/.DS_Store" "$CTX/public/icons/.DS_Store" \
+            "$CTX/.env" "$CTX/.env.local" "$CTX/.env.production.local" "$CTX/src/.env.local" \
+            "$CTX/npm-debug.log" "$CTX/src/debug.log" \
+            "$CTX/.omc/state/a.json" "$CTX/src/.omc/state/session.json" \
+            "$CTX/test-results/trace.zip" "$CTX/src/test-results/trace.zip" \
+            "$CTX/test-results-enforced/trace.zip" "$CTX/src/test-results-enforced/trace.zip" \
+            "$CTX/playwright-report/index.html" "$CTX/src/playwright-report/index.html" \
+            "$CTX/playwright-report-enforced/index.html" \
+            "$CTX/src/playwright-report-enforced/index.html" \
+            "$CTX/blob-report/report.zip" "$CTX/src/blob-report/report.zip" \
+            "$CTX/node_modules/pkg/index.js" "$CTX/dist/assets/app.js" "$CTX/dist-ssr/entry.js"
+          cat > "$WORK/check.Dockerfile" <<'DOCKERFILE'
+          FROM nginx:alpine
+          COPY . /ctx
+          RUN cd /ctx && find . -type f | sort | tr '\n' ' ' > /found && cat /found \
+           && test "$(cat /found)" = "./.dockerignore ./.env.example ./package.json ./public/favicon.svg ./public/icons/icon.png ./src/main.tsx ./src/vite-env.d.ts "
+          DOCKERFILE
+          docker build --no-cache --progress=plain -f "$WORK/check.Dockerfile" "$CTX"
 
   backend:
     runs-on: ubuntu-latest
