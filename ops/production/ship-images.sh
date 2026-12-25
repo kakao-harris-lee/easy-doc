@@ -16,7 +16,7 @@
 #   POSTGRES_BACKUP_IMAGE  (기본 easy-doc-postgres-backup:local)
 #
 # 옵션
-#   --target <user@host>   ssh 대상 (기본 ${EASYDOC_SHIP_TARGET:-deploy@chaebee.net})
+#   --target <user@host>   ssh 대상 (기본 ${EASYDOC_SHIP_TARGET:-deploy@easydoc.kr})
 #   --force                원격에 같은 내용의 이미지가 이미 있어도 다시 보낸다
 #   --dry-run              로컬·원격 지문을 읽어 무엇이 나갈지 보여준다(읽기만, 전송 없음)
 #   --help
@@ -28,7 +28,7 @@
 # 그런 변경만 있는 이미지를 "이미 있음" 으로 건너뛰지 않게 한다.
 set -euo pipefail
 
-TARGET="${EASYDOC_SHIP_TARGET:-deploy@chaebee.net}"
+TARGET="${EASYDOC_SHIP_TARGET:-deploy@easydoc.kr}"
 DRY_RUN=0
 FORCE=0
 IMAGES=()
