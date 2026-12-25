@@ -25,9 +25,11 @@ compose.production.yml`)을 함께 쓴다 — 일회성 운영 명령도 예외�
 운영 서버가 아니라 빌드 호스트에서 돈다. ssh가 그 호스트에 그대로 붙으면 `ship-images.sh`는
 로컬과 "원격"이 같은 Docker라 이미지를 모두 "건너뜀(원격에 같은 내용의 이미지가 이미
 있습니다)"으로 끝내고 종료 코드 0을 낸다 — 전송이 한 건도 없는 결과는 성공으로 읽지 말고 이
-상태를 먼저 의심한다. **가로채는 항목을 지우기 전에는 이름을 쓰지 않고
-`--target deploy@115.68.192.50`(또는 `EASYDOC_SHIP_TARGET=deploy@115.68.192.50`)으로 IP를
-직접 준다.**
+상태를 먼저 의심한다. **가로채는 항목을 지우기 전에는 이름을 쓰지 않는다 — ssh·scp는
+`deploy@115.68.192.50`으로, `ship-images.sh`는 `--target deploy@115.68.192.50`(또는
+`EASYDOC_SHIP_TARGET=deploy@115.68.192.50`)으로 IP를 직접 준다.** 그 항목을 지우면 그
+호스트의 브라우저·curl도 `easydoc.kr`에서 운영 서버를 본다 — 옛 파일럿 스택을 눈으로 볼
+때는 `127.0.0.1:3100`이나 `curl --resolve`를 쓴다(§8).
 
 이관 절차 가운데 §1·§2·§4.2의 복사는 IP로 적혀 있다 — DNS 전환(§6) 전에는 `easydoc.kr`이
 아직 옛 호스트를 가리키기 때문이다. §3의 적재는 이관 뒤에도 배포마다 다시 쓰는 단계라 기본
@@ -173,7 +175,12 @@ install -d -m 700 ~/project/easy-doc/backups/postgres
 빌드 호스트에서 만들어 `docker save | gzip | ssh docker load`로 보낸다.
 
 ```bash
-# 빌드 호스트에서 — 평소의 compose 빌드를 쓰고 태그만 환경변수로 정한다
+# 빌드 호스트에서 — 먼저 적재 대상을 본다. 대상은 기본값 deploy@easydoc.kr 이다(머리말).
+# 다른 주소가 나오거나 DNS 전환(§6) 전이면 아래 ship-images.sh 두 명령에
+# --target deploy@115.68.192.50 을 붙인다.
+getent hosts easydoc.kr    # DNS 전환 뒤 기준으로 115.68.192.50 이어야 한다
+
+# 평소의 compose 빌드를 쓰고 태그만 환경변수로 정한다
 TAG="$(date +%Y%m%d)-$(git rev-parse --short HEAD)"
 export BACKEND_IMAGE="easy-doc-backend:${TAG}"
 export FRONTEND_IMAGE="easy-doc-frontend:${TAG}"
@@ -181,9 +188,6 @@ docker compose -f compose.yml build backend-api frontend
 # 백업 이미지는 ops/postgres-backup.* 가 바뀌었을 때만 다시 만든다(태그는 :local 고정)
 docker compose -f compose.yml -f compose.pilot.yml build postgres-backup
 
-# 대상은 기본값 deploy@easydoc.kr — 이 호스트에서 그 이름이 서버로 풀리는지 먼저 본다(머리말).
-# 다른 주소가 나오거나 DNS 전환(§6) 전이면 아래 두 명령에 --target deploy@115.68.192.50 을 붙인다.
-getent hosts easydoc.kr    # 115.68.192.50 이어야 한다
 ops/production/ship-images.sh --dry-run
 ops/production/ship-images.sh
 ```
