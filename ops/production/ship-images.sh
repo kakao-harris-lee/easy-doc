@@ -17,21 +17,19 @@
 #
 # 옵션
 #   --target <user@host>   ssh 대상 (기본 ${EASYDOC_SHIP_TARGET:-deploy@easydoc.kr})
-#   --force                원격에 같은 내용의 이미지가 이미 있어도 다시 보낸다
-#   --dry-run              로컬·원격 지문을 읽어 무엇이 나갈지 보여준다(읽기만, 전송 없음)
-#   --help
+#   --dry-run, -n          연결하지 않고 전송 대상과 이미지 이름만 보여준다
+#   --force                아무 일도 하지 않는다(옛 호출 호환) — 실행할 때마다 지정한 이미지를 모두 보낸다
+#   --help, -h
 #
-# 끝나면 각 이미지의 내용 지문(RootFS 레이어 diff ID + Config)이 로컬·원격에서 같은지 확인하고
-# 요약을 출력한다. image ID 는 저장소 방식(고전 image store / containerd image store)에 따라
-# 같은 이미지에서도 달라지므로 비교하지 않는다. 지문에는 레이어를 바꾸지 않는 지시어
-# (HEALTHCHECK·VOLUME·SHELL·STOPSIGNAL)도 들어간다 — `:local` 처럼 재사용하는 태그에서
-# 그런 변경만 있는 이미지를 "이미 있음" 으로 건너뛰지 않게 한다.
+# 지정한 이미지를 한 번의 ssh 연결로 모두 보낸다. 원격에 이미 있는지 비교하지 않고 적재 결과도
+# 대조하지 않는다 — 결과는 `docker load` 의 출력과 종료 코드로 본다. 대상이 운영 서버인지도
+# 확인하지 않는다: 이름이 빌드 호스트 자신으로 풀리면 이미지를 자기 Docker 에 다시 적재하고
+# 종료 코드 0 으로 끝난다(docs/production-runbook.md 머리말).
 set -euo pipefail
 
-TARGET="${EASYDOC_SHIP_TARGET:-deploy@easydoc.kr}"
-DRY_RUN=0
-FORCE=0
-IMAGES=()
+target="${EASYDOC_SHIP_TARGET:-deploy@easydoc.kr}"
+dry_run=0
+images=()
 
 usage() {
   cat <<'HELP'

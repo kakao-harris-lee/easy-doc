@@ -93,6 +93,25 @@ jobs:
             -v /tmp/httpd-configtest.conf:/tmp/httpd-configtest.conf:ro \
             httpd:2.4 httpd -t -f /tmp/httpd-configtest.conf
 
+      - name: 운영 이미지 전송 스크립트 실행 경로 검증
+        # docker·ssh 를 가짜로 바꿔 실제 전송 없이 끝까지 돌린다. 기본 대상, 환경변수 대상,
+        # 이미지 인자 생략, --dry-run 이 아닌 실제 경로가 모두 `set -u` 에서 살아남는지 본다
+        # (2026-12-25: 변수 이름이 어긋난 채 올라와 모든 실제 전송이 unbound variable 로 죽었다).
+        run: |
+          set -euo pipefail
+          SHIP=ops/production/ship-images.sh
+          bash -n "$SHIP"
+          "$SHIP" --dry-run easy-doc-backend:ci | grep -Fx '전송 대상 deploy@easydoc.kr'
+          EASYDOC_SHIP_TARGET=ci@target.invalid "$SHIP" --dry-run easy-doc-backend:ci \
+            | grep -Fx '전송 대상 ci@target.invalid'
+          FRONTEND_IMAGE=easy-doc-frontend:ci "$SHIP" --dry-run | grep -Fx '  easy-doc-frontend:ci'
+          STUB="$(mktemp -d)"
+          printf '#!/bin/sh\nprintf image-bytes\n' > "$STUB/docker"
+          printf '#!/bin/sh\necho "$*" > "%s/ssh-args"\ncat > /dev/null\n' "$STUB" > "$STUB/ssh"
+          chmod +x "$STUB/docker" "$STUB/ssh"
+          PATH="$STUB:$PATH" "$SHIP" --target ci@target.invalid easy-doc-backend:ci
+          grep -Fx -- '-- ci@target.invalid docker load' "$STUB/ssh-args"
+
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
