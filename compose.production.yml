@@ -1,4 +1,4 @@
-# chaebee.net 운영 서버(4 vCPU / 4 GB RAM) 전용 세 번째 오버레이.
+# easydoc.kr 운영 서버(4 vCPU / 4 GB RAM) 전용 세 번째 오버레이.
 # 사용법: docker compose -f compose.yml -f compose.pilot.yml -f compose.production.yml up -d --wait
 #
 # compose.pilot.yml의 모든 설정(restart 정책, 로그 회전, DB 포트 닫기, CORS·SMS 필수값,

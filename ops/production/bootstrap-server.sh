@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# chaebee.net 운영 서버의 1회성 root 준비 작업.
+# easydoc.kr 운영 서버의 1회성 root 준비 작업.
 #
 #   sudo ops/production/bootstrap-server.sh --dry-run   # 무엇을 할지만 출력
 #   sudo ops/production/bootstrap-server.sh             # 실제 적용
@@ -20,7 +20,7 @@
 #      configtest 가 실패하면 이 실행이 바꾼 vhost·a2ensite 를 되돌리고 0이 아닌 코드로
 #      끝낸다 — 서버 설정을 깨진 상태로 두지 않는다.
 #
-# 하지 않는 일 — 이 서버에는 chaebee.net 의 Apache·Tomcat·Next.js·MariaDB 가 함께 돈다.
+# 하지 않는 일 — 이 서버에는 운영자의 다른 서비스(Apache·Tomcat·Next.js·MariaDB)가 함께 돈다.
 #   * 우리 것이 아닌 서비스를 start/stop/restart 하지 않는다.
 #   * apache2 도 restart 하지 않는다(reload = graceful, 기존 연결을 끊지 않는다).
 #   * apt-get upgrade / dist-upgrade 를 실행하지 않는다(다른 서비스가 재시작된다).
@@ -420,7 +420,7 @@ elif ! apache2ctl configtest; then
   fi
   fail 'apache2ctl configtest 가 실패했습니다. vhost 를 고치고 다시 실행하세요.'
 elif [ "${APACHE_NEEDS_RELOAD}" -eq 1 ]; then
-  # reload = graceful. chaebee.net 의 기존 연결을 끊지 않으며 restart 가 아니다.
+  # reload = graceful. 같은 서버의 다른 사이트의 기존 연결을 끊지 않으며 restart 가 아니다.
   systemctl reload apache2
   note 'apache2 를 reload(graceful) 했습니다.'
 else

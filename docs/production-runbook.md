@@ -1,13 +1,22 @@
-# easydoc.kr 운영 서버 실행서 (chaebee.net)
+# easydoc.kr 운영 서버 실행서
 
-`deploy@chaebee.net:~/project/easy-doc`를 운영 배포 디렉터리로, 그 서버를 https://easydoc.kr 의
+`deploy@easydoc.kr:~/project/easy-doc`를 운영 배포 디렉터리로, 그 서버를 https://easydoc.kr 의
 서비스 서버로 쓴다. 지금 서비스는 다른 호스트(WSL 박스)에서
 `compose.yml` + `compose.pilot.yml`로 돌고 호스트 nginx가 `127.0.0.1:3100`으로 프록시한다.
-이 문서는 그 스택을 chaebee.net으로 옮기는 절차다. 파일럿 운영 절차 일반(키 회전, 백업 확인,
+이 문서는 그 스택을 이 서버로 옮기는 절차다. 파일럿 운영 절차 일반(키 회전, 백업 확인,
 크레딧 조정, 접속기록 점검 등)은 [`docs/pilot-runbook.md`](pilot-runbook.md)를 그대로 쓰되,
 **이 서버의 모든 `docker compose` 명령은 세 파일(`-f compose.yml -f compose.pilot.yml -f
 compose.production.yml`)을 함께 쓴다 — 일회성 운영 명령도 예외가 아니다.** 파일럿 실행서의
 예시는 `-f compose.yml` 하나로 적혀 있으므로 그대로 복사하면 안 된다(§5.1).
+
+**서버 접속 이름은 `easydoc.kr`이다**(`ssh deploy@easydoc.kr` — 공인 DNS의 A 레코드가 이
+서버 115.68.192.50을 가리킨다). 2026-12-25 전의 기록에 나오는 `chaebee.net`은 같은 서버의 옛
+이름이고 지금은 풀리지 않는다. `easydoc.kr`로 ssh·scp·`ship-images.sh`를 돌리기 전에 **빌드
+호스트에서 그 이름이 이 서버로 풀리는지 먼저 본다** — `getent hosts easydoc.kr`의 주소가
+`dig +short easydoc.kr @1.1.1.1`과 달라서는 안 된다. 파일럿 때 쓰던 hosts 고정이 남은
+호스트에서는 `easydoc.kr`이 그 호스트 자신을 가리켜, 배포 명령이 운영 서버가 아니라 그
+호스트에서 돈다. DNS 전환(§6) 전의 단계도 이름이 아니라 IP로 접속한다 — 그때는
+`easydoc.kr`이 아직 옛 호스트를 가리킨다.
 
 ## 서버 사실과 함께 도는 서비스
 
@@ -82,7 +91,7 @@ sudo ops/production/bootstrap-server.sh
 sudo install -m 600 /etc/gogetssl/easydoc.kr_2026082445173.key.pem /tmp/easydoc.key.pem
 sudo install -m 644 /etc/gogetssl/easydoc.kr_2026082445173.all.crt.pem /tmp/easydoc.crt.pem
 sudo chown "$USER" /tmp/easydoc.key.pem /tmp/easydoc.crt.pem
-scp /tmp/easydoc.key.pem /tmp/easydoc.crt.pem deploy@chaebee.net:/tmp/
+scp /tmp/easydoc.key.pem /tmp/easydoc.crt.pem deploy@115.68.192.50:/tmp/
 shred -u /tmp/easydoc.key.pem /tmp/easydoc.crt.pem
 
 # 새 서버에서
@@ -103,7 +112,7 @@ shred -u /tmp/easydoc.key.pem /tmp/easydoc.crt.pem
 
 ```bash
 # 옛 호스트에서
-scp ~/project/easy-doc/.env deploy@chaebee.net:~/project/easy-doc/.env
+scp ~/project/easy-doc/.env deploy@115.68.192.50:~/project/easy-doc/.env
 # 새 서버에서
 chmod 600 ~/project/easy-doc/.env
 ```
@@ -240,7 +249,7 @@ V51까지 50여 개)와 자릿수가 다르면 그것도 멈출 이유다.
 
 ```bash
 scp /tmp/easydoc-cutover.dump /tmp/easydoc-cutover.sha256 /tmp/counts-old.txt \
-  deploy@chaebee.net:/tmp/
+  deploy@115.68.192.50:/tmp/
 # 새 서버
 cd /tmp && sha256sum --check easydoc-cutover.sha256
 ```
@@ -465,7 +474,7 @@ COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
 | 공개 화면 | `curl -s https://easydoc.kr/ \| grep -c '<h1'` | 1 이상 |
 | www 301 | `curl -sI https://www.easydoc.kr/` | 301 + `Location: https://easydoc.kr/` |
 | :80 301 | `curl -sI http://easydoc.kr/` | 301 + https apex |
-| chaebee 공존 | chaebee.net 의 기존 화면 | 전과 같다 |
+| 기존 서비스 공존 | 같은 서버의 기존 사이트 화면 | 전과 같다 |
 | OAuth 로그인 | 구글·카카오·네이버로 실제 로그인 | 끝까지 성공. `403 Invalid CORS request`가 보이면 `.env`의 공개 URL을 본다 |
 | Toss 카드 등록 콜백 | 외부에서 `https://easydoc.kr/api/payments/toss/billing/callback`이 도달하는지(운영자 1회 등록) | 도달. `state`·`authKey`가 로그에 남지 않는 것도 함께 확인 |
 | SMS(SENS) | 휴대폰 인증 1건 실발송 | 수신 |
@@ -586,7 +595,8 @@ ps -eo pid,rss,args --sort=-rss | head
 - easy-doc 배포 작업은 이 두 서비스를 건드리지 않는다. `bootstrap-server.sh`도 apache2를
   reload(graceful)만 하고 Tomcat·Next.js·MariaDB는 start/stop/restart하지 않는다.
 - 재부팅 뒤 확인 순서: `swapon --show` → `docker compose $COMPOSE ps`(5개 모두 Up) →
-  `curl -s https://easydoc.kr/api/health` → chaebee.net 화면. 새 셸이므로 `cd ~/project/easy-doc`과
+  `curl -s https://easydoc.kr/api/health` → 같은 서버의 기존 사이트 화면. 새 셸이므로
+  `cd ~/project/easy-doc`과
   `COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"`를 먼저 다시 정의한다.
 - `./docker_startup.sh restart`는 재부팅과 비슷한 다운타임을 만든다 — `down`(컨테이너·네트워크
   삭제, 볼륨 유지) 뒤 `up -d`다. 설정 반영만 필요하면 `up -d`를, `HostConfig`(메모리 상한·
@@ -654,7 +664,7 @@ Apache 쪽에서 `LogLevel`을 `debug`·`trace1` 이상으로 올리지 않는�
   열어 두어야 하므로(Apache가 그리로 프록시한다) 그 포트에 붙을 수 있는 주체는 `X-Real-IP`를
   위조할 수 있다 — §11의 경계 설명 참고. 그 범위가 운영자 혼자가 아니라면 접속기록의 신뢰
   수준을 운영자가 다시 판단해야 한다. 2026-12-10 운영자 답변: 셸·관리자 접근은 운영자 한
-  명이다. 같은 장비에서 운영자의 chaebee.net 서비스가 함께 돈다.
+  명이다. 같은 장비에서 운영자의 다른 서비스가 함께 돈다.
 - iwinv 콘솔에서 본 **인스턴스의 존.** 방침 §4의 "국외이전이 없습니다"가 이것에 기댄다.
   2026-12-10 운영자 답변: 국내 존이다. 인스턴스를 다른 존으로 옮기면 방침을 먼저 고친다.
 - 이관 당일의 `EASYDOC_RUNTIME_PROFILE`·`EASYDOC_WORKER_PROFILES_INCLUDE` 실제 값. 이
