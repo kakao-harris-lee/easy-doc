@@ -33,11 +33,13 @@ images=()
 
 usage() {
   cat <<'HELP'
-사용법: ship-images.sh [--target user@host] [--dry-run] [IMAGE ...]
+사용법: ship-images.sh [--target user@host] [--dry-run|-n] [--force] [IMAGE ...]
 지정한 Docker 이미지를 한 번에 전송하고 서버에서 적재합니다.
+대상을 생략하면 EASYDOC_SHIP_TARGET, 그것도 없으면 운영 서버 deploy@easydoc.kr로 보냅니다.
 이미지를 생략하면 BACKEND_IMAGE, FRONTEND_IMAGE, POSTGRES_BACKUP_IMAGE를 사용합니다.
 FRONTEND_IMAGE는 필수이며 백엔드와 백업 이미지의 기본 태그는 :local입니다.
 --dry-run은 연결 없이 대상과 이미지 이름을 표시합니다.
+--force는 옛 호출과의 호환용이며 아무 일도 하지 않습니다.
 HELP
 }
 

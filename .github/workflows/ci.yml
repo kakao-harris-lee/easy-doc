@@ -105,6 +105,8 @@ jobs:
           EASYDOC_SHIP_TARGET=ci@target.invalid "$SHIP" --dry-run easy-doc-backend:ci \
             | grep -Fx '전송 대상 ci@target.invalid'
           FRONTEND_IMAGE=easy-doc-frontend:ci "$SHIP" --dry-run | grep -Fx '  easy-doc-frontend:ci'
+          "$SHIP" --target=ci@target.invalid --force -n easy-doc-backend:ci \
+            | grep -Fx '전송 대상 ci@target.invalid'
           STUB="$(mktemp -d)"
           printf '#!/bin/sh\nprintf image-bytes\n' > "$STUB/docker"
           printf '#!/bin/sh\necho "$*" > "%s/ssh-args"\ncat > /dev/null\n' "$STUB" > "$STUB/ssh"
