@@ -11,12 +11,27 @@ compose.production.yml`)을 함께 쓴다 — 일회성 운영 명령도 예외�
 
 **서버 접속 이름은 `easydoc.kr`이다**(`ssh deploy@easydoc.kr` — 공인 DNS의 A 레코드가 이
 서버 115.68.192.50을 가리킨다). 2026-12-25 전의 기록에 나오는 `chaebee.net`은 같은 서버의 옛
-이름이고 지금은 풀리지 않는다. `easydoc.kr`로 ssh·scp·`ship-images.sh`를 돌리기 전에 **빌드
-호스트에서 그 이름이 이 서버로 풀리는지 먼저 본다** — `getent hosts easydoc.kr`의 주소가
-`dig +short easydoc.kr @1.1.1.1`과 달라서는 안 된다. 파일럿 때 쓰던 hosts 고정이 남은
-호스트에서는 `easydoc.kr`이 그 호스트 자신을 가리켜, 배포 명령이 운영 서버가 아니라 그
-호스트에서 돈다. DNS 전환(§6) 전의 단계도 이름이 아니라 IP로 접속한다 — 그때는
-`easydoc.kr`이 아직 옛 호스트를 가리킨다.
+이름이고 지금은 풀리지 않는다. 다만 서버의 Apache vhost 파일
+이름(`chaebee-net.conf`·`chaebeenet-ssl.conf`)에는 그 글자가 남아 있다 — 실제 파일
+이름이므로 고치지 않는다(§11).
+
+`easydoc.kr`로 ssh·scp·`ship-images.sh`를 돌리기 전에 **빌드 호스트에서 그 이름이 이 서버로
+풀리는지 먼저 본다** — `getent hosts easydoc.kr`가 115.68.192.50(아래 표의 공개 IP)을
+돌려줘야 한다. 다른 주소가 나오면 그 호스트가 이름을 가로채고 있는 것이다. 가로채는 자리는
+`/etc/hosts`일 수도 있고, WSL처럼 이름 풀이를 Windows에 맡기는 구성에서는 Windows의 hosts
+파일(`C:\Windows\System32\drivers\etc\hosts`)일 수도 있다 — 파일럿을 돌리던 빌드 호스트가 그
+경우로, `/etc/hosts`는 깨끗한데 이름이 그 호스트 자신으로 풀린다. `~/.ssh/config`에 그
+이름을 다시 정의한 `Host` 항목이 없는지도 함께 본다. 이 상태에서 이름을 쓰면 배포 명령이
+운영 서버가 아니라 빌드 호스트에서 돈다. ssh가 그 호스트에 그대로 붙으면 `ship-images.sh`는
+로컬과 "원격"이 같은 Docker라 이미지를 모두 "건너뜀(원격에 같은 내용의 이미지가 이미
+있습니다)"으로 끝내고 종료 코드 0을 낸다 — 전송이 한 건도 없는 결과는 성공으로 읽지 말고 이
+상태를 먼저 의심한다. **가로채는 항목을 지우기 전에는 이름을 쓰지 않고
+`--target deploy@115.68.192.50`(또는 `EASYDOC_SHIP_TARGET=deploy@115.68.192.50`)으로 IP를
+직접 준다.**
+
+이관 절차 가운데 §1·§2·§4.2의 복사는 IP로 적혀 있다 — DNS 전환(§6) 전에는 `easydoc.kr`이
+아직 옛 호스트를 가리키기 때문이다. §3의 적재는 이관 뒤에도 배포마다 다시 쓰는 단계라 기본
+대상(이름)으로 적었다. DNS 전환 전에 §3을 돌릴 때는 같은 이유로 `--target`에 IP를 준다.
 
 ## 서버 사실과 함께 도는 서비스
 
@@ -166,6 +181,9 @@ docker compose -f compose.yml build backend-api frontend
 # 백업 이미지는 ops/postgres-backup.* 가 바뀌었을 때만 다시 만든다(태그는 :local 고정)
 docker compose -f compose.yml -f compose.pilot.yml build postgres-backup
 
+# 대상은 기본값 deploy@easydoc.kr — 이 호스트에서 그 이름이 서버로 풀리는지 먼저 본다(머리말).
+# 다른 주소가 나오거나 DNS 전환(§6) 전이면 아래 두 명령에 --target deploy@115.68.192.50 을 붙인다.
+getent hosts easydoc.kr    # 115.68.192.50 이어야 한다
 ops/production/ship-images.sh --dry-run
 ops/production/ship-images.sh
 ```
@@ -596,8 +614,8 @@ ps -eo pid,rss,args --sort=-rss | head
   reload(graceful)만 하고 Tomcat·Next.js·MariaDB는 start/stop/restart하지 않는다.
 - 재부팅 뒤 확인 순서: `swapon --show` → `docker compose $COMPOSE ps`(5개 모두 Up) →
   `curl -s https://easydoc.kr/api/health` → 같은 서버의 기존 사이트 화면. 새 셸이므로
-  `cd ~/project/easy-doc`과
-  `COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"`를 먼저 다시 정의한다.
+  `cd ~/project/easy-doc`과 `COMPOSE="-f compose.yml -f compose.pilot.yml -f
+  compose.production.yml"`를 먼저 다시 정의한다.
 - `./docker_startup.sh restart`는 재부팅과 비슷한 다운타임을 만든다 — `down`(컨테이너·네트워크
   삭제, 볼륨 유지) 뒤 `up -d`다. 설정 반영만 필요하면 `up -d`를, `HostConfig`(메모리 상한·
   `oom_score_adj`) 변경에는 `restart`를 쓴다. `reset`은 production 모드에서 거부된다.

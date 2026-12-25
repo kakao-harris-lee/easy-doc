@@ -55,7 +55,7 @@
 
 ### 2.2 전환 절차 (운영 서버에서 운영자가 실행)
 
-모든 명령은 `deploy@easydoc.kr:~/project/easy-doc`에서 세 파일을 함께 쓴다.
+모든 명령은 운영 서버의 `~/project/easy-doc`에서 세 파일을 함께 쓴다.
 
 ```bash
 cd ~/project/easy-doc
