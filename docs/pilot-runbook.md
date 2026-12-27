@@ -139,9 +139,9 @@ Compose 파일을 함께 사용한다. `auto` 또는 미설정 상태에서도 �
 파일럿 오버레이는 브라우저가 POST에 보내는 `Origin`을 위해 `https://easydoc.kr`과
 `https://www.easydoc.kr`을 백엔드 CORS 허용 목록으로 주입한다. 이 값이 빠지면 브라우저의
 OAuth 시작 요청 등이 `403 Invalid CORS request`로 거절되지만 Origin 없는 `curl`은 200이라
-단순 health 확인만으로는 발견되지 않는다. www는 호스트 nginx에서 apex로 301 되므로 www
-Origin이 실제로 오는 경우는 없어야 하지만, 아직 www를 들고 있는 북마크·링크의 전환
-기간용으로 항목을 남긴다.
+단순 health 확인만으로는 발견되지 않는다. www는 페이지를 서빙하지 않는다 — `http://www`는
+apex로 301 되고 `https://www`는 인증서에 www 이름이 없어 TLS에서 끊긴다. 그래서 www
+Origin이 브라우저에서 실제로 올 일은 없고, 허용 목록의 www 항목은 쓰이지 않은 채 남아 있다.
 Docker 서비스가 부팅 시 활성화되어 있으면 서버 재부팅 뒤 컨테이너도 자동으로 복구된다.
 운영 중 `docker compose down`을 실행하면 컨테이너 자체가 없어져 자동 복구되지 않으므로,
 일시 중단에는 `stop` 대신 가급적 재배포 명령의 `up -d`를 사용한다.
@@ -923,7 +923,9 @@ docker compose -f compose.yml -f compose.pilot.yml exec frontend ls /usr/share/n
 
 저장소의 미러 파일 `ops/nginx/easydoc.kr.conf`가 적용할 내용의 기준이다 — 손으로 스니펫을
 끼워 넣지 않고 이 파일을 설치하거나 같은 diff를 적용한다. `www.easydoc.kr`을 apex로 301
-보내는 전용 443 server 블록이 들어 있다. 설치·검증 명령은 위 「배포」 절과 같다.
+보내는 전용 443 server 블록이 들어 있다 — 다만 인증서에 www 이름이 없어 인증서를 검증하는
+클라이언트는 그 블록에 닿지 못하고, www가 실제로 넘어가는 길은 80 server 블록의 301이다.
+설치·검증 명령은 위 「배포」 절과 같다.
 
 ```bash
 sudo install -m 644 ops/nginx/easydoc.kr.conf /etc/nginx/sites-available/easydoc_kr
@@ -938,9 +940,9 @@ curl -s https://easydoc.kr/ | grep -c '<h1'
 curl -s https://easydoc.kr/guide | grep -c noindex
 curl -sI https://easydoc.kr/robots.txt
 curl -sI https://easydoc.kr/sitemap.xml
-curl -sI https://www.easydoc.kr/
+curl -sI http://www.easydoc.kr/
 ```
 
-예상 결과: 첫 번째 1 이상(본문 제목), 두 번째 1(SPA 셸에만 noindex), 셋째·넷째 200(정적 파일), 다섯째 301 + Location 헤더에 `https://easydoc.kr/`.
+예상 결과: 첫 번째 1 이상(본문 제목), 두 번째 1(SPA 셸에만 noindex), 셋째·넷째 200(정적 파일), 다섯째 301 + Location 헤더에 `https://easydoc.kr/`(www는 http로 본다 — 인증서에 www 이름이 없어 `https://www`는 301 전에 TLS에서 끊긴다).
 
 `/guide`, `/terms`, `/privacy`, `/login`, `/signup`은 의도적으로 색인 대상에서 제외되며, 후속 계획은 계획 파일 §8을 참고한다.

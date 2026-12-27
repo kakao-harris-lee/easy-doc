@@ -448,8 +448,9 @@ DNS 전환 전에 공개 Host로 미리 확인한다(응답하는 서버는 새 
 
 ```bash
 curl --fail --silent --resolve 'easydoc.kr:443:115.68.192.50' https://easydoc.kr/api/health
-curl -s -o /dev/null -w '%{http_code}\n' --resolve 'www.easydoc.kr:443:115.68.192.50' \
-  https://www.easydoc.kr/        # 301
+# www는 http로 확인한다 — 인증서에 www 이름이 없어 https://www 는 TLS에서 끊긴다(§7).
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' --resolve 'www.easydoc.kr:80:115.68.192.50' \
+  http://www.easydoc.kr/         # 301 https://easydoc.kr/
 ```
 
 ## 6. DNS 전환
@@ -482,7 +483,7 @@ COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
 | --- | --- | --- |
 | health | `curl -s https://easydoc.kr/api/health` | `database`·`queue` 모두 true |
 | 공개 화면 | `curl -s https://easydoc.kr/ \| grep -c '<h1'` | 1 이상 |
-| www 301 | `curl -sI https://www.easydoc.kr/` | 301 + `Location: https://easydoc.kr/` |
+| www 301 | `curl -sI http://www.easydoc.kr/` | 301 + `Location: https://easydoc.kr/`. https가 아니라 **http**로 본다(표 아래) |
 | :80 301 | `curl -sI http://easydoc.kr/` | 301 + https apex |
 | 기존 서비스 공존 | 같은 서버의 기존 사이트 화면 | 전과 같다 |
 | OAuth 로그인 | 구글·카카오·네이버로 실제 로그인 | 끝까지 성공. `403 Invalid CORS request`가 보이면 `.env`의 공개 URL을 본다 |
@@ -492,6 +493,22 @@ COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
 | 백업 | `docker compose $COMPOSE ps postgres-backup` 과 `ls -l backups/postgres/` | healthy, `latest.dump` 생성 |
 | 로그 | `docker compose $COMPOSE logs --tail=50 backend-api backend-worker` | 기동 완료, ERROR 없음 |
 | API 직접 | `docker compose $COMPOSE exec backend-api curl -s http://localhost:8100/health` | 같은 결과(호스트 포트는 열려 있지 않다) |
+
+**www는 http 301로만 apex에 보낸다(운영자 결정 2026-10-02, 2026-12-27 재확인 — www 인증서를
+두지 않는다. 배경은 `docs/plans/2026-10-02-search-engine-exposure.md` 머리말).**
+§1에서 복사하는 GoGetSSL 인증서에는 이름이 `easydoc.kr` 하나만 있다(SAN `DNS:easydoc.kr`).
+그래서 `https://www.easydoc.kr/`은 301을 받기 전에 TLS 단계에서 인증서 이름 불일치로 끊긴다 —
+브라우저는 경고 화면을 띄우고 `curl`은 종료 코드 60이다. 443의 www vhost도 301을 내도록
+설정돼 있지만(`curl -k`로 보인다) 인증서를 검증하는 클라이언트는 거기까지 가지 못한다.
+`http://www.easydoc.kr/…`은 :80 vhost가 경로와 query string을 유지한 채
+`https://easydoc.kr/…`로 301 보낸다. 두 가지를 지킨다.
+
+- 안내문·링크·외부 서비스 등록에는 `https://easydoc.kr`만 적는다. `https://www.…` 링크는
+  www 이름이 든 인증서를 두지 않는 한 서버 쪽에서 고칠 방법이 없다 — 서버가 응답을 보내기
+  전에 끊긴다.
+- 응답에 HSTS(`Strict-Transport-Security`)를 넣게 되더라도 `includeSubDomains`는 붙이지
+  않는다. 붙이면 apex를 한 번 다녀간 브라우저가 `http://www`를 https로 올려 이 301에 닿지
+  못한다.
 
 새 서버의 **공개 IP가 바뀌었다**는 사실이 외부 연동에 영향을 주는지는 이 문서에서
 **확인하지 않았다.** 최소한 아래 셋은 전환 직후에 실제로 한 번씩 돌려 본다 — Toss·SENS·SMTP
