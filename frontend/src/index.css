@@ -244,33 +244,6 @@ html[data-theme='dark'] {
     overflow-wrap: anywhere;
   }
 
-  .landing-glow {
-    @apply pointer-events-none absolute rounded-full blur-xl;
-    background-color: var(--landing-lime);
-    opacity: 0.32;
-  }
-  .landing-glow-start {
-    @apply left-0 top-12 size-16;
-  }
-  .landing-glow-end {
-    @apply right-0 bottom-10 size-24;
-  }
-  html[data-theme='dark'] .landing-glow {
-    opacity: 0.16;
-  }
-
-  .landing-flow-image-dark {
-    display: none;
-  }
-
-  html[data-theme='dark'] .landing-flow-image-light {
-    display: none;
-  }
-
-  html[data-theme='dark'] .landing-flow-image-dark {
-    display: block;
-  }
-
   /*
    * 랜딩 전용 필라인(pilain.co.kr) 참조 스코프 (DESIGN.md §6.8).
    *
@@ -289,25 +262,23 @@ html[data-theme='dark'] {
     --landing-muted: var(--muted-foreground);
     --landing-line: var(--border);
     --landing-lime: var(--lime);
-    --landing-lime-dark: var(--lime-dark);
     --landing-lime-ink: var(--lime-ink);
-    --landing-lime-soft: var(--lime-soft);
 
     background-color: var(--landing-bg);
     box-shadow: 0 0 0 100vmax var(--landing-bg);
     /* 상하로는 앱 바·푸터 경계까지만, 좌우로는 뷰포트 끝까지 펼친다. */
     clip-path: inset(-1.5rem -100vmax);
     color: var(--landing-ink);
-    letter-spacing: -0.01em;
     word-break: keep-all;
     overflow-wrap: anywhere;
   }
 
-  /* 히어로 제목 — 56px/800/-0.035em, 모바일 36px. page-title 뒤에 정의해 이긴다. */
+  /* 히어로 제목 — 56px/700/-0.02em, 모바일 36px. page-title 뒤에 정의해 이긴다. */
   .landing-hero-title {
     font-size: clamp(2.25rem, 1.35rem + 3.6vw, 3.5rem);
     line-height: 1.24;
-    letter-spacing: -0.035em;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     word-break: keep-all;
     overflow-wrap: break-word;
   }
@@ -315,13 +286,18 @@ html[data-theme='dark'] {
   .landing-root h2.section-title {
     font-size: clamp(1.5rem, 1.32rem + 0.9vw, 2rem);
     line-height: 1.3;
+    font-weight: 700;
+    letter-spacing: -0.01em;
     word-break: keep-all;
     overflow-wrap: break-word;
   }
 
-  /* 제목 안 라임 하이라이트 — 줄이 바뀌어도 상자가 이어지게 clone으로 그린다. */
+  /*
+   * 라임 형광펜 — 제목의 한 구절과 히어로 예시에서 쉽게 바꾼 낱말에 긋는다.
+   * 줄이 바뀌어도 상자가 이어지게 clone으로 그린다.
+   */
   .landing-highlight {
-    border-radius: 10px;
+    border-radius: max(4px, 0.18em);
     padding: 0 0.18em;
     background-color: var(--landing-lime);
     color: var(--landing-lime-ink);
@@ -329,24 +305,15 @@ html[data-theme='dark'] {
     box-decoration-break: clone;
   }
 
-  /* 섹션 제목 위에 놓는 짧은 맥락 라벨 */
-  .landing-eyebrow {
-    font-size: 0.875rem;
-    line-height: 1.5;
-    font-weight: 700;
-    letter-spacing: 0.01em;
-    color: var(--landing-muted);
-  }
-
   /* pill 버튼 — 최소 48px 터치 영역, 눌림 1px 피드백. 호버 전환은 §12의 150ms다. */
   .landing-btn {
     @apply inline-flex min-h-12 items-center justify-center gap-2 px-6 text-[15px] font-semibold;
     border-radius: 999px;
     transition:
-      background-color 150ms,
-      color 150ms,
-      border-color 150ms,
-      transform 100ms;
+      background-color 150ms ease-out,
+      color 150ms ease-out,
+      border-color 150ms ease-out,
+      transform 100ms ease-out;
   }
   .landing-btn:active {
     transform: translateY(1px);
@@ -375,31 +342,27 @@ html[data-theme='dark'] {
     border-radius: 20px;
     background-color: var(--landing-surface);
   }
-  .landing-plan-card {
-    border: 1px solid var(--landing-line);
-    border-radius: 16px;
-    background-color: var(--landing-surface);
-  }
-  /* 바꾼 뒤 문장이 놓이는 라임 면과 그 위의 아이콘 동그라미. */
-  .landing-example-result {
-    background-color: var(--landing-lime-soft);
-  }
-  .landing-example-icon {
-    background-color: var(--landing-lime);
-    color: var(--landing-lime-ink);
-  }
-  .landing-text-lime-ink {
-    color: var(--landing-lime-ink);
-  }
-  /* 다크에서는 라임 면·크림이 어두워지므로 라임 글자로 뒤집는다. */
-  html[data-theme='dark'] .landing-text-lime-ink {
-    color: var(--landing-lime);
-  }
   .landing-text-ink-2 {
     color: var(--landing-ink-2);
   }
   .landing-divide {
     border-color: var(--landing-line);
+  }
+  /* 바꾸기 전 문장에서 어려운 표현을 가리키는 점선 밑줄. */
+  .landing-hard {
+    text-decoration: underline dotted var(--landing-muted);
+    text-underline-offset: 0.3em;
+  }
+  /* 쉬운 글 초안 문장 — 히어로 예시에서 가장 크게 읽히는 글. */
+  .landing-example-text {
+    font-size: clamp(1.125rem, 1rem + 0.5vw, 1.25rem);
+    line-height: 1.7;
+    font-weight: 600;
+    color: var(--landing-ink);
+  }
+  /* 요금표 행 사이의 가는 구분선. */
+  .landing-plan-list > li + li {
+    border-top: 1px solid var(--landing-line);
   }
 
   /*
@@ -408,7 +371,7 @@ html[data-theme='dark'] {
    */
   .landing-band {
     border: 1px solid rgba(247, 245, 239, 0.14);
-    border-radius: 24px;
+    border-radius: 20px;
     background-color: #131109;
     color: #f7f5ef;
   }
@@ -419,6 +382,18 @@ html[data-theme='dark'] {
     color: rgba(247, 245, 239, 0.8);
     font-size: 0.9375rem;
     line-height: 1.65;
+  }
+  .landing-band-divide {
+    border-color: rgba(247, 245, 239, 0.14);
+  }
+  /* 단계 번호 — 잉크 밴드 위의 옅은 크림. 라임은 형광펜 표시에만 쓴다. */
+  .landing-band-step {
+    flex-shrink: 0;
+    font-size: 1.5rem;
+    line-height: 1;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: rgba(247, 245, 239, 0.6);
   }
 
   .skip-link {

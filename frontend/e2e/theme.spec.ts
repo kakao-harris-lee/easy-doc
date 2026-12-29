@@ -1140,8 +1140,8 @@ test.describe('테마 디자인 브라우저 검증', () => {
             await expectTextContrast(warning)
             await expectTextContrast(warning.locator('svg'), 3)
             const examples = page.getByRole('region', { name: '문서 예시 살펴보기' })
-            await expectTextContrast(examples.getByText(/가정통신문부터/))
-            await expectTextContrast(page.getByText('쉬운 글 변환 AI', { exact: true }))
+            await expectTextContrast(examples.getByText(/가정통신문·고객 안내문·제품 설명 예시를/))
+            await expectTextContrast(page.locator('mark.landing-highlight').first())
             await expectTextContrast(page.getByText(/카드 등록 없이 체험 5크레딧/))
             const heroExample = page.getByRole('link', { name: '문서 예시 보기', exact: true })
             await expect(heroExample).toHaveAttribute('href', '/examples')
@@ -1155,11 +1155,6 @@ test.describe('테마 디자인 브라우저 검증', () => {
             await expectTextContrast(start)
             await expectTextContrast(guide)
             await expectBorderContrast(guide)
-            const glowOpacity = await page
-              .locator('.landing-glow')
-              .first()
-              .evaluate((element) => getComputedStyle(element).opacity)
-            expect(glowOpacity).toBe(theme === 'dark' ? '0.16' : '0.32')
           }
           if (path === '/guide') {
             await expectTextContrast(page.locator('.guide-page blockquote'))

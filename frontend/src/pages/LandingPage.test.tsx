@@ -16,18 +16,13 @@ function renderLanding() {
 }
 
 describe('랜딩 화면', () => {
-  it('누구를 위한 도구인지와 문서 변환 이미지를 보여 준다', () => {
+  it('누구를 위한 도구인지 제목과 정체성 문장으로 보여 준다', () => {
     renderLanding()
 
     expect(
       screen.getByRole('heading', {
         name: '어려운 글을 누구나 읽기 쉬운 글로',
         level: 1,
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('img', {
-        name: '복잡한 문서가 짧고 읽기 쉬운 문장으로 바뀌는 모습',
       }),
     ).toBeInTheDocument()
     expect(screen.getByText(SERVICE_DEFINITION)).toBeInTheDocument()
@@ -61,71 +56,115 @@ describe('랜딩 화면', () => {
     )
   })
 
-  it('초안 경고는 주황 아이콘과 기본 본문색을 사용한다', () => {
-    renderLanding()
+  it('장식용 일러스트와 반복되는 라벨을 두지 않는다', () => {
+    const { container } = renderLanding()
 
-    const notice = screen.getByRole('note')
+    expect(screen.queryAllByRole('img')).toHaveLength(0)
+    expect(container.querySelector('.landing-glow')).toBeNull()
+    expect(container.textContent).not.toContain('쉬운 글 변환 AI')
+    expect(container.textContent).not.toContain('이 서비스가 하는 일')
+    expect(container.textContent).not.toContain('월 정기결제 상품 안내')
+    expect(container.textContent).not.toContain('일상부터 학습과 업무까지')
+  })
+
+  it('첫 화면이 바꾸기 전후 예시를 직접 보여 준다', () => {
+    const { container } = renderLanding()
+    const hero = container.querySelector('header')!
+
+    const example = within(hero).getByRole('region', { name: '뜻은 그대로, 문장은 쉽게' })
+    expect(example).toHaveClass('landing-card')
+    expect(
+      within(example).getByRole('heading', { name: '뜻은 그대로, 문장은 쉽게', level: 2 }),
+    ).toBeInTheDocument()
+
+    // 문장이 인라인 요소로 쪼개져 있으므로 요소 전체의 텍스트로 본다.
+    const figures = example.querySelectorAll('figure')
+    expect(figures).toHaveLength(2)
+    expect(figures[0]).toHaveTextContent(
+      '행사 참여를 희망하는 경우 신청 기한 내에 온라인 신청서를 제출하여야 합니다.',
+    )
+    // 바꾸기 전 면은 검수 화면의 원문 패널과 같은 토큰을 쓴다 — 다크에서도 카드와 갈린다.
+    expect(figures[0]).toHaveClass('bg-secondary')
+    expect(figures[1]).toHaveTextContent(
+      '행사에 참여하려면 신청 기간 안에 온라인 신청서를 보내세요.',
+    )
+  })
+
+  it('라임은 제목 한 구절과 바꾼 낱말에만 쓰는 형광펜이다', () => {
+    const { container } = renderLanding()
+
+    const draft = screen.getByText('쉬운 글 초안').closest('figure')!
+    const highlighted = Array.from(draft.querySelectorAll('.landing-highlight'))
+    expect(highlighted.map((word) => word.textContent)).toEqual([
+      '참여하려면',
+      '기간 안에',
+      '보내세요',
+    ])
+    // 바꾼 낱말은 장식 span 이 아니라 <mark> 다 — 낭독기도 강조로 읽는다.
+    highlighted.forEach((word) => {
+      expect(word.tagName).toBe('MARK')
+    })
+    // 제목 한 구절 + 바꾼 낱말 셋. 그 밖에는 라임을 쓰지 않는다.
+    expect(container.querySelectorAll('.landing-highlight')).toHaveLength(4)
+  })
+
+  it('초안 경고는 예시 바로 아래에서 주황 아이콘과 기본 본문색을 쓴다', () => {
+    const { container } = renderLanding()
+    const hero = container.querySelector('header')!
+
+    const notice = within(hero).getByRole('note')
     expect(notice).toHaveTextContent(DRAFT_NOTICE)
     expect(notice).toHaveClass('notice-warning')
     expect(notice).not.toHaveClass('text-warning')
     expect(notice.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
   })
 
-  it('어떤 문서를 넣고 넣지 않는지 칩으로 보여 준다', () => {
+  it('어떤 문서를 넣고 넣지 않는지 문서 예시 구역 안에서 칩으로 보여 준다', () => {
     renderLanding()
 
-    expect(screen.getByRole('heading', { name: '일상부터 학습과 업무까지' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '이런 문서에 맞습니다' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '이런 문서는 넣지 마세요' })).toBeInTheDocument()
+    const examples = screen.getByRole('region', { name: '문서 예시 살펴보기' })
+    const fitHeading = within(examples).getByRole('heading', {
+      name: '이런 문서에 맞습니다',
+      level: 3,
+    })
+    const skipHeading = within(examples).getByRole('heading', {
+      name: '이런 문서는 넣지 마세요',
+      level: 3,
+    })
+    const fitList = fitHeading.nextElementSibling as HTMLElement
+    const skipList = skipHeading.nextElementSibling as HTMLElement
 
-    expect(screen.getByText('학교 가정통신문')).toBeInTheDocument()
-    expect(screen.getByText('서비스 이용 안내')).toBeInTheDocument()
-    expect(
-      within(screen.getByRole('region', { name: '일상부터 학습과 업무까지' })).getByText(
-        '제품 설명',
-      ),
-    ).toBeInTheDocument()
-    expect(screen.getByText('개인정보가 담긴 글')).toBeInTheDocument()
+    expect(within(fitList).getByText('학교 가정통신문')).toBeInTheDocument()
+    expect(within(fitList).getByText('서비스 이용 안내')).toBeInTheDocument()
+    expect(within(fitList).getByText('제품 설명')).toBeInTheDocument()
+    expect(within(fitList).getByText('행사 공지')).toBeInTheDocument()
+    expect(within(skipList).getByText('개인정보가 담긴 글')).toBeInTheDocument()
+    expect(within(skipList).getByText('외부에 공개하지 않는 내부 문서')).toBeInTheDocument()
     expect(screen.queryByText('원문 없이 새로 쓸 글')).not.toBeInTheDocument()
-    expect(screen.getByText('외부에 공개하지 않는 내부 문서')).toBeInTheDocument()
 
     expect(
-      screen.getByText('원문에 있는 내용만 쉬운 글로 바꾸는 것이 목표입니다.'),
+      within(examples).getByText('원문에 있는 내용만 쉬운 글로 바꾸는 것이 목표입니다.'),
     ).toBeInTheDocument()
   })
 
-  it('변환 예시와 문서 작업 흐름을 보여 준다', () => {
+  it('문서 작업 흐름은 세 단계와 형식 안내 한 문장이다', () => {
     renderLanding()
 
-    expect(screen.getByRole('heading', { name: '뜻은 그대로, 문장은 쉽게' })).toBeInTheDocument()
-    expect(screen.getByText(/행사 참여를 희망하는 경우/)).toBeInTheDocument()
-    expect(screen.getByText(/행사에 참여하려면 신청 기간 안에/)).toBeInTheDocument()
-    expect(screen.getByText(/결과는 직접 확인하고 고칠 수 있습니다/)).toBeInTheDocument()
-    expect(
-      screen.getByRole('heading', { name: '쉬운 글 만들기부터 문서로 저장하기까지' }),
-    ).toBeInTheDocument()
-  })
-
-  it('핵심 예시만 라임 강조를 쓰고 설명 카드와 일러스트 번짐은 낮춘다', () => {
-    const { container } = renderLanding()
-
-    const example = screen.getByRole('region', { name: '뜻은 그대로, 문장은 쉽게' })
-    const fit = screen.getByRole('region', { name: '일상부터 학습과 업무까지' })
     const workflow = screen.getByRole('region', {
       name: '쉬운 글 만들기부터 문서로 저장하기까지',
     })
-    const simplified = screen.getByText(/행사에 참여하려면 신청 기간 안에/).closest('figure')
-
-    expect(example).toHaveClass('landing-card')
-    expect(example).not.toHaveClass('shadow-card')
-    expect(fit).not.toHaveClass('shadow-card')
+    const steps = within(within(workflow).getByRole('list')).getAllByRole('listitem')
+    expect(steps).toHaveLength(3)
     expect(workflow).not.toHaveClass('shadow-card')
-    expect(simplified).toHaveClass('landing-example-result')
-    expect(simplified).not.toHaveClass('bg-selection')
-    expect(container.querySelectorAll('.landing-glow')).toHaveLength(2)
-    expect(container.querySelector('.landing-glow')).toHaveClass('landing-glow', 'blur-xl')
-    expect(container.querySelector('.landing-glow')).not.toHaveClass('opacity-40')
-    expect(container.querySelector('.landing-glow')).not.toHaveClass('blur-2xl')
+    expect(
+      within(workflow).getByText(
+        'DOCX·HWPX도 줄바꿈·표·쪽 배치가 달라질 수 있고, PDF는 원본 서식을 유지하지 않습니다.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(workflow).queryByText(/구형 HWP·DOC는/)).not.toBeInTheDocument()
+
+    const numerals = workflow.querySelectorAll('.landing-band-step')
+    expect(Array.from(numerals).map((numeral) => numeral.textContent)).toEqual(['1', '2', '3'])
   })
 
   it('첫 화면은 체험과 예시로, 마지막 구역은 가입과 이용 가이드로 보낸다', () => {
@@ -133,10 +172,13 @@ describe('랜딩 화면', () => {
     const article = screen.getByRole('article')
     const hero = container.querySelector('header')!
     const examples = screen.getByRole('region', { name: '문서 예시 살펴보기' })
+    const workflow = screen.getByRole('region', {
+      name: '쉬운 글 만들기부터 문서로 저장하기까지',
+    })
+    const plans = screen.getByRole('region', { name: '월 정기결제 플랜' })
     const finalActions = screen.getByRole('region', { name: '내 문서를 쉬운 글로 바꿔 보세요' })
 
-    expect(article.firstElementChild).toBe(hero)
-    expect(hero.nextElementSibling).toBe(examples)
+    expect(Array.from(article.children)).toEqual([hero, examples, workflow, plans, finalActions])
     expect(within(hero).getByRole('link', { name: '무료로 체험하기' })).toHaveAttribute(
       'href',
       '/signup',
@@ -149,13 +191,6 @@ describe('랜딩 화면', () => {
       'href',
       '/examples',
     )
-    expect(
-      within(examples).getByRole('heading', { name: '뜻은 그대로, 문장은 쉽게', level: 3 }),
-    ).toBeVisible()
-    expect(examples.nextElementSibling).toBe(
-      screen.getByRole('region', { name: '쉬운 글 만들기부터 문서로 저장하기까지' }),
-    )
-    expect(article.lastElementChild).toBe(finalActions)
     expect(within(finalActions).getByRole('link', { name: '무료로 시작하기' })).toHaveAttribute(
       'href',
       '/signup',
@@ -164,15 +199,16 @@ describe('랜딩 화면', () => {
       'href',
       '/guide',
     )
+    expect(finalActions).not.toHaveClass('bg-accent')
   })
 
   it('공개 요금 안내가 세 플랜의 실제 가격표와 이용 조건을 보여 준다', () => {
     renderLanding()
 
     const section = screen.getByRole('region', { name: '월 정기결제 플랜' })
-    const cards = within(
-      within(section).getByRole('list', { name: '월 정기결제 플랜 가격' }),
-    ).getAllByRole('listitem')
+    const table = within(section).getByRole('list', { name: '월 정기결제 플랜 가격' })
+    const cards = within(table).getAllByRole('listitem')
+    expect(table).toHaveClass('landing-card')
     expect(cards).toHaveLength(3)
     expect(TARGET_PLANS.map((plan) => plan.id)).toEqual(['start', 'basic', 'pro'])
     TARGET_PLANS.forEach((plan, index) => {
@@ -189,6 +225,12 @@ describe('랜딩 화면', () => {
     TARGET_PLANS[0]?.features.forEach((feature) => {
       expect(section).toHaveTextContent(feature.label)
     })
+    expect(
+      within(section).getByRole('heading', { name: '세 플랜 공통 기능', level: 3 }),
+    ).toBeInTheDocument()
+    expect(
+      within(section).getByRole('heading', { name: '이용 조건', level: 3 }),
+    ).toBeInTheDocument()
     expect(section).toHaveTextContent('결제 승인일부터 한 달')
     expect(section).toHaveTextContent('매월 자동 결제')
     expect(section).toHaveTextContent('플랜·사용량 화면에서 구독 갱신 중단')
