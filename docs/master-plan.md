@@ -273,7 +273,7 @@ v1 기획의 MVP는 물론, 아래 P0 전체(11개)도 "정식 출시" 기준이
 1. **의존성 잠금 (Gradle)**: `dependencyLocking`으로 재현 가능한 빌드. 전이 의존성이 조용히 올라가는 것을 락파일로 막는다.
 2. **엄격한 타입 (Kotlin 컴파일러 + `allWarningsAsErrors`)**: 모든 함수 시그니처와 API 입출력에 타입 필수. API 입출력은 Kotlin data class(요청/응답 DTO)로 표현한다.
 3. **코드 규격화 (ktlint + detekt)**: 포맷·린트·정적 분석 단일화. *(스타일 통일 도구이며 논리 오류를 막는 도구는 아님 — 논리 오류는 테스트가 담당)*
-4. **CI/CD (Compose + GitHub Actions)**: `compose.yml`은 PostgreSQL·migrate·API·worker·frontend 전체 런타임을, `compose.ci.yml`은 `backend-check`·`frontend-check` 검증 서비스를 추가한다. CI는 두 Compose 모델의 유효성과 독립 프로젝트 게이트, Playwright E2E를 확인한다. CD는 같은 Compose build 정의로 backend/frontend 이미지를 GHCR에 게시한다. 실제 환경 배포는 대상 인프라가 결정된 뒤 추가한다. **Kotlin 골든셋 평가기는 아직 backlog다.**
+4. **CI/CD (Compose + GitHub Actions)**: `compose.yml`은 PostgreSQL·migrate·API·worker·frontend 전체 런타임을, `compose.ci.yml`은 `backend-check`·`frontend-check` 검증 서비스를 추가한다. CI는 두 Compose 모델의 유효성과 독립 프로젝트 게이트, Playwright E2E를 확인한다. CD는 같은 Compose build 정의로 backend/frontend 이미지를 GHCR에 게시한다(`cd.yml`, 실행 이력 없음). 운영 서버(easydoc.kr) 배포는 레지스트리를 쓰지 않는다 — 수동 실행 워크플로 `.github/workflows/deploy.yml`이 `main`에서 CI가 통과한 커밋의 이미지를 러너에서 빌드해 SSH로 싣고 `ops/production/deploy.sh`가 서버에서 바꿔 띄운다(2026-12-30, 절차는 `docs/production-runbook.md` §13). 손으로 빌드해 싣는 §3은 예비 경로로 남긴다. **Kotlin 골든셋 평가기는 아직 backlog다.**
 
 **검증 기준**: 판정 기준은 **요구사항·정책(3장)·공개 API 계약 충족**이다. API 계약도 개선할 수 있지만, 변경 기록과 Kotlin 소비자·React 소비자를 같은 변경 단위로 맞춰야 한다. 마스킹 선행처럼 정책 자체가 순서를 정한 불변식은 구현 선택으로 완화할 수 없다.
 

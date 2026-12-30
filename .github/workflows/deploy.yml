@@ -1,0 +1,229 @@
+name: 배포
+
+# 사람이 Actions 화면에서 직접 실행할 때만 돈다. 푸시·머지로는 돌지 않는다.
+# 준비할 값과 되돌리기는 docs/production-runbook.md §13.
+#
+# 이 저장소는 공개다 — 서버 주소·계정·경로는 production 환경의 Secret 이고,
+# 로그에 `.env` 값과 컨테이너 로그를 싣지 않는다(`compose config` 는 언제나 `--quiet`).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 배포할 커밋. main 에서 CI 가 통과한 커밋만 받는다(되돌릴 때는 이전 머지 커밋의 SHA)
+        required: true
+        default: main
+      services:
+        description: 바꿔 띄울 범위. frontend 는 프런트 컨테이너만, all 은 백엔드까지 바꾼다
+        required: true
+        type: choice
+        options:
+          - all
+          - frontend
+        default: all
+      confirm:
+        description: 확인용으로 easydoc.kr 을 그대로 적는다
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://easydoc.kr
+    steps:
+      - name: 입력 확인
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          REF: ${{ inputs.ref }}
+        run: |
+          [ "$CONFIRM" = easydoc.kr ] || { echo "::error::확인 칸에 easydoc.kr 을 적어야 배포한다"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::워크플로는 main 에서만 실행한다(Use workflow from: main)"; exit 1; }
+          case $REF in
+            -*) echo "::error::배포할 커밋은 - 로 시작할 수 없다"; exit 1 ;;
+          esac
+          [[ $REF =~ ^[0-9A-Za-z._/-]+$ ]] \
+            || { echo "::error::배포할 커밋은 브랜치 이름이나 SHA 꼴이어야 한다"; exit 1; }
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: main에 들어간 커밋인지
+        id: commit
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::main 에 머지된 커밋만 배포한다"; exit 1; }
+          tag="$(TZ=Asia/Seoul date +%Y%m%d)-$(git rev-parse --short=8 HEAD)"
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "tag=$tag"
+            echo "frontend_image=easy-doc-frontend:$tag"
+            echo "backend_image=easy-doc-backend:$tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: CI가 통과한 커밋인지
+        # 백엔드 이미지는 러너에서 띄워 보지 않는다(암호화 키가 Gradle 태스크에서 온다).
+        # 대신 그 커밋의 CI 가 main 에서 통과했는지를 조건으로 삼는다.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          count=$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&branch=main&status=success&per_page=1" \
+            --jq .total_count)
+          [ "${count:-0}" -ge 1 ] || {
+            echo "::error::main 에서 CI 가 통과한 커밋만 배포한다. CI 가 끝나기를 기다리거나 머지 커밋의 SHA 를 고른다"
+            exit 1
+          }
+
+      - name: SSH 준비
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          for name in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DEPLOY_USER DEPLOY_PATH; do
+            [ -n "${!name}" ] || { echo "::error::production 환경에 $name Secret 이 없다"; exit 1; }
+          done
+          install -d -m 700 ~/.ssh
+          # 이 단계가 쓰는 세 파일 모두 0600 으로 만든다(ssh 는 느슨한 권한의 설정을 거부한다).
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host deploy
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            Port ${DEPLOY_PORT:-22}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+
+      - name: 서버 상태 확인과 프런트 빌드 플래그
+        # 프런트 이미지에는 Vite 기능 플래그가 박힌다. 서버의 `.env` 에 적힌 값으로 빌드해야
+        # 서버 접수 범위와 화면 선택지가 어긋나지 않는다. preflight 는 그 값만 표준출력으로 낸다.
+        # 옛 커밋으로 되돌릴 때도 스크립트는 워크플로를 실행한 main 의 것을 쓴다.
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          SERVICES: ${{ inputs.services }}
+        run: |
+          # 원격 명령줄은 러너에서 %q 로 따옴표를 붙여 만든다(SC2029 는 그 의도대로다).
+          # shellcheck disable=SC2029
+          git show "$GITHUB_SHA:ops/production/deploy.sh" \
+            | ssh deploy "bash -s -- $(printf '%q ' preflight "$DEPLOY_PATH" "$SHA" "$SERVICES")" \
+            > "$RUNNER_TEMP/preflight-flags.env"
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            case $line in
+              EASYDOC_READING_LEVEL_EXTRA_EASY_ENABLED=true | EASYDOC_READING_LEVEL_EXTRA_EASY_ENABLED=false | EASYDOC_READING_LEVEL_MIDDLE_SCHOOL_ENABLED=true | EASYDOC_READING_LEVEL_MIDDLE_SCHOOL_ENABLED=false)
+                printf '%s\n' "$line" >> "$GITHUB_ENV"
+                ;;
+              *)
+                echo "::error::preflight 가 플래그 줄이 아닌 것을 냈다. 서버의 .env 와 스크립트를 확인한다"
+                exit 1
+                ;;
+            esac
+          done < "$RUNNER_TEMP/preflight-flags.env"
+          echo '서버에서 가져온 프런트 빌드 플래그(없으면 compose.yml 기본값):'
+          cat "$RUNNER_TEMP/preflight-flags.env"
+
+      - name: 이미지 빌드
+        # compose.yml 의 `env_file: .env` 가 파일을 요구한다. 빈 파일로 두면 Vite 플래그가
+        # 앞 단계에서 받은 서버 값이나 compose.yml 기본값에서만 오고, 러너의 값이 섞이지 않는다.
+        env:
+          SERVICES: ${{ inputs.services }}
+          BACKEND_IMAGE: ${{ steps.commit.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ steps.commit.outputs.frontend_image }}
+        run: |
+          : > .env
+          services=(frontend)
+          [ "$SERVICES" != all ] || services+=(backend-api)
+          docker compose -f compose.yml build "${services[@]}"
+
+      - name: 프런트 이미지가 뜨는지
+        # nginx 는 기동할 때 upstream 호스트명을 한 번 풀어 본다(CI 와 같은 방식으로 이름만 붙인다).
+        # `/` 는 빌드 때 프리렌더한 landing.html 이어야 한다 — 산출물이 없으면 nginx 가 색인되지
+        # 않는 SPA 셸로 넘어가므로, 셸에는 없는 canonical 로 프리렌더 여부를 확인한다.
+        env:
+          FRONTEND_IMAGE: ${{ steps.commit.outputs.frontend_image }}
+        run: |
+          container=$(docker run -d --add-host backend-api:127.0.0.1 \
+            -p 127.0.0.1:18080:80 "$FRONTEND_IMAGE")
+          trap 'docker rm -f "$container" > /dev/null 2>&1 || true' EXIT
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors \
+            -o "$RUNNER_TEMP/landing-check.html" http://127.0.0.1:18080/
+          grep -q 'rel="canonical"' "$RUNNER_TEMP/landing-check.html" \
+            || { echo "::error::프런트 이미지의 / 가 프리렌더한 홈이 아니다"; exit 1; }
+          docker rm -f "$container" > /dev/null
+
+      - name: 이미지를 서버에 싣기
+        # 레지스트리를 쓰지 않는다(ops/production/ship-images.sh 와 같은 경로).
+        env:
+          SERVICES: ${{ inputs.services }}
+          BACKEND_IMAGE: ${{ steps.commit.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ steps.commit.outputs.frontend_image }}
+        run: |
+          images=("$FRONTEND_IMAGE")
+          [ "$SERVICES" != all ] || images+=("$BACKEND_IMAGE")
+          docker image save -- "${images[@]}" | gzip -1 | ssh deploy docker load
+
+      - name: 서버에서 바꿔 띄우기
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          SERVICES: ${{ inputs.services }}
+          BACKEND_IMAGE: ${{ steps.commit.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ steps.commit.outputs.frontend_image }}
+        run: |
+          arguments=(deploy "$DEPLOY_PATH" "$SHA" "$SERVICES" "$FRONTEND_IMAGE")
+          [ "$SERVICES" != all ] || arguments+=("$BACKEND_IMAGE")
+          # 원격 명령줄은 러너에서 %q 로 따옴표를 붙여 만든다(SC2029 는 그 의도대로다).
+          # shellcheck disable=SC2029
+          git show "$GITHUB_SHA:ops/production/deploy.sh" \
+            | ssh deploy "bash -s -- $(printf '%q ' "${arguments[@]}")"
+
+      - name: easydoc.kr 응답 확인
+        env:
+          SERVICES: ${{ inputs.services }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          BACKEND_IMAGE: ${{ steps.commit.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ steps.commit.outputs.frontend_image }}
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors https://easydoc.kr/api/health
+          # 공개 경로의 홈도 프리렌더한 것이어야 한다(러너에서 본 것과 같은 단언).
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors \
+            -o "$RUNNER_TEMP/landing-live.html" https://easydoc.kr/
+          grep -q 'rel="canonical"' "$RUNNER_TEMP/landing-live.html" \
+            || { echo "::error::easydoc.kr/ 가 프리렌더한 홈을 돌려주지 않는다"; exit 1; }
+          if [ "$SERVICES" = all ]; then
+            deployed="\`$BACKEND_IMAGE\`, \`$FRONTEND_IMAGE\`"
+          else
+            deployed="\`$FRONTEND_IMAGE\`"
+          fi
+          printf '%s(%s, services=%s)를 배포했다.\n' "$deployed" "$SHA" "$SERVICES" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 키 지우기
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/config ~/.ssh/known_hosts
