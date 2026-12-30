@@ -350,3 +350,27 @@ export async function plantToken(page: Page, token: string): Promise<void> {
 export function api(path: string): string {
   return `${API_BASE_URL}${path}`
 }
+
+/**
+ * 랜딩의 등장 블록(`src/components/Reveal.tsx`)을 전부 띄운다.
+ *
+ * 화면 높이의 절반씩 끝까지 굴리고 단계마다 잠깐 쉰다 — IntersectionObserver 콜백은
+ * 다음 프레임에 오므로 한 번에 맨 아래로 뛰면 중간 블록이 숨은 채로 남는다. 스크롤하지
+ * 않는 검사(fullPage 스크린샷, 계산된 색 읽기)는 이 도우미 없이는 화면 밖 블록을
+ * `opacity: 0` 상태로 재게 된다.
+ */
+export async function scrollThroughReveals(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const step = Math.max(1, Math.round(window.innerHeight / 2))
+    for (let offset = 0; offset <= document.body.scrollHeight; offset += step) {
+      window.scrollTo(0, offset)
+      await new Promise((resolve) => {
+        setTimeout(resolve, 150)
+      })
+    }
+    window.scrollTo(0, document.body.scrollHeight)
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300)
+    })
+  })
+}

@@ -80,6 +80,19 @@ describe('buildLandingArtifacts', () => {
     expect(body).toContain('<h1')
   })
 
+  it('프리렌더 본문에는 스크롤 등장의 숨김 상태가 없다', () => {
+    // 숨김은 첫 페인트 뒤 클라이언트가 붙인다 — 정적 HTML에 찍히면 JS 없는 화면과
+    // 검색로봇에 본문이 보이지 않는다.
+    expect(artifacts.landingHtml).not.toContain('data-reveal')
+    expect(bodyOf(artifacts.landingHtml)).toContain('class="reveal')
+
+    // 등장 효과는 랜딩에만 있다 — 가이드와 예시 화면의 마크업은 그대로여야 한다.
+    for (const html of [artifacts.guideHtml, ...artifacts.examplePages.map((page) => page.html)]) {
+      expect(html).not.toContain('data-reveal')
+      expect(html).not.toContain('class="reveal')
+    }
+  })
+
   it('색인 규칙은 canonical 하나와 noindex 없음이다', () => {
     expect(countOf(artifacts.landingHtml, 'rel="canonical"')).toBe(1)
     expect(countOf(artifacts.landingHtml, 'noindex')).toBe(0)
