@@ -138,13 +138,14 @@ EASYDOC_ACTION_GUIDE_ENABLED=false
 ENV
 
 mkdir -p "$template/state" "$template/bin"
-# 서비스|컨테이너|이미지|health|상태|재시작중|재시작횟수
+# 서비스|컨테이너|이미지|health|상태|재시작중|재시작횟수|일회성
+# 일회성은 `docker compose run` 으로 띄운 컨테이너다(아래 스텁의 ps 동작 설명 참고).
 cat > "$template/state/containers" <<CONTAINERS
-postgres|c-postgres|pgvector/pgvector:pg16|healthy|running|false|0
-backend-api|c-api|$deployed_backend|healthy|running|false|0
-backend-worker|c-worker|$deployed_backend|none|running|false|0
-frontend|c-frontend|$deployed_frontend|healthy|running|false|0
-postgres-backup|c-backup|easy-doc-postgres-backup:local|healthy|running|false|0
+postgres|c-postgres|pgvector/pgvector:pg16|healthy|running|false|0|false
+backend-api|c-api|$deployed_backend|healthy|running|false|0|false
+backend-worker|c-worker|$deployed_backend|none|running|false|0|false
+frontend|c-frontend|$deployed_frontend|healthy|running|false|0|false
+postgres-backup|c-backup|easy-doc-postgres-backup:local|healthy|running|false|0|false
 CONTAINERS
 
 cat > "$template/state/images" <<IMAGES
@@ -172,9 +173,11 @@ printf '%s\n' "$*" >> "$state/log"
 env_value() { sed -n "s/^$1=//p" .env | tail -1; }
 
 update_container() { # 서비스 이미지 health 상태 재시작중 재시작횟수
+  # 일회성(`compose run`) 컨테이너는 up 이 건드리지 않는다 — 옛 이미지로 남는다.
   tmp=$(mktemp)
   awk -F'|' -v OFS='|' -v s="$1" -v img="$2" -v h="$3" -v st="$4" -v r="$5" -v n="$6" \
-    '$1 == s { $3 = img; $4 = h; $5 = st; $6 = r; $7 = n } { print }' "$containers" > "$tmp"
+    '$1 == s && $8 != "true" { $3 = img; $4 = h; $5 = st; $6 = r; $7 = n } { print }' \
+    "$containers" > "$tmp"
   mv "$tmp" "$containers"
 }
 
@@ -203,12 +206,19 @@ case "${1:-}" in
             *) service=$1; shift ;;
           esac
         done
-        # `-a` 없는 ps 는 돌고 있거나 다시 뜨는 중인 컨테이너만 본다.
+        # Compose v5.1.3 에서 잰 세 가지를 그대로 흉내 낸다(서비스 컨테이너 + 돌고 있는
+        # 일회성 `compose run` 컨테이너가 함께 있을 때):
+        #   ps -q <서비스>                 → 서비스 컨테이너만(일회성 제외)
+        #   ps -aq <서비스>                → 전부
+        #   ps -q --status running <서비스> → 돌고 있는 것 전부(일회성 포함)
+        # 다시 뜨는 중(restarting)인 서비스 컨테이너는 맨 ps 에도 나온다.
         awk -F'|' -v s="$service" -v a="$all" -v r="$running" -v q="$quiet" '
-          (s == "" || $1 == s) &&
-          (a == 1 || $5 == "running" || $5 == "restarting") &&
-          (r == 0 || $5 == "running") {
-            if (q == 1) print $2; else print $1, $3, $5
+          {
+            if (s != "" && $1 != s) next
+            if (r == 1) keep = ($5 == "running")
+            else if (a == 1) keep = 1
+            else keep = (($5 == "running" || $5 == "restarting") && $8 != "true")
+            if (keep) { if (q == 1) print $2; else print $1, $3, $5 }
           }' "$containers"
         ;;
       port)
@@ -348,9 +358,10 @@ case "${1:-}" in
     for id in "${ids[@]}"; do
       line=$(awk -F'|' -v i="$id" '$2 == i { print; exit }' "$containers")
       [ -n "$line" ] || { echo "Error: No such object: $id" >&2; exit 1; }
-      IFS='|' read -r _service _id image health status restarting restarts <<< "$line"
+      IFS='|' read -r _service _id image health status restarting restarts _oneoff <<< "$line"
       case "$format" in
         '{{.Config.Image}}') printf '%s\n' "$image" ;;
+        '{{.State.Status}}') printf '%s\n' "$status" ;;
         '{{.Config.Image}} {{.State.Health.Status}}') printf '%s %s\n' "$image" "$health" ;;
         '{{.Config.Image}} {{.State.Status}} {{.State.Restarting}} {{.RestartCount}}')
           printf '%s %s %s %s\n' "$image" "$status" "$restarting" "$restarts"
@@ -370,8 +381,14 @@ cat > "$template/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 # 테스트용 curl 대역. 네트워크에 닿지 않는다.
 set -eu
-printf 'curl %s\n' "$*" >> "${STUB_DIR:?}/log"
-[ -z "${STUB_CURL_FAIL:-}" ] || exit 22
+state=${STUB_DIR:?}
+printf 'curl %s\n' "$*" >> "$state/log"
+count=$(( $(cat "$state/curl-count" 2> /dev/null || echo 0) + 1 ))
+printf '%s\n' "$count" > "$state/curl-count"
+case "${STUB_CURL_FAIL:-none}" in
+  all) exit 22 ;;
+  first) [ "$count" = 1 ] && exit 22 || true ;;
+esac
 STUB
 chmod +x "$template/bin/docker" "$template/bin/curl"
 
@@ -424,6 +441,10 @@ set_container_state() { # 서비스 상태
 
 set_container_image() { # 서비스 이미지
   sed -i "s@^$1|\\([^|]*\\)|[^|]*|@$1|\\1|$2|@" "$state/containers"
+}
+
+add_container() { # 서비스 컨테이너 이미지 상태 일회성
+  printf '%s|%s|%s|none|%s|false|0|%s\n' "$1" "$2" "$3" "$4" "$5" >> "$state/containers"
 }
 
 assert_env_untouched() {
@@ -553,6 +574,14 @@ run_deploy preflight "$server" "$c_frontend" all
 assert_contains '오류 메시지' 'postgres-backup' "$(stderr_of)"
 end_case
 
+new_case 'preflight all: 돌고 있는 일회성 postgres-backup 은 백업 컨테이너로 치지 않는다'
+set_container_state postgres-backup exited
+add_container postgres-backup c-backup-oneoff easy-doc-postgres-backup:local running true
+run_deploy preflight "$server" "$c_frontend" all
+[ "$rc" != 0 ] || fail '일회성 컨테이너를 백업 컨테이너로 쳐서 통과시켰다'
+assert_contains '오류 메시지' 'postgres-backup' "$(stderr_of)"
+end_case
+
 new_case 'preflight: 40자 소문자 16진수가 아닌 SHA 는 거절한다'
 run_deploy preflight "$server" deadbeef all
 [ "$rc" != 0 ] || fail '짧은 SHA 를 통과시켰다'
@@ -656,9 +685,8 @@ assert_eq '종료 코드' 0 "$rc"
 assert_contains '안내' 'postgres-backup.Dockerfile' "$(stderr_of)"
 end_case
 
-new_case 'deploy all: backend-worker 컨테이너가 둘이어도 docker 오류 없이 확인한다'
-printf 'backend-worker|c-worker-2|%s|none|running|false|0\n' "$deployed_backend" \
-  >> "$state/containers"
+new_case 'deploy all: 서비스 컨테이너가 둘이어도 docker 오류 없이 둘 다 확인한다'
+add_container backend-worker c-worker-2 "$deployed_backend" running false
 new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
 new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
 printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
@@ -668,6 +696,26 @@ assert_not_contains '표준오류' 'stub:' "$(stderr_of)"
 assert_not_contains '표준오류' 'No such object' "$(stderr_of)"
 log_has 'inspect --format {{.Config.Image}} {{.State.Status}} {{.State.Restarting}} {{.RestartCount}} c-worker-2' \
   || fail '두 번째 worker 컨테이너를 확인하지 않았다'
+end_case
+
+new_case 'deploy all: 옛 이미지로 남은 일회성 worker 컨테이너는 배포를 막지 않는다'
+# 운영자가 띄워 둔 `compose run` 컨테이너다 — 맨 `ps -q` 에 끼지 않아 확인 대상이 아니다.
+add_container backend-worker c-worker-oneoff "$deployed_backend" running true
+new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
+new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
+printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
+run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
+assert_eq '종료 코드' 0 "$rc"
+grep -q "^backend-worker|c-worker-oneoff|$deployed_backend|" "$state/containers" \
+  || fail '일회성 컨테이너의 이미지를 바꿨다'
+! log_has 'c-worker-oneoff' || fail '일회성 컨테이너를 확인 대상으로 삼았다'
+end_case
+
+new_case 'preflight frontend: 서비스 컨테이너가 멈췄는데 일회성 backend-api 만 돌면 거절한다'
+set_container_state backend-api exited
+add_container backend-api c-api-oneoff "$deployed_backend" running true
+run_deploy preflight "$server" "$c_frontend" frontend
+[ "$rc" != 0 ] || fail '일회성 컨테이너를 기동 조건으로 통과시켰다'
 end_case
 
 # --- deploy: 실패와 되돌리기 --------------------------------------------------
@@ -743,22 +791,77 @@ assert_env_untouched
 assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
 end_case
 
-new_case 'deploy all: backend-api 가 새 이미지로 healthy 면 되돌리지 않는다'
+new_case 'deploy all: backend-api 만 새 이미지로 떴으면(프런트는 옛 이미지) 되돌린다'
+# 옛 규칙은 "api 가 healthy 면 되돌리지 않는다"였다 — 그러면 공개 화면이 죽은 채로 남는다.
 new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
 new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
 printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
 export STUB_UP_FAIL=all STUB_UP_FAIL_APPLY=backend-api
 run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
 [ "$rc" != 0 ] || fail 'up 실패를 성공으로 끝냈다'
+assert_eq 'HEAD' "$c_base" "$(head_of)"
+assert_eq '브랜치' main "$(branch_of)"
+assert_env_untouched
+assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
+end_case
+
+new_case 'deploy all: up 이 실패해도 바꾼 서비스가 확인을 통과하면 되돌리지 않는다'
+# 이 배포가 바꾸지 않은 서비스(postgres-backup 등)가 healthy 가 아니면 `up --wait` 가 실패한다.
+new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
+new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
+printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
+export STUB_UP_FAIL=all STUB_UP_FAIL_APPLY='frontend backend-api backend-worker'
+run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
+[ "$rc" != 0 ] || fail '보조 서비스가 준비되지 않았는데 성공으로 끝냈다'
+assert_contains '안내' '바꾸지 않은 서비스' "$(stderr_of)"
 assert_eq 'HEAD' "$c_backend" "$(head_of)"
+assert_eq 'FRONTEND_IMAGE' "$new_frontend" "$(env_line FRONTEND_IMAGE)"
 assert_eq 'up 호출 수' 1 "$(log_count ' up -d ')"
-assert_contains '안내' 'backend-api' "$(stderr_of)"
+end_case
+
+new_case 'deploy all: up 이 성공해도 프런트가 / 에 응답하지 않으면 되돌리고 복구를 확인한다'
+new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
+new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
+printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
+export STUB_CURL_FAIL=first
+run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
+[ "$rc" != 0 ] || fail '공개 화면이 죽었는데 성공으로 끝냈다'
+assert_eq 'HEAD' "$c_base" "$(head_of)"
+assert_eq '브랜치' main "$(branch_of)"
+assert_env_untouched
+assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
+assert_contains '안내' '되돌렸고 확인까지 통과했다' "$(stderr_of)"
+end_case
+
+new_case 'deploy: 되돌린 up 이 성공해도 확인을 통과하지 못하면 그 사실을 알린다'
+# 되돌린 up 자체는 성공한다 — 확인만이 복구 실패를 알아챈다.
+new_frontend="easy-doc-frontend:20261202-${c_frontend:0:8}"
+printf '%s\n' "$new_frontend" >> "$state/images"
+export STUB_UP_FAIL=first STUB_UP_STATE='frontend=exited,false,0'
+run_deploy deploy "$server" "$c_frontend" frontend "$new_frontend"
+[ "$rc" != 0 ] || fail 'up 실패를 성공으로 끝냈다'
+assert_eq 'HEAD' "$c_base" "$(head_of)"
+assert_env_untouched
+assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
+assert_contains '안내' '되돌렸지만 확인에 실패했다' "$(stderr_of)"
+end_case
+
+new_case 'deploy: 되돌린 up 도 실패하면 그 사실을 알린다'
+new_frontend="easy-doc-frontend:20261202-${c_frontend:0:8}"
+printf '%s\n' "$new_frontend" >> "$state/images"
+export STUB_UP_FAIL=all
+run_deploy deploy "$server" "$c_frontend" frontend "$new_frontend"
+[ "$rc" != 0 ] || fail 'up 실패를 성공으로 끝냈다'
+assert_eq 'HEAD' "$c_base" "$(head_of)"
+assert_env_untouched
+assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
+assert_contains '안내' '되돌렸지만 확인에 실패했다' "$(stderr_of)"
 end_case
 
 # worker 에는 healthcheck 가 없어 `up --wait` 가 그냥 통과한다 — 뜬 뒤 상태로만 걸러진다.
 # 세 가지를 따로 본다: 되풀이(상태는 running), 상태가 running 이 아님, 컨테이너가 사라짐.
 for worker_state in 'running,true,3' 'restarting,false,0'; do
-  new_case "deploy all: up 뒤 worker 가 $worker_state 이면 실패로 끝내고 되돌리지 않는다"
+  new_case "deploy all: up 뒤 worker 가 $worker_state 이면 되돌린다"
   new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
   new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
   printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
@@ -766,10 +869,24 @@ for worker_state in 'running,true,3' 'restarting,false,0'; do
   run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
   [ "$rc" != 0 ] || fail "worker 가 $worker_state 인데 성공으로 끝냈다"
   assert_contains '오류 메시지' 'backend-worker' "$(stderr_of)"
-  assert_eq 'HEAD' "$c_backend" "$(head_of)"
-  assert_eq 'up 호출 수' 1 "$(log_count ' up -d ')"
+  assert_eq 'HEAD' "$c_base" "$(head_of)"
+  assert_env_untouched
+  assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
   end_case
 done
+
+new_case 'deploy all: worker 가 되풀이해 떠도 마이그레이션을 더했으면 되돌리지 않는다'
+new_frontend="easy-doc-frontend:20261202-${c_migration:0:8}"
+new_backend="easy-doc-backend:20261202-${c_migration:0:8}"
+printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
+export STUB_UP_STATE='backend-worker=running,true,3'
+run_deploy deploy "$server" "$c_migration" all "$new_frontend" "$new_backend"
+[ "$rc" != 0 ] || fail '되풀이해 뜨는 worker 를 성공으로 끝냈다'
+assert_eq 'HEAD' "$c_migration" "$(head_of)"
+assert_eq 'BACKEND_IMAGE' "$new_backend" "$(env_line BACKEND_IMAGE)"
+assert_eq 'up 호출 수' 1 "$(log_count ' up -d ')"
+assert_contains '안내' '§13' "$(stderr_of)"
+end_case
 
 new_case 'deploy frontend: up 뒤 프런트 컨테이너가 없으면 되돌린다'
 new_frontend="easy-doc-frontend:20261202-${c_frontend:0:8}"
@@ -801,7 +918,7 @@ end_case
 new_case 'deploy frontend: 새 프런트가 / 에 응답하지 않으면 되돌린다'
 new_frontend="easy-doc-frontend:20261202-${c_frontend:0:8}"
 printf '%s\n' "$new_frontend" >> "$state/images"
-export STUB_CURL_FAIL=1
+export STUB_CURL_FAIL=first
 run_deploy deploy "$server" "$c_frontend" frontend "$new_frontend"
 [ "$rc" != 0 ] || fail '응답하지 않는 프런트를 성공으로 끝냈다'
 assert_contains '오류 메시지' '127.0.0.1:3100' "$(stderr_of)"
@@ -833,21 +950,20 @@ assert_eq '브랜치' '' "$(branch_of)"
 assert_env_untouched
 end_case
 
-new_case 'deploy all: 같은 태그를 다시 배포하다 실패하면 돌아갈 이미지가 없다'
-# api 가 새 이미지로 healthy 인 분기와 섞이지 않게, 뜨지 못한 상태로 둔다.
-sed -i "s/^backend-api|c-api|\\([^|]*\\)|healthy|/backend-api|c-api|\\1|starting|/" \
-  "$state/containers"
-export STUB_UP_FAIL=all
+new_case 'deploy all: 같은 태그를 다시 배포하다 확인에 실패하면 돌아갈 이미지가 없다'
+export STUB_UP_FAIL=all STUB_UP_FAIL_APPLY='frontend backend-api backend-worker' \
+  STUB_UP_STATE='backend-worker=restarting,false,0'
 run_deploy deploy "$server" "$c_backend" all "$deployed_frontend" "$deployed_backend"
-[ "$rc" != 0 ] || fail 'up 실패를 성공으로 끝냈다'
+[ "$rc" != 0 ] || fail '확인 실패를 성공으로 끝냈다'
 assert_eq 'up 호출 수' 1 "$(log_count ' up -d ')"
 assert_contains '안내' '같은 태그' "$(stderr_of)"
 end_case
 
-new_case 'deploy frontend: 같은 태그를 다시 배포하다 실패해도 되돌리지 않는다'
-export STUB_UP_FAIL=all
+new_case 'deploy frontend: 같은 태그를 다시 배포하다 확인에 실패해도 되돌리지 않는다'
+export STUB_UP_FAIL=all STUB_UP_FAIL_APPLY=frontend \
+  STUB_UP_STATE='frontend=exited,false,0'
 run_deploy deploy "$server" "$c_frontend" frontend "$deployed_frontend"
-[ "$rc" != 0 ] || fail 'up 실패를 성공으로 끝냈다'
+[ "$rc" != 0 ] || fail '확인 실패를 성공으로 끝냈다'
 assert_eq 'up 호출 수' 1 "$(log_count ' up -d ')"
 assert_eq 'HEAD' "$c_frontend" "$(head_of)"
 assert_contains '안내' '같은 태그' "$(stderr_of)"

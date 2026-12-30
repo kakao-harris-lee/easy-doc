@@ -163,12 +163,19 @@ backend_containers=$(compose ps -aq backend-api)
 require_single_container backend-api "$backend_containers"
 if [ "$mode" = all ]; then
   # 떠 있지 않아도 된다 — 이번 배포가 그 고장을 고치는 것일 수 있다. 덤프는 떠 있어야 뜬다.
-  [ -n "$(compose ps -q --status running postgres-backup)" ] \
+  # `--status running` 은 쓰지 않는다: 돌고 있는 일회성 `compose run` 컨테이너도 그 조건을
+  # 만족한다. 맨 `ps -q` 는 돌고 있는 **서비스** 컨테이너만 센다.
+  [ -n "$(compose ps -q postgres-backup)" ] \
     || fail 'postgres-backup 이 돌고 있지 않아 배포 전 DB 덤프를 뜰 수 없다. docs/production-runbook.md §5 로 스택을 먼저 정상화한다'
 else
+  [ -n "$deployed_backend_image" ] \
+    || fail '서버 .env 에 BACKEND_IMAGE 가 없다. services=all 로 실행한다'
+  check_image_reference "$deployed_backend_image" '서버 .env 의 BACKEND_IMAGE'
   # 새 프런트 nginx 는 기동할 때 upstream 이름을 한 번 풀어 본다 — backend-api 가 없으면 죽는다.
-  [ -n "$(compose ps -q --status running backend-api)" ] \
-    || fail 'backend-api 가 돌고 있지 않다. 새 프런트 컨테이너는 기동할 때 backend-api 이름을 풀어 보므로 뜨지 못한다 — services=all 로 실행한다'
+  # 위에서 하나로 특정한 서비스 컨테이너를 직접 본다(일회성 컨테이너가 조건을 채우지 않게).
+  backend_api_status=$(docker inspect --format '{{.State.Status}}' "$backend_containers")
+  [ "$backend_api_status" = running ] \
+    || fail "backend-api 가 돌고 있지 않다($backend_api_status). 새 프런트 컨테이너는 기동할 때 backend-api 이름을 풀어 보므로 뜨지 못한다 — services=all 로 실행한다"
   # 아래 "배포된 백엔드 커밋" 되짚기가 실제로 돌고 있는 이미지와 같은 짝을 봐야 한다.
   running_backend_image=$(running_image "$backend_containers")
   [ "$running_backend_image" = "$deployed_backend_image" ] \
@@ -179,9 +186,9 @@ git fetch --quiet origin "$sha"
 
 # 추적되지 않은(무시 대상도 아닌) 파일을 이번 커밋이 덮어쓰면 git checkout 이 거절한다.
 # 빌드와 DB 덤프보다 먼저 걸러 낸다.
-untracked_collisions=$(comm -12 \
-  <(git ls-files --others --exclude-standard | sort) \
-  <(git ls-tree -r --name-only "$sha" | sort) | sed -n '1,5p')
+untracked_collisions=$(LC_ALL=C comm -12 \
+  <(git ls-files --others --exclude-standard | LC_ALL=C sort) \
+  <(git ls-tree -r --name-only "$sha" | LC_ALL=C sort) | sed -n '1,5p')
 [ -z "$untracked_collisions" ] || fail "서버에 추적되지 않은 파일이 있고 이 커밋이 같은 경로를 덮어쓴다. 서버에서 먼저 치운다:
 $untracked_collisions"
 
@@ -297,6 +304,8 @@ fi
 
 verify_service() { # 서비스 기대이미지
   local service=$1 expected=$2 containers container state image state_name restarting restarts
+  # 맨 `ps -q` 는 돌고 있는 **서비스** 컨테이너만 센다 — 운영자가 띄워 둔 일회성
+  # `compose run` 컨테이너(옛 이미지로 돌 수 있다)는 여기에 끼지 않는다.
   containers=$(compose ps -q "$service")
   if [ -z "$containers" ]; then
     echo "$service 컨테이너가 떠 있지 않다" >&2
@@ -333,47 +342,40 @@ verify_frontend_http() {
     || { echo '프런트 컨테이너의 공개 주소를 알 수 없다' >&2; return 1; }
   [ -n "$address" ] \
     || { echo '프런트 컨테이너가 공개 주소를 열지 않았다' >&2; return 1; }
-  curl -fsS --retry 5 --retry-delay 2 --retry-all-errors -o /dev/null "http://$address/" \
+  # 서버 자신이 보는 주소다 — 프록시를 타지 않고, 오래 매달리지도 않는다.
+  curl -fsS --noproxy '*' --max-time 10 --retry 5 --retry-delay 2 --retry-all-errors \
+    -o /dev/null "http://$address/" \
     || { echo "프런트가 http://$address/ 에 응답하지 않는다" >&2; return 1; }
 }
 
-verify_deployment() {
+verify_deployment() { # 프런트 기대이미지 [백엔드 기대이미지]
   if [ "$mode" = all ]; then
     # backend-worker 에는 healthcheck 가 없다 — `up --wait`는 프로세스가 뜬 순간 만족된다.
     echo "확인 전에 ${settle_seconds}초 기다린다(worker 는 healthcheck 가 없다)" >&2
     sleep "$settle_seconds"
   fi
-  verify_service frontend "$frontend_image" || return 1
+  verify_service frontend "$1" || return 1
   if [ "$mode" = all ]; then
-    verify_service backend-api "$backend_image" || return 1
-    verify_service backend-worker "$backend_image" || return 1
+    verify_service backend-api "$2" || return 1
+    verify_service backend-worker "$2" || return 1
   fi
   verify_frontend_http || return 1
 }
 
-deploy_failure=
-if ! compose "${up_arguments[@]}"; then
-  deploy_failure='새 컨테이너가 시간 안에 준비되지 않았다'
-elif ! verify_deployment; then
-  deploy_failure='띄운 뒤 확인에 실패했다'
-fi
+# `up`의 성공 여부만으로는 판단하지 않는다. `--wait`는 이 배포가 바꾸지 않은 서비스
+# (postgres-backup 등)가 healthy 가 아니어도 실패하므로, 바꾼 서비스가 멀쩡한지는 확인이 말한다.
+up_ok=1
+compose "${up_arguments[@]}" || up_ok=0
+verify_ok=1
+verify_deployment "$frontend_image" "$backend_image" || verify_ok=0
 
-if [ -n "$deploy_failure" ]; then
-  printf '%s\n' "$deploy_failure" >&2
+if [ "$up_ok" = 0 ] || [ "$verify_ok" = 0 ]; then
   status
   echo '자세한 로그는 서버에서 docker compose -f compose.yml -f compose.pilot.yml -f compose.production.yml logs 로 본다' >&2
 
-  api_state=
-  if [ "$mode" = all ]; then
-    api_container=$(compose ps -aq backend-api || true)
-    if [ -n "$api_container" ] && [ "$(container_count "$api_container")" = 1 ]; then
-      api_state=$(docker inspect --format '{{.Config.Image}} {{.State.Health.Status}}' \
-        "$api_container" 2> /dev/null || true)
-    fi
-  fi
-
-  if [ "$mode" = all ] && [ "$api_state" = "$backend_image healthy" ]; then
-    echo 'backend-api 는 새 이미지로 떴고 다른 서비스가 준비되지 않았다. 되돌리지 않고 실패로 끝낸다' >&2
+  if [ "$verify_ok" = 1 ]; then
+    # 바꾼 서비스는 모두 새 이미지로 떠서 확인까지 통과했다 — 되돌릴 이유가 없다.
+    echo '바꾼 서비스는 새 이미지로 떠서 확인까지 통과했지만, 이 배포가 바꾸지 않은 서비스가 준비되지 않았다. 되돌리지 않고 실패로 끝낸다 — 위 상태 표에서 어느 서비스인지 본다' >&2
   elif [ "$rollback_allowed" = 0 ]; then
     echo '위에 적은 이유로 되돌리지 않는다. 서버의 .env 와 커밋은 새 것 그대로다 — docs/production-runbook.md §13 「되돌리기」를 따른다' >&2
   elif [ "$frontend_image" = "$previous_frontend_image" ] \
@@ -384,7 +386,14 @@ if [ -n "$deploy_failure" ]; then
     printf '이전 상태(%s, %s)로 되돌린다\n' \
       "${old_branch:-${old_head:0:8}}" "${frontend_was_running:-이전 이미지 없음}" >&2
     restore_previous
-    compose "${up_arguments[@]}" || echo '이전 이미지도 뜨지 않았다' >&2
+    restored_ok=1
+    compose "${up_arguments[@]}" || restored_ok=0
+    verify_deployment "$previous_frontend_image" "$previous_backend_image" || restored_ok=0
+    if [ "$restored_ok" = 1 ]; then
+      echo '이전 상태로 되돌렸고 확인까지 통과했다' >&2
+    else
+      echo '이전 상태로 되돌렸지만 확인에 실패했다 — 서버에서 직접 본다' >&2
+    fi
     status
   fi
   exit 1
