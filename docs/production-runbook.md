@@ -174,6 +174,11 @@ install -d -m 700 ~/project/easy-doc/backups/postgres
 빌드 호스트에서 운영 서버와 같은 아키텍처의 이미지를 만든다.
 Gradle 빌드가 운영 서비스의 가용 메모리를 소모하므로 운영 서버에서는 이미지를 빌드하지 않는다.
 
+이관이 끝난 뒤의 업그레이드는 이 절 대신 §13(GitHub Actions)으로 할 수 있다 — 러너가 같은
+규칙의 태그로 이미지를 만들어 같은 방식(`docker save | ssh docker load`)으로 싣고 서버에서
+바꿔 띄운다. 이 절은 첫 적재와, GitHub를 쓸 수 없을 때의 수동 경로로 남긴다. 백업 이미지는
+§13이 다루지 않으므로 언제나 이 절의 절차를 쓴다.
+
 ```bash
 # 빌드 호스트에서 — 먼저 적재 대상을 본다. 대상은 기본값 deploy@easydoc.kr 이다(머리말).
 # 다른 주소가 나오거나 DNS 전환(§6) 전이면 아래 ship-images.sh 두 명령에
@@ -697,3 +702,208 @@ Apache 쪽에서 `LogLevel`을 `debug`·`trace1` 이상으로 올리지 않는�
 - 이관 당일의 `EASYDOC_RUNTIME_PROFILE`·`EASYDOC_WORKER_PROFILES_INCLUDE` 실제 값. 이
   문서는 "옛 호스트의 값을 그대로 가져온다"만 정하고(오늘 파일럿은 `local`/`toss_test`),
   파일을 읽어 확인하지는 않았다 — 복사 뒤 두 줄이 같은 쪽을 가리키는지 운영자가 본다.
+
+## 13. GitHub Actions로 배포하기
+
+§5로 서버에 한 번 직접 띄운 뒤의 업그레이드를
+[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)이 대신한다. **사람이 Actions
+화면에서 실행할 때만 돌고 푸시·머지로는 돌지 않는다.** 하는 일은 순서대로 이렇다.
+
+1. **입력 확인** — 확인 칸이 `easydoc.kr`이고 워크플로를 `main`에서 실행했는지 본다.
+2. **커밋 확인** — 배포할 커밋을 받아 `main`에 머지된 커밋인지 보고, 이미지 태그를
+   `<KST YYYYMMDD>-<짧은 SHA 8자>`로 정한다(§3의 수동 절차와 같은 규칙이다).
+3. **CI 확인** — 그 커밋의 `ci.yml`이 `main` 푸시에서 성공했는지 본다. 백엔드 이미지는
+   러너에서 띄워 보지 않으므로(암호화 키가 Gradle 태스크에서 온다) 이것이 백엔드 쪽 관문이다.
+   PR 안의 커밋은 통과하지 않는다 — 머지 커밋의 SHA를 고른다.
+4. **서버 상태 확인** — SSH 키를 깔고 서버에서 `ops/production/deploy.sh preflight`를 돌린다.
+   아래 「preflight 가 거절하는 것」을 보고, 서버 `.env`의 읽기 수준 기능
+   플래그(`EASYDOC_READING_LEVEL_*`)를 가져온다. 이 단계는 서버를 바꾸지 않는다.
+5. **이미지 빌드** — 러너에서 `docker compose -f compose.yml build`로 만든다. `.env`는 빈
+   파일로 두므로 프런트 이미지에 박히는 Vite 플래그는 4번에서 가져온 서버 값이나
+   `compose.yml`의 기본값에서만 온다(러너의 값이 섞이지 않는다).
+6. **프런트 이미지 확인** — 그 이미지를 러너에서 혼자 띄워 `/`가 프리렌더한 홈인지 본다.
+7. **적재** — `docker image save | gzip | ssh … docker load`로 보낸다. §3의 `ship-images.sh`와
+   같은 경로이며 레지스트리를 쓰지 않는다.
+8. **바꿔 띄우기** — 서버에서 `ops/production/deploy.sh deploy`를 돌린다. 저장소를 그 커밋으로
+   맞추고 `.env`의 이미지 줄을 바꿔 세 파일 묶음(§5.1)으로 다시 띄운다. `all`이면 먼저 DB
+   덤프를 뜬다. 띄운 뒤 아래 「띄운 뒤 확인하는 것」까지 통과해야 성공이다.
+9. **확인** — `https://easydoc.kr/api/health`와 `https://easydoc.kr/`(프리렌더한 홈인지)를
+   보고 실행 요약에 배포한 이미지를 적는다.
+
+4·8번이 서버에서 돌리는 스크립트는 **워크플로를 실행한 `main`의 것**이다(옛 커밋으로 되돌릴
+때도 그렇다). 스크립트는 ssh 표준입력으로 흘러가므로 서버에 복사해 둘 필요가 없다.
+
+### preflight 가 거절하는 것
+
+빌드와 DB 덤프보다 **먼저** 걸러 내므로, 거절된 실행은 서버를 전혀 바꾸지 않는다.
+
+- 그 폴더에서 띄운 `frontend`·`backend-api` 컨테이너가 없거나 여러 개일 때(끝나지 않은
+  `docker compose run` 컨테이너가 남은 경우). 두 컨테이너가 **떠 있을 필요는 없다** —
+  이번 배포가 그 고장을 고치는 것일 수 있다.
+- 추적 파일이 서버에서 수정돼 있을 때. `git checkout`이 운영자의 손수정을 덮어쓰지 않는다.
+- 추적되지 않은 파일(무시 대상도 아닌)이 있고 배포할 커밋이 **같은 경로를 덮어쓸** 때.
+- `all` 범위에서 `postgres-backup`이 돌고 있지 않을 때 — 배포 전 덤프를 뜰 수 없다.
+- `frontend` 범위에서 `backend-api`가 **돌고 있지 않을** 때. 새 프런트 컨테이너는 기동하면서
+  `backend-api` 이름을 한 번 풀어 보므로 그대로는 뜨지 못한다.
+- `frontend` 범위에서 `.env`의 `BACKEND_IMAGE`와 **실제로 떠 있는** `backend-api` 이미지가
+  다를 때. 아래 「배포된 백엔드 커밋」 되짚기가 엉뚱한 짝을 비교하게 된다.
+- `frontend` 범위에서 배포된 백엔드 이미지의 태그로 커밋을 되짚을 수 없거나, 그 커밋과
+  이번 커밋 사이에 `backend-kotlin`이 바뀌었을 때.
+
+### 띄운 뒤 확인하는 것
+
+`up --wait`만으로는 모자라다 — `backend-worker`에는 healthcheck가 없어 프로세스가 뜬
+순간 `--wait`가 만족된다. 그래서 바꿔 띄운 서비스마다 아래를 더 본다. 하나라도 어긋나면
+아래 「되돌리기」의 판단표를 그대로 탄다(`frontend` 범위면 되돌아간다).
+
+- `all`은 확인 전에 `EASYDOC_DEPLOY_SETTLE_SECONDS`(기본 20)초를 기다려 Spring이 실패할
+  시간을 준다.
+- 바뀐 서비스의 **모든** 컨테이너가 기대한 이미지로, `running` 상태이며, 다시 뜨기를
+  되풀이하고 있지 않을 것(`State.Restarting`이 false, `RestartCount`가 0).
+- 프런트는 서버 자신이 `compose port frontend 80`으로 주소를 얻어 `/`를 요청해 200인지 본다.
+
+### GitHub에 넣을 값
+
+Settings > Environments에서 `production` 환경을 만들고 **그 환경의 Secret**으로 넣는다.
+환경에는 Required reviewers(운영자 본인)와 Deployment branches `main`만을 걸어 둔다.
+
+서버 주소·계정·경로는 이 문서 머리말이 이미 공개하고 있으므로 Secret 이 그 사실을 숨기지는
+않는다. Secret 으로 두는 이유는 두 가지다. **Actions 로그에 그 값이 그대로 찍히지
+않고(`***`로 가려진다)**, 서버를 옮기거나 계정을 바꿀 때 **커밋 없이** 값을 고칠 수 있다.
+
+| Secret | 값 |
+| :--- | :--- |
+| `DEPLOY_SSH_KEY` | 이 배포 전용으로 새로 만든 개인키 전체(`ssh-keygen -t ed25519 -N '' -f easydoc-deploy`의 `easydoc-deploy` 내용). 평소 쓰는 키도, 같은 서버에 있는 goyostudio의 배포 키도 재사용하지 않는다 — 키 하나가 두 서비스의 배포 권한이 되지 않게 한다 |
+| `DEPLOY_KNOWN_HOSTS` | 서버의 호스트 키. `ssh-keyscan <서버>`의 출력을, 서버에서 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`로 본 지문과 맞춰 본 뒤 넣는다 |
+| `DEPLOY_HOST` | 서버 주소. `ssh-keyscan`에 적은 것과 글자 그대로 같아야 한다 |
+| `DEPLOY_USER` | 배포 계정 이름 |
+| `DEPLOY_PATH` | 서버의 배포 폴더 절대 경로(`.env`가 있는, 지금 서비스를 띄운 그 폴더) |
+| `DEPLOY_PORT` | 선택. SSH 포트(비우면 22) |
+
+### 서버에 필요한 것
+
+- 배포 계정이 `docker` 그룹에 속하고(사실상 root 권한이므로 이 용도로만 쓴다) `DEPLOY_PATH`
+  폴더와 `.env`를 쓸 수 있어야 한다. `~/.ssh/authorized_keys`에 위 키의 공개키
+  (`easydoc-deploy.pub`)를 **`restrict` 옵션과 함께** 넣는다.
+
+  ```text
+  restrict ssh-ed25519 AAAA… easydoc-deploy
+  ```
+
+  `restrict`는 포트 포워딩·에이전트 포워딩·X11·TTY·`~/.ssh/rc`를 모두 끈다. 이 키로 할 일은
+  명령 실행뿐이라 그 밖은 필요 없다. 명령 자체를 `command="…"`로 묶지는 **못한다** — 이
+  워크플로는 같은 키로 `bash -s`(스크립트를 표준입력으로)와 `docker load`(이미지를
+  표준입력으로) 두 가지를 실행하기 때문이다. 즉 이 키를 가진 쪽은 그 계정의 셸을 그대로 쓸 수
+  있다(그리고 `docker` 그룹이므로 사실상 root다) — 그래서 배포 전용 키이고, Secret 밖으로
+  내보내지 않는다.
+- SSH 포트가 GitHub 러너에서 닿아야 한다. 러너의 IP는 고정이 아니므로, SSH를 특정 IP에만
+  열어 둔 서버에서는 이 워크플로를 쓸 수 없다.
+- `DEPLOY_PATH`는 이 저장소를 받은 폴더이고(`origin`이 GitHub, 고친 파일 없음) 그 폴더에서
+  스택이 이미 떠 있어야 한다. 폴더 이름이 compose 프로젝트 이름이라 다른 폴더를 적으면 빈 DB
+  볼륨이 새로 생기므로, 스크립트는 그 폴더의 `frontend` 컨테이너가 없으면 거절한다.
+- 서버에서 `github.com`으로 나가는 접속(`git fetch`)이 돼야 한다.
+
+### 지금 설정(2026-12-30 기준)
+
+- `production` 환경이 있고 Required reviewers는 운영자 본인, Deployment branches는 `main`뿐이다.
+- `DEPLOY_HOST`는 `easydoc.kr`이다(머리말의 이름 풀림 주의사항은 GitHub 러너에는 해당하지
+  않는다 — 가로채는 hosts 항목은 빌드 호스트 쪽 이야기다).
+- `DEPLOY_KNOWN_HOSTS`에는 `easydoc.kr`과 공개 IP 두 이름에 대한 ed25519 호스트 키를 넣어 두었다.
+- `DEPLOY_PORT`는 넣지 않았다(22).
+- 서버의 `~/.ssh/authorized_keys`에 `restrict`가 붙은 `easydoc-deploy` 줄이 있다.
+- 개인키는 GitHub Secret 안에만 있다(빌드 호스트에도, 서버에도 사본을 두지 않았다).
+
+### 실행
+
+Actions > 배포 > Run workflow에서 브랜치는 `main` 그대로 두고, 배포할 커밋(`main`이나 SHA),
+범위(`all`·`frontend`), 확인 칸에 `easydoc.kr`을 적는다.
+
+- **`frontend`** — 프런트 컨테이너 하나만 다시 만든다(`up -d --no-build --no-deps --wait
+  frontend`). 백엔드는 건드리지 않고 DB 덤프도 뜨지 않는다. 배포된 백엔드 이미지 이후로
+  `backend-kotlin`이 바뀐 커밋이거나 `backend-api`가 떠 있지 않으면 거절하고 `all`로
+  실행하라고 알린다(위 「preflight 가 거절하는 것」).
+- **`all`** — 먼저 DB 덤프를 뜨고(아래) `--no-deps` 없이 다시 띄운다. compose 는 이미지나
+  설정이 바뀐 서비스만 다시 만들므로 보통 `backend-api`·`backend-worker`·`frontend` 셋이
+  바뀐다(`postgres`와 `postgres-backup`은 `.env`를 읽지 않아 그대로 남는다). `backend-api`가
+  다시 뜨는 1분 남짓 API가 끊긴다. **`backend-worker`도 함께 다시 뜨므로 그때 돌고 있던
+  변환은 끊긴다** — 진행 중인 변환이 없을 때 돌린다. 백엔드 코드·마이그레이션·설정이 바뀐
+  배포는 `all`이다. `postgres-backup`이 돌고 있지 않으면 시작하지 않는다(덤프를 뜰 수 없다).
+
+덤프는 돌고 있는 백업 컨테이너의 입구를 그대로 쓴다
+(`docker compose … exec -T postgres-backup /bin/sh /usr/local/bin/easydoc-postgres-backup once`).
+평소 백업과 같은 이름으로 `POSTGRES_BACKUP_DIR`(`backups/postgres/`)에 쌓이고 공개된 7일
+보존 규칙을 그대로 따른다. 덤프가 실패하면 아무것도 바꾸지 않고 멈춘다.
+
+### 서버에서 바뀌는 것
+
+- `.env`의 `BACKEND_IMAGE`·`FRONTEND_IMAGE` 두 줄만 바뀐다(`frontend`면 한 줄). 다른 줄은
+  글자 그대로 남는다.
+- **`frontend` 범위로 돌려도 `.env`는 바뀐다.** `compose.yml`의 `env_file: .env`가 백엔드
+  서비스에 그 파일을 먹이므로, 그 뒤에 서버에서 맨 `docker compose … up -d`를 치면
+  `backend-api`와 `backend-worker`가 함께 다시 만들어진다(API가 잠깐 끊긴다). 프런트만
+  건드리려면 아래 수동 대안의 `--no-deps` 형태를 쓴다.
+- 저장소가 그 커밋의 **detached HEAD**가 된다. 나중에 서버에서 손으로 `git pull`을 하려면
+  `git switch main`을 먼저 한다.
+- 배포한 저장소(`easy-doc-frontend`, `all`이면 `easy-doc-backend`)의 옛 태그를 지운다 —
+  새 태그와 **방금까지 돌던 이미지** 하나는 남긴다. 다른 저장소
+  (`easy-doc-postgres-backup`, `pgvector/pgvector`)와 이름을 잃은 `<none>` 태그는 건드리지
+  않는다. **실패로 끝난 실행은 그때 실어 둔 태그를 그대로 남긴다**(정리는 성공한 배포에서만
+  한다) — 다음 성공한 배포가 그 태그들을 함께 지운다.
+- 배포한 커밋에서 `ops/postgres-backup.sh`가 바뀌었으면 `postgres-backup`을 다시 띄운다 —
+  그 파일은 파일 하나로 bind mount 돼 있어서 `git checkout`이 inode를 바꿔도 컨테이너가 옛
+  내용을 계속 보기 때문이다.
+
+### 되돌리기
+
+- 새 컨테이너가 시간 안에 healthy가 되지 않거나 「띄운 뒤 확인하는 것」에서 어긋나면 스크립트가
+  **배포 전 커밋(브랜치에 있었으면 그 브랜치)과 직전 이미지로 스스로 되돌리고** 실패로 끝낸다.
+  되돌린 뒤에도 뜨지 않으면 그 사실을 적는다.
+- 다음 세 경우에는 되돌리지 않고 멈춘다. 그때 서버의 `.env`와 커밋은 **새 것 그대로** 남는다.
+  1. `backend-api`는 새 이미지로 healthy인데 다른 서비스가 준비되지 않은 경우(예: worker가
+     다시 뜨기를 되풀이). API는 떠 있으므로 서버에서 그 서비스만 고친다.
+  2. 이번 배포가 **Flyway migration을 더하거나 고친 경우**(이름만 바꾼 것도 Flyway에는 새
+     migration이다). 또는 배포된 백엔드 이미지가 어느 커밋인지 태그에서 되짚을 수 없는 경우.
+     스키마가 이미 올라갔으면 옛 이미지는 뜨지 않는다. migration 파일이 **지워지기만** 한
+     배포(옛 커밋으로 되돌리는 경우)는 그대로 되돌린다 — 돌아갈 이미지가 스키마가 더 올라간
+     쪽이기 때문이다.
+  3. 같은 태그를 다시 배포하다 실패한 경우. `docker load`가 그 태그의 내용을 덮어써서 돌아갈
+     이전 이미지가 남아 있지 않다.
+- 뜬 뒤에 되돌리려면 **같은 워크플로를 이전 머지 커밋의 SHA로 다시 실행한다**. 러너가 그
+  커밋에서 이미지를 다시 만들므로 서버에 옛 이미지가 남아 있지 않아도 된다.
+- **그 사이에 마이그레이션이 적용됐으면 옛 이미지는 뜨지 않는다. 워크플로는 DB를 복원하지
+  않는다.** 덤프는 서버의 `POSTGRES_BACKUP_DIR`(`backups/postgres/`, `latest.dump`가 최신
+  성공본)에 있고, 복원은 운영자가 직접 한다 —
+  [`docs/pilot-runbook.md`](pilot-runbook.md) 「PostgreSQL 영속성과 백업」의 `pg_restore`
+  절차가 그 방법이며, 그 문서가 적은 대로 **운영 DB 복구는 쓰기를 멈추고 별도 보존본을 만든
+  뒤에 하는 파괴적 절차다**(`docker compose down -v`는 쓰지 않는다). 이 서버는 원격 백업이
+  꺼져 있어 복구에 쓸 수 있는 것은 이 서버의 덤프뿐이다(§12).
+- **GitHub를 쓸 수 없을 때**는 서버에서 직접 한다. 세 파일 묶음(§5.1)으로.
+
+  ```bash
+  cd ~/project/easy-doc
+  COMPOSE="-f compose.yml -f compose.pilot.yml -f compose.production.yml"
+  git checkout --detach <이전 커밋>
+  # .env의 BACKEND_IMAGE·FRONTEND_IMAGE를 서버에 남아 있는 이전 태그로 바꾼다
+  docker compose $COMPOSE config --quiet
+  docker compose $COMPOSE up -d --no-build --wait              # 백엔드까지 되돌릴 때
+  docker compose $COMPOSE up -d --no-build --no-deps --wait frontend   # 프런트만 되돌릴 때
+  ```
+
+  **`.env`를 고친 뒤에는 맨 `up -d`가 백엔드도 다시 만든다**(`env_file: .env`). 프런트만
+  바꾸는 것이 목적이면 반드시 `--no-deps … frontend` 쪽을 쓴다.
+
+- **이 방식을 끄려면** `production` 환경의 Secret을 지우고 서버의 `authorized_keys`에서 그
+  공개키를 뺀다. 그러면 §3 + §5의 수동 경로만 남는다.
+- 실행을 중간에 취소하거나 45분을 넘기면 서버의 `.env`와 커밋이 바뀐 채 남을 수 있다.
+  서버에서 `docker compose $COMPOSE ps`로 상태를 보고 다시 실행한다.
+
+### 이 워크플로가 하지 않는 것
+
+- **백업 이미지(`easy-doc-postgres-backup`)를 빌드·전송하지 않는다.**
+  `ops/postgres-backup.Dockerfile`이 바뀐 커밋을 배포하면 그 사실만 알리므로, §3의 백업 이미지
+  절차를 따로 따른다.
+- **`.env`의 다른 줄을 고치지 않는다.** 비밀값·기능 플래그·메모리 상한 변경은 서버에서
+  운영자가 직접 하고(§2), 프런트에 박히는 읽기 수준 플래그를 바꿨으면 그 뒤에 이 워크플로를
+  한 번 더 돌려 이미지를 다시 만든다.
+- **첫 기동을 하지 않는다.** 볼륨·데이터 이관·Apache는 §1~§5의 몫이다.
+- **DB를 복원하지 않는다**(위 「되돌리기」).
