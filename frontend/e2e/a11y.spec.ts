@@ -16,7 +16,13 @@
 
 import { expect, test, type Page } from '@playwright/test'
 
-import { newAccount, signUpAndLand, verifyEmail, workspaceSelect } from './support/app'
+import {
+  newAccount,
+  scrollThroughReveals,
+  signUpAndLand,
+  verifyEmail,
+  workspaceSelect,
+} from './support/app'
 
 /** 모바일 최소 폭(DESIGN.md §14). `body { min-width: 320px }` 와 같은 값이다. */
 const MOBILE = { width: 320, height: 800 } as const
@@ -695,4 +701,115 @@ test('공개 화면은 200%에 해당하는 좁은 CSS 폭에서도 본문을 �
   await page.setViewportSize({ width: 320, height: 900 })
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   await expectNoPageOverflow(page)
+})
+
+/**
+ * 등장 효과(`src/components/Reveal.tsx`)는 실제 IntersectionObserver·계산된 CSS가 있어야
+ * 재진다 — jsdom에는 관찰자가 없어 `Reveal.test.tsx`는 상태 전이만 고정한다. 여기서는
+ * «숨은 블록이 정말 다시 보이는가»를 브라우저에서 확인한다. 등장을 못 끝내면 본문이
+ * 영구히 투명해지므로 접근성 결함이다.
+ */
+const pendingBlocks = (page: Page) => page.locator('[data-reveal="pending"]')
+
+/** 등장 대상 요소의 계산된 opacity 중 1이 아닌 것의 개수. */
+function hiddenRevealCount(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const targets = [
+      ...document.querySelectorAll('.reveal'),
+      ...document.querySelectorAll('.reveal-stagger > *'),
+    ]
+    return targets.filter((element) => getComputedStyle(element).opacity !== '1').length
+  })
+}
+
+test('랜딩의 숨은 블록은 스크롤하면 모두 나타난다', async ({ page }) => {
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    // 먼저 정말 숨었는지 확인한다 — 숨지 않았다면 이 테스트는 아무것도 재지 못한다.
+    await expect.poll(() => pendingBlocks(page).count()).toBeGreaterThan(0)
+
+    await scrollThroughReveals(page)
+
+    await expect.poll(() => pendingBlocks(page).count()).toBe(0)
+    await expect.poll(() => hiddenRevealCount(page)).toBe(0)
+  }
+})
+
+test('랜딩은 움직임 줄이기에서 아무것도 숨기지 않는다', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  await scrollThroughReveals(page)
+
+  expect(await page.locator('[data-reveal]').count()).toBe(0)
+  expect(await hiddenRevealCount(page)).toBe(0)
+})
+
+test('랜딩의 숨은 블록은 링크에 포커스가 가면 바로 보인다', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect.poll(() => pendingBlocks(page).count()).toBeGreaterThan(0)
+
+  const link = page.getByRole('link', { name: '예시 모두 보기' })
+  await expect(link.locator('xpath=ancestor::*[contains(@class,"reveal")][1]')).toHaveAttribute(
+    'data-reveal',
+    'pending',
+  )
+
+  // 스크롤로 등장한 것과 섞이지 않게 preventScroll 로 포커스만 준다.
+  await link.evaluate((element) => {
+    ;(element as HTMLElement).focus({ preventScroll: true })
+  })
+
+  // 200ms 상한이 「전이 없이 즉시」를 함께 보증한다 — 520ms 페이드를 타면 시간 안에
+  // opacity 가 1 이 되지 못해 실패한다. 단일 스냅샷 대신 폴링인 이유: 네이티브 focusin
+  // 에서 부른 setState 가 다음 프레임 안에 플러시된다는 보장이 없어 느린 CI 에서 흔들린다.
+  await expect
+    .poll(
+      () =>
+        link.evaluate((element) => {
+          const block = element.closest('.reveal')
+          return {
+            hasState: block?.hasAttribute('data-reveal') ?? null,
+            opacity: block === null ? null : getComputedStyle(block).opacity,
+          }
+        }),
+      { timeout: 200 },
+    )
+    .toEqual({ hasState: false, opacity: '1' })
+  await expect(link).toBeFocused()
+})
+
+test('랜딩 데스크톱 첫 화면은 히어로가 혼자 쓴다', async ({ page }) => {
+  // 숨은 블록의 translateY(16px)가 측정에 섞이지 않게 등장 효과를 끄고 레이아웃 값을 잰다.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1280, height: 720 },
+    { width: 1024, height: 768 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+
+    const measured = await page.evaluate(() => {
+      const heading = document.querySelector('#landing-document-examples-heading')
+      return {
+        headingTop: Math.round(heading?.getBoundingClientRect().top ?? -1),
+        viewportHeight: window.innerHeight,
+      }
+    })
+
+    // 아래 구역이 첫 화면에 걸쳐 보이면 "더 있다"가 아니라 잘린 화면으로 읽힌다.
+    expect(
+      measured.headingTop,
+      JSON.stringify({ ...viewport, ...measured }),
+    ).toBeGreaterThanOrEqual(measured.viewportHeight)
+  }
 })

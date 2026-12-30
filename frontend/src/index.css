@@ -396,6 +396,85 @@ html[data-theme='dark'] {
     color: rgba(247, 245, 239, 0.6);
   }
 
+  /*
+   * 히어로가 데스크톱 첫 화면을 혼자 쓰게 한다 — 아래 구역이 걸쳐 보이면 "더 있다"가
+   * 아니라 잘린 화면으로 읽힌다. 11rem은 앱 바 + main의 py-6 + article 위 여백의
+   * 어림값이다. 「문서 예시 살펴보기」가 정말 첫 화면 밖에 있는지는 이 주석이 아니라
+   * `e2e/a11y.spec.ts`의 「랜딩 데스크톱 첫 화면은 히어로가 혼자 쓴다」가 잰다.
+   * 그리드가 items-center라 내용은 세로 가운데에 온다.
+   * lg 미만(모바일·태블릿)에는 주지 않는다 — 세로가 짧아 빈 공간만 늘어난다.
+   */
+  @media (min-width: 64rem) {
+    .landing-hero {
+      min-height: min(calc(100svh - 11rem), 56rem);
+    }
+  }
+
+  /*
+   * 스크롤 등장 — 아직 화면 아래에 있는 블록만 떠오른다(`components/Reveal.tsx`).
+   * 숨김 상태(`data-reveal='pending'`)는 첫 페인트 뒤에 클라이언트가 붙이므로 정적
+   * 프리렌더 HTML에는 없다. 시간·거리 값은 TS가 아니라 여기 변수에 둔다.
+   *
+   * 주의: Tailwind v4에서 utilities 레이어가 components 레이어를 이긴다 — 등장 대상
+   * 요소에 opacity-*·transform 유틸리티를 붙이면 이 규칙이 진다.
+   */
+  .reveal {
+    --reveal-shift: 16px;
+    --reveal-duration: 520ms;
+    --reveal-step: 80ms;
+    --reveal-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  /* 단일 블록은 자기 자신이, stagger는 직계 자식이 차례로 떠오른다. */
+  .reveal:not(.reveal-stagger)[data-reveal='pending'],
+  .reveal-stagger[data-reveal='pending'] > * {
+    opacity: 0;
+    transform: translateY(var(--reveal-shift));
+  }
+  .reveal:not(.reveal-stagger)[data-reveal='shown'],
+  .reveal-stagger[data-reveal='shown'] > * {
+    transition:
+      opacity var(--reveal-duration) var(--reveal-ease),
+      transform var(--reveal-duration) var(--reveal-ease);
+  }
+  .reveal-stagger[data-reveal='shown'] > * {
+    transition-delay: calc(var(--reveal-step) * var(--reveal-i, 0));
+  }
+  /* 중첩된 stagger가 바깥의 --reveal-i를 물려받지 않도록 0도 명시한다. */
+  .reveal-stagger > :nth-child(1) {
+    --reveal-i: 0;
+  }
+  .reveal-stagger > :nth-child(2) {
+    --reveal-i: 1;
+  }
+  .reveal-stagger > :nth-child(3) {
+    --reveal-i: 2;
+  }
+  .reveal-stagger > :nth-child(4) {
+    --reveal-i: 3;
+  }
+  .reveal-stagger > :nth-child(5) {
+    --reveal-i: 4;
+  }
+  .reveal-stagger > :nth-child(6) {
+    --reveal-i: 5;
+  }
+  /* 일곱째부터는 더 늦추지 않는다 — 기본값 0으로 돌아가면 첫 항목과 함께 튀어나온다. */
+  .reveal-stagger > :nth-child(n + 7) {
+    --reveal-i: 6;
+  }
+  /*
+   * 안전장치: 움직임을 줄여 달라고 했거나 인쇄 중이면 숨김 상태가 남아 있어도 보인다.
+   * Reveal 자체도 reduced-motion에서는 관찰자를 만들지 않지만, 설정을 도중에 바꾼
+   * 화면과 인쇄 미리보기에서 빈 블록이 남지 않게 한 겹 더 둔다.
+   */
+  @media (prefers-reduced-motion: reduce), print {
+    .reveal[data-reveal],
+    .reveal-stagger[data-reveal] > * {
+      opacity: 1 !important;
+      transform: none !important;
+    }
+  }
+
   .skip-link {
     /* 버튼이므로 §8.3 의 pill 규칙을 따른다 (이 파일의 다른 버튼과 같은 형태). */
     @apply fixed -left-[9999px] top-2 z-50 inline-flex min-h-11 items-center rounded-full bg-primary px-4 py-2 font-bold text-primary-foreground;

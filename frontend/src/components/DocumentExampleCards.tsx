@@ -1,11 +1,21 @@
 import { ArrowRight } from 'lucide-react'
 
+import { Reveal } from './Reveal'
 import { DOCUMENT_EXAMPLES, examplePath } from '../content/documentExamples'
 
-export function DocumentExampleCards({ heading = 'h3' }: { readonly heading?: 'h2' | 'h3' }) {
+const LIST_CLASS = 'grid gap-3 md:grid-cols-3 lg:gap-5'
+
+export function DocumentExampleCards({
+  heading = 'h3',
+  reveal = false,
+}: {
+  readonly heading?: 'h2' | 'h3'
+  /** 랜딩에서만 켠다 — 카드가 차례로 떠오른다. 예시 목록 화면은 지금 그대로다. */
+  readonly reveal?: boolean
+}) {
   const Heading = heading
-  return (
-    <ul className="grid gap-3 md:grid-cols-3 lg:gap-5">
+  const cards = (
+    <>
       {DOCUMENT_EXAMPLES.map((example) => (
         <li key={example.id}>
           <a
@@ -34,6 +44,15 @@ export function DocumentExampleCards({ heading = 'h3' }: { readonly heading?: 'h
           </a>
         </li>
       ))}
-    </ul>
+    </>
   )
+
+  if (reveal) {
+    return (
+      <Reveal as="ul" stagger className={LIST_CLASS}>
+        {cards}
+      </Reveal>
+    )
+  }
+  return <ul className={LIST_CLASS}>{cards}</ul>
 }

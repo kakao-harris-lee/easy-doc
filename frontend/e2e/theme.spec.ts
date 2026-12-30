@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
 
-import { API_BASE_URL, TOKEN_KEY } from './support/app'
+import { API_BASE_URL, TOKEN_KEY, scrollThroughReveals } from './support/app'
 
 const THEME_STORAGE_KEY = 'easy-doc-theme'
 const WORKSPACE_ID = 'theme-workspace'
@@ -1067,6 +1067,10 @@ test.describe('테마 디자인 브라우저 검증', () => {
     page,
   }, testInfo) => {
     await mockApi(page)
+    // 랜딩은 화면 아래 구역을 스크롤할 때 띄운다(`components/Reveal.tsx`). fullPage
+    // 스크린샷은 스크롤하지 않고 찍으므로 그대로 두면 아래쪽이 빈 채로 남는다 —
+    // 움직임 줄이기를 켜면 숨기지 않으므로 대표 화면이 온전히 찍힌다.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
 
     for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 1440, height: 1000 })
@@ -1136,11 +1140,15 @@ test.describe('테마 디자인 브라우저 검증', () => {
           await expectNoHorizontalOverflow(page)
 
           if (path === '/') {
+            // 랜딩의 화면 밖 블록은 opacity 0으로 숨어 있다(`components/Reveal.tsx`).
+            // 먼저 끝까지 굴려 전부 등장시킨 뒤에 색을 잰다 — 숨은 글의 색을 재면
+            // 측정 대상이 화면에 보이는 글이 아니다.
+            await scrollThroughReveals(page)
             const warning = page.getByRole('note')
             await expectTextContrast(warning)
             await expectTextContrast(warning.locator('svg'), 3)
             const examples = page.getByRole('region', { name: '문서 예시 살펴보기' })
-            await expectTextContrast(examples.getByText(/가정통신문·고객 안내문·제품 설명 예시를/))
+            await expectTextContrast(examples.getByText(/원문과 쉬운 글을 나란히/))
             await expectTextContrast(page.locator('mark.landing-highlight').first())
             await expectTextContrast(page.getByText(/카드 등록 없이 체험 5크레딧/))
             const heroExample = page.getByRole('link', { name: '문서 예시 보기', exact: true })

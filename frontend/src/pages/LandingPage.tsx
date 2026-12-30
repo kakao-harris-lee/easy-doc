@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 
 import { Badge } from '../components/ui/Badge'
 import { DocumentExampleCards } from '../components/DocumentExampleCards'
+import { Reveal } from '../components/Reveal'
 import { EXAMPLE_NOTICE, EXAMPLES_PATH } from '../content/documentExamples'
 import { DRAFT_NOTICE, SERVICE_DEFINITION } from '../content/identity'
 import { COMMON_PLAN_FEATURES, TARGET_PLANS } from '../content/plans/targetPlans'
@@ -57,12 +58,11 @@ const WORKFLOW_STEPS: readonly WorkflowStep[] = [
   },
   {
     title: '원문과 비교하며 고치기',
-    description:
-      '결과를 직접 편집하고, 아쉬운 문단만 다시 변환합니다. 어려운 낱말의 쉬운 표현도 찾아볼 수 있습니다.',
+    description: '결과를 직접 고치고, 아쉬운 문단만 다시 변환합니다.',
   },
   {
     title: '확인한 글 내려받기',
-    description: 'DOCX·HWPX는 올린 형식으로, 붙여넣은 글·TXT·PDF는 TXT로 내려받습니다.',
+    description: 'DOCX·HWPX는 올린 형식으로, 그 밖에는 TXT로 내려받습니다.',
   },
 ]
 
@@ -72,11 +72,15 @@ const WORKFLOW_STEPS: readonly WorkflowStep[] = [
  * 첫 화면에서 바꾸기 전후 문장을 바로 보여 준다 — 설명보다 결과가 빠르다. 그 아래로
  * 문서 예시와 맞는 문서, 작업 흐름, 요금, 가입 순서다. 자세한 사용법과 형식별 제약은
  * 가이드로 보낸다. 라임은 제목 한 구절과 바꾼 낱말에만 쓰는 형광펜이다.
+ *
+ * 첫 화면 밖의 구역은 스크롤하며 떠오른다(`components/Reveal.tsx`). 히어로 왼쪽 열은
+ * 감싸지 않는다 — 데스크톱에서 처음부터 보이는 글을 숨겼다 되살리면 깜빡인다. 요금표는
+ * stagger로 두지 않는다. 빈 카드 테두리가 먼저 보이기 때문이다.
  */
 export function LandingPage() {
   return (
-    <article className="landing-root flex flex-col gap-12 pb-12 pt-3 sm:gap-16 md:pt-8 lg:gap-20">
-      <header className="grid items-center gap-8 lg:grid-cols-2 lg:gap-16">
+    <article className="landing-root flex flex-col gap-16 pb-12 pt-3 sm:gap-24 md:pt-8 lg:gap-32">
+      <header className="landing-hero grid items-center gap-8 lg:grid-cols-2 lg:gap-16">
         <div>
           <h1
             aria-label="어려운 글을 누구나 읽기 쉬운 글로"
@@ -103,7 +107,7 @@ export function LandingPage() {
           </p>
         </div>
 
-        <div className="mx-auto w-full max-w-xl lg:max-w-none">
+        <Reveal stagger className="mx-auto w-full max-w-xl lg:max-w-none">
           <section
             aria-labelledby="landing-example-heading"
             className="landing-card overflow-hidden"
@@ -142,17 +146,17 @@ export function LandingPage() {
             <ShieldAlert className="mt-0.5 size-[18px] shrink-0" aria-hidden="true" />
             {DRAFT_NOTICE}
           </p>
-        </div>
+        </Reveal>
       </header>
 
       <section aria-labelledby="landing-document-examples-heading">
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <Reveal className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
           <div className="max-w-2xl">
             <h2 id="landing-document-examples-heading" className="section-title">
               문서 예시 살펴보기
             </h2>
             <p className="supporting-copy mt-2 text-muted-foreground">
-              가정통신문·고객 안내문·제품 설명 예시를 원문과 나란히 비교해 보세요.
+              원문과 쉬운 글을 나란히 비교해 보세요.
             </p>
           </div>
           <a
@@ -162,35 +166,43 @@ export function LandingPage() {
             예시 모두 보기
             <ArrowRight className="size-[18px]" aria-hidden="true" />
           </a>
-        </div>
-        <DocumentExampleCards />
-        <p className="supporting-copy mt-3 text-muted-foreground">{EXAMPLE_NOTICE}</p>
-        <div className="mt-8 grid gap-6 border-t landing-divide pt-6 md:grid-cols-2 md:gap-8">
-          {FIT_GROUPS.map((group) => (
-            <div key={group.title}>
-              <h3 className="text-base font-bold text-foreground">{group.title}</h3>
-              <ul className="mt-3 flex flex-wrap gap-2">
-                {group.items.map((item) => (
-                  <li key={item}>
-                    <Badge tone="neutral" withIcon={false} className={group.chipClassName}>
-                      {item}
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-        <p className="supporting-copy mt-4 text-muted-foreground">
-          원문에 있는 내용만 쉬운 글로 바꾸는 것이 목표입니다.
-        </p>
+        </Reveal>
+        <DocumentExampleCards reveal />
+        {/* 고지·칩·목표 문장은 한 덩어리로 차례차례 뜬다. p의 mt-3 은 래퍼로 옮겨
+            겉보기 간격을 그대로 둔다. */}
+        <Reveal stagger className="mt-3">
+          <p className="supporting-copy text-muted-foreground">{EXAMPLE_NOTICE}</p>
+          <div className="mt-8 grid gap-6 border-t landing-divide pt-6 md:grid-cols-2 md:gap-8">
+            {FIT_GROUPS.map((group) => (
+              <div key={group.title}>
+                <h3 className="text-base font-bold text-foreground">{group.title}</h3>
+                <ul className="mt-3 flex flex-wrap gap-2">
+                  {group.items.map((item) => (
+                    <li key={item}>
+                      <Badge tone="neutral" withIcon={false} className={group.chipClassName}>
+                        {item}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <p className="supporting-copy mt-4 text-muted-foreground">
+            원문에 있는 내용만 쉬운 글로 바꾸는 것이 목표입니다.
+          </p>
+        </Reveal>
       </section>
 
-      <section aria-labelledby="landing-workflow-heading" className="landing-band p-6 md:p-8">
+      <Reveal
+        as="section"
+        aria-labelledby="landing-workflow-heading"
+        className="landing-band p-6 md:p-8"
+      >
         <h2 id="landing-workflow-heading" className="section-title landing-band-heading">
-          쉬운 글 만들기부터 문서로 저장하기까지
+          넣고, 고치고, 내려받기
         </h2>
-        <ol className="mt-6 grid gap-4 md:grid-cols-3 md:gap-6">
+        <Reveal as="ol" stagger className="mt-6 grid gap-4 md:grid-cols-3 md:gap-6">
           {WORKFLOW_STEPS.map((step, index) => (
             <li
               key={step.title}
@@ -205,21 +217,24 @@ export function LandingPage() {
               </div>
             </li>
           ))}
-        </ol>
+        </Reveal>
         <p className="supporting-copy landing-band-muted mt-6 border-t landing-band-divide pt-4">
           DOCX·HWPX도 줄바꿈·표·쪽 배치가 달라질 수 있고, PDF는 원본 서식을 유지하지 않습니다.
         </p>
-      </section>
+      </Reveal>
 
       <section aria-labelledby="landing-plans-heading">
-        <h2 id="landing-plans-heading" className="section-title">
-          월 정기결제 플랜
-        </h2>
-        <p className="supporting-copy mt-2 text-muted-foreground">
-          제공량과 가격만 다릅니다. 필요한 분량에 맞춰 고르세요.
-        </p>
+        <Reveal>
+          <h2 id="landing-plans-heading" className="section-title">
+            월 정기결제 플랜
+          </h2>
+          <p className="supporting-copy mt-2 text-muted-foreground">
+            세 플랜은 제공량과 가격만 다릅니다.
+          </p>
+        </Reveal>
 
-        <ul
+        <Reveal
+          as="ul"
           aria-label="월 정기결제 플랜 가격"
           className="landing-card landing-plan-list mt-6 overflow-hidden"
         >
@@ -246,9 +261,9 @@ export function LandingPage() {
               </p>
             </li>
           ))}
-        </ul>
+        </Reveal>
 
-        <div className="mt-6 grid gap-6 md:grid-cols-2 md:gap-8">
+        <Reveal stagger className="mt-6 grid gap-6 md:grid-cols-2 md:gap-8">
           <div>
             <h3 className="text-base font-bold text-foreground">세 플랜 공통 기능</h3>
             <ul className="supporting-copy mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
@@ -265,10 +280,11 @@ export function LandingPage() {
               <li>플랜·사용량 화면에서 구독 갱신 중단을 선택할 수 있습니다.</li>
             </ul>
           </div>
-        </div>
+        </Reveal>
       </section>
 
-      <section
+      <Reveal
+        as="section"
         aria-labelledby="landing-start-heading"
         className="landing-card flex flex-col gap-5 px-5 py-6 sm:px-8 sm:py-8 lg:flex-row lg:items-center lg:justify-between"
       >
@@ -284,7 +300,7 @@ export function LandingPage() {
             이용 가이드 보기
           </a>
         </div>
-      </section>
+      </Reveal>
     </article>
   )
 }

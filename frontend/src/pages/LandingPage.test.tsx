@@ -150,9 +150,7 @@ describe('랜딩 화면', () => {
   it('문서 작업 흐름은 세 단계와 형식 안내 한 문장이다', () => {
     renderLanding()
 
-    const workflow = screen.getByRole('region', {
-      name: '쉬운 글 만들기부터 문서로 저장하기까지',
-    })
+    const workflow = screen.getByRole('region', { name: '넣고, 고치고, 내려받기' })
     const steps = within(within(workflow).getByRole('list')).getAllByRole('listitem')
     expect(steps).toHaveLength(3)
     expect(workflow).not.toHaveClass('shadow-card')
@@ -172,9 +170,7 @@ describe('랜딩 화면', () => {
     const article = screen.getByRole('article')
     const hero = container.querySelector('header')!
     const examples = screen.getByRole('region', { name: '문서 예시 살펴보기' })
-    const workflow = screen.getByRole('region', {
-      name: '쉬운 글 만들기부터 문서로 저장하기까지',
-    })
+    const workflow = screen.getByRole('region', { name: '넣고, 고치고, 내려받기' })
     const plans = screen.getByRole('region', { name: '월 정기결제 플랜' })
     const finalActions = screen.getByRole('region', { name: '내 문서를 쉬운 글로 바꿔 보세요' })
 
@@ -242,6 +238,44 @@ describe('랜딩 화면', () => {
       screen.queryByText('결제 가능 여부와 이용 시작은 플랜·사용량 화면에서 확인하세요.'),
     ).not.toBeInTheDocument()
     expect(screen.queryByText('로그인 후 확인할 수 있습니다.')).not.toBeInTheDocument()
+  })
+
+  it('스크롤 등장 블록을 표시하되 첫 렌더에는 숨김 상태를 찍지 않는다', () => {
+    const { container } = renderLanding()
+
+    const examples = screen.getByRole('region', { name: '문서 예시 살펴보기' })
+    const workflow = screen.getByRole('region', { name: '넣고, 고치고, 내려받기' })
+    const finalActions = screen.getByRole('region', { name: '내 문서를 쉬운 글로 바꿔 보세요' })
+
+    // 밴드와 마무리 구역은 통째로 한 덩어리로 떠오른다.
+    expect(workflow).toHaveClass('reveal')
+    expect(finalActions).toHaveClass('reveal')
+
+    // 목록 안쪽은 항목이 차례로 떠오른다.
+    expect(within(workflow).getByRole('list')).toHaveClass('reveal', 'reveal-stagger')
+    const exampleCards = within(examples).getAllByRole('list')[0]!
+    expect(within(exampleCards).getAllByRole('listitem').length).toBeGreaterThan(1)
+    expect(exampleCards).toHaveClass('reveal', 'reveal-stagger')
+
+    // 요금표는 빈 카드 테두리가 먼저 보이지 않도록 한 덩어리로만 떠오른다.
+    const priceTable = screen.getByRole('list', { name: '월 정기결제 플랜 가격' })
+    expect(priceTable).toHaveClass('reveal')
+    expect(priceTable).not.toHaveClass('reveal-stagger')
+
+    // 히어로 제목은 첫 화면에 있으므로 등장 대상이 아니다.
+    expect(screen.getByRole('heading', { level: 1 }).closest('.reveal')).toBeNull()
+
+    // jsdom에는 IntersectionObserver가 없다 — 관찰자가 없으면 숨김 상태도 없다.
+    expect(container.querySelectorAll('[data-reveal]')).toHaveLength(0)
+  })
+
+  it('줄이기 전의 긴 문구를 더는 쓰지 않는다', () => {
+    const { container } = renderLanding()
+
+    expect(container.textContent).not.toContain('가정통신문·고객 안내문·제품 설명 예시를')
+    expect(container.textContent).not.toContain('쉬운 글 만들기부터 문서로 저장하기까지')
+    expect(container.textContent).not.toContain('어려운 낱말의 쉬운 표현도 찾아볼 수 있습니다')
+    expect(container.textContent).not.toContain('필요한 분량에 맞춰 고르세요')
   })
 
   it('경쟁 제품 이름이나 과장된 약속을 적지 않는다', () => {
