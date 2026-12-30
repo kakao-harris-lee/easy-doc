@@ -303,7 +303,7 @@ else
 fi
 
 verify_service() { # 서비스 기대이미지
-  local service=$1 expected=$2 containers container state image state_name restarting restarts
+  local service=$1 expected=$2 containers container state image state_name restarting restarts health
   # 맨 `ps -q` 는 돌고 있는 **서비스** 컨테이너만 센다 — 운영자가 띄워 둔 일회성
   # `compose run` 컨테이너(옛 이미지로 돌 수 있다)는 여기에 끼지 않는다.
   containers=$(compose ps -q "$service")
@@ -313,10 +313,11 @@ verify_service() { # 서비스 기대이미지
   fi
   while IFS= read -r container; do
     [ -n "$container" ] || continue
+    # healthcheck 가 없는 서비스(frontend, backend-worker)는 health 가 none 으로 나온다.
     state=$(docker inspect \
-      --format '{{.Config.Image}} {{.State.Status}} {{.State.Restarting}} {{.RestartCount}}' \
+      --format '{{.Config.Image}} {{.State.Status}} {{.State.Restarting}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
       "$container") || return 1
-    read -r image state_name restarting restarts <<< "$state"
+    read -r image state_name restarting restarts health <<< "$state"
     case $image in
       *:*) ;;
       ?*) image=$image:latest ;;
@@ -331,6 +332,10 @@ verify_service() { # 서비스 기대이미지
     fi
     if [ "$restarting" != false ] || [ "$restarts" != 0 ]; then
       echo "$service 가 다시 뜨기를 되풀이하고 있다(restarting=$restarting, 재시작 $restarts회)" >&2
+      return 1
+    fi
+    if [ "$health" != healthy ] && [ "$health" != none ]; then
+      echo "$service 의 health 가 $health 다" >&2
       return 1
     fi
   done <<< "$containers"
@@ -373,9 +378,13 @@ if [ "$up_ok" = 0 ] || [ "$verify_ok" = 0 ]; then
   status
   echo '자세한 로그는 서버에서 docker compose -f compose.yml -f compose.pilot.yml -f compose.production.yml logs 로 본다' >&2
 
-  if [ "$verify_ok" = 1 ]; then
+  if [ "$verify_ok" = 1 ] && [ "$mode" = all ]; then
     # 바꾼 서비스는 모두 새 이미지로 떠서 확인까지 통과했다 — 되돌릴 이유가 없다.
     echo '바꾼 서비스는 새 이미지로 떠서 확인까지 통과했지만, 이 배포가 바꾸지 않은 서비스가 준비되지 않았다. 되돌리지 않고 실패로 끝낸다 — 위 상태 표에서 어느 서비스인지 본다' >&2
+  elif [ "$verify_ok" = 1 ]; then
+    # frontend 범위의 up 은 `--no-deps frontend` 라 프런트만 기다린다 — 다른 서비스 탓이
+    # 아니다. compose 는 실패라는데 프런트는 새 이미지로 떠서 / 에 응답하는 상태다.
+    echo 'compose 는 실패를 알렸지만 프런트는 새 이미지로 떠서 / 에 응답한다. 되돌리지 않고 실패로 끝낸다 — 위 상태 표와 로그로 compose 가 무엇을 실패로 봤는지 본다' >&2
   elif [ "$rollback_allowed" = 0 ]; then
     echo '위에 적은 이유로 되돌리지 않는다. 서버의 .env 와 커밋은 새 것 그대로다 — docs/production-runbook.md §13 「되돌리기」를 따른다' >&2
   elif [ "$frontend_image" = "$previous_frontend_image" ] \

@@ -194,29 +194,34 @@ case "${1:-}" in
     [ $# -gt 0 ] && shift || true
     case "$command" in
       ps)
-        quiet=0 all=0 running=0 service=
+        quiet=0 all=0 service=
         while [ $# -gt 0 ]; do
           case "$1" in
             -aq | -qa) quiet=1; all=1; shift ;;
             -a) all=1; shift ;;
             -q) quiet=1; shift ;;
-            --status) [ "$2" = running ] && running=1 || true; shift 2 ;;
+            --status)
+              # deploy.sh 는 쓰지 않는다 — 흉내 내는 대신 소리 내어 실패한다.
+              echo "stub: compose ps --status 는 흉내 내지 않는다" >&2
+              exit 1
+              ;;
             --format) shift 2 ;;
             -*) shift ;;
             *) service=$1; shift ;;
           esac
         done
-        # Compose v5.1.3 에서 잰 세 가지를 그대로 흉내 낸다(서비스 컨테이너 + 돌고 있는
-        # 일회성 `compose run` 컨테이너가 함께 있을 때):
+        # Compose v5.1.3 에서 잰 것(서비스 컨테이너 + 돌고 있는 일회성 `compose run`
+        # 컨테이너가 함께 있을 때):
         #   ps -q <서비스>                 → 서비스 컨테이너만(일회성 제외)
         #   ps -aq <서비스>                → 전부
-        #   ps -q --status running <서비스> → 돌고 있는 것 전부(일회성 포함)
-        # 다시 뜨는 중(restarting)인 서비스 컨테이너는 맨 ps 에도 나온다.
-        awk -F'|' -v s="$service" -v a="$all" -v r="$running" -v q="$quiet" '
+        #   ps -q --status running <서비스> → 돌고 있는 것 전부(일회성 포함) — deploy.sh 가
+        #     `--status running` 을 쓰지 않는 이유다.
+        # restarting 인 서비스 컨테이너가 맨 ps 에 나오는지는 재 보지 않았다. 나온다고 가정해
+        # 두어야 verify_service 의 Restarting/RestartCount 확인이 테스트에서 닿는다.
+        awk -F'|' -v s="$service" -v a="$all" -v q="$quiet" '
           {
             if (s != "" && $1 != s) next
-            if (r == 1) keep = ($5 == "running")
-            else if (a == 1) keep = 1
+            if (a == 1) keep = 1
             else keep = (($5 == "running" || $5 == "restarting") && $8 != "true")
             if (keep) { if (q == 1) print $2; else print $1, $3, $5 }
           }' "$containers"
@@ -277,15 +282,21 @@ case "${1:-}" in
             frontend) image=$(env_value FRONTEND_IMAGE) ;;
             *) image=$(env_value BACKEND_IMAGE) ;;
           esac
+          # backend-worker 에는 healthcheck 가 없다 — docker 가 health 를 알리지 않는다.
           health=healthy
           [ "$service" = backend-worker ] && health=none || true
-          # STUB_UP_STATE='<서비스>=<상태>,<재시작중>,<재시작횟수> …' 로 뜬 뒤 상태를 정한다.
+          # STUB_UP_STATE='<서비스>=<상태>,<재시작중>,<재시작횟수>[,<health>] …' 로
+          # 뜬 뒤 상태를 정한다. health 를 빼면 위 기본값을 쓴다.
+          # STUB_UP_STATE_FIRST_ONLY 를 주면 첫 up 에만 적용한다 — 되돌린 up 은
+          # 이전 이미지로 멀쩡히 뜨는 경우를 흉내 낼 때 쓴다.
           container_status=running container_restarting=false container_restarts=0
+          [ -z "${STUB_UP_STATE_FIRST_ONLY:-}" ] || [ "$count" = 1 ] || STUB_UP_STATE=
           for entry in ${STUB_UP_STATE:-}; do
             case "$entry" in
               "$service="*)
                 IFS=, read -r container_status container_restarting container_restarts \
-                  <<< "${entry#*=}"
+                  container_health <<< "${entry#*=}"
+                [ -z "${container_health:-}" ] || health=$container_health
                 ;;
             esac
           done
@@ -362,9 +373,10 @@ case "${1:-}" in
       case "$format" in
         '{{.Config.Image}}') printf '%s\n' "$image" ;;
         '{{.State.Status}}') printf '%s\n' "$status" ;;
-        '{{.Config.Image}} {{.State.Health.Status}}') printf '%s %s\n' "$image" "$health" ;;
-        '{{.Config.Image}} {{.State.Status}} {{.State.Restarting}} {{.RestartCount}}')
-          printf '%s %s %s %s\n' "$image" "$status" "$restarting" "$restarts"
+        '{{.Config.Image}} {{.State.Status}} {{.State.Restarting}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}')
+          # healthcheck 가 없는 서비스는 상태 파일에 health 를 none 으로 적어 둔다 —
+          # 위 템플릿의 else 가지가 내는 값과 같다.
+          printf '%s %s %s %s %s\n' "$image" "$status" "$restarting" "$restarts" "$health"
           ;;
         *) echo "stub: 모르는 format $format" >&2; exit 1 ;;
       esac
@@ -404,6 +416,7 @@ new_case() {
   export STUB_DIR="$state"
   export PATH="$case_dir/bin:$base_path"
   unset STUB_UP_FAIL STUB_UP_FAIL_APPLY STUB_UP_SKIP_APPLY STUB_UP_STATE \
+    STUB_UP_STATE_FIRST_ONLY \
     STUB_BACKUP_FAIL STUB_CONFIG_FAIL STUB_CURL_FAIL STUB_PORT_EMPTY STUB_FRONTEND_ADDRESS
   cp "$server/.env" "$case_dir/env.before"
 }
@@ -694,8 +707,7 @@ run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
 assert_eq '종료 코드' 0 "$rc"
 assert_not_contains '표준오류' 'stub:' "$(stderr_of)"
 assert_not_contains '표준오류' 'No such object' "$(stderr_of)"
-log_has 'inspect --format {{.Config.Image}} {{.State.Status}} {{.State.Restarting}} {{.RestartCount}} c-worker-2' \
-  || fail '두 번째 worker 컨테이너를 확인하지 않았다'
+log_has 'c-worker-2' || fail '두 번째 worker 컨테이너를 확인하지 않았다'
 end_case
 
 new_case 'deploy all: 옛 이미지로 남은 일회성 worker 컨테이너는 배포를 막지 않는다'
@@ -819,6 +831,19 @@ assert_eq 'FRONTEND_IMAGE' "$new_frontend" "$(env_line FRONTEND_IMAGE)"
 assert_eq 'up 호출 수' 1 "$(log_count ' up -d ')"
 end_case
 
+new_case 'deploy frontend: up 이 실패해도 프런트가 새 이미지로 응답하면 되돌리지 않는다'
+# `--no-deps frontend` 는 프런트만 기다린다 — "바꾸지 않은 서비스 탓"이라고 말하면 안 된다.
+new_frontend="easy-doc-frontend:20261202-${c_frontend:0:8}"
+printf '%s\n' "$new_frontend" >> "$state/images"
+export STUB_UP_FAIL=all STUB_UP_FAIL_APPLY=frontend
+run_deploy deploy "$server" "$c_frontend" frontend "$new_frontend"
+[ "$rc" != 0 ] || fail 'compose 실패를 성공으로 끝냈다'
+assert_contains '안내' 'compose 는 실패를 알렸지만' "$(stderr_of)"
+assert_not_contains '안내' '바꾸지 않은 서비스' "$(stderr_of)"
+assert_eq 'HEAD' "$c_frontend" "$(head_of)"
+assert_eq 'up 호출 수' 1 "$(log_count ' up -d ')"
+end_case
+
 new_case 'deploy all: up 이 성공해도 프런트가 / 에 응답하지 않으면 되돌리고 복구를 확인한다'
 new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
 new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
@@ -874,6 +899,61 @@ for worker_state in 'running,true,3' 'restarting,false,0'; do
   assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
   end_case
 done
+
+new_case 'deploy all: up 이 실패하고 backend-api 가 starting 이면 되돌린다'
+# `up --wait` 가 all 에서 실패하는 가장 흔한 이유다 — 확인이 health 를 보지 않으면
+# "바꾸지 않은 서비스 탓"으로 흘러 API 가 죽은 채로 남는다.
+new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
+new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
+printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
+export STUB_UP_FAIL=first STUB_UP_FAIL_APPLY='frontend backend-api backend-worker' \
+  STUB_UP_STATE='backend-api=running,false,0,starting' STUB_UP_STATE_FIRST_ONLY=1
+run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
+[ "$rc" != 0 ] || fail 'starting 인 backend-api 를 성공으로 끝냈다'
+assert_contains '오류 메시지' 'backend-api' "$(stderr_of)"
+assert_contains '오류 메시지' 'starting' "$(stderr_of)"
+assert_eq 'HEAD' "$c_base" "$(head_of)"
+assert_env_untouched
+assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
+assert_contains '안내' '되돌렸고 확인까지 통과했다' "$(stderr_of)"
+end_case
+
+new_case 'deploy all: backend-api 가 starting 이어도 마이그레이션을 더했으면 되돌리지 않는다'
+new_frontend="easy-doc-frontend:20261202-${c_migration:0:8}"
+new_backend="easy-doc-backend:20261202-${c_migration:0:8}"
+printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
+export STUB_UP_FAIL=all STUB_UP_FAIL_APPLY='frontend backend-api backend-worker' \
+  STUB_UP_STATE='backend-api=running,false,0,starting'
+run_deploy deploy "$server" "$c_migration" all "$new_frontend" "$new_backend"
+[ "$rc" != 0 ] || fail 'starting 인 backend-api 를 성공으로 끝냈다'
+assert_eq 'HEAD' "$c_migration" "$(head_of)"
+assert_eq 'BACKEND_IMAGE' "$new_backend" "$(env_line BACKEND_IMAGE)"
+assert_eq 'up 호출 수' 1 "$(log_count ' up -d ')"
+end_case
+
+new_case 'deploy all: up 이 성공해도 backend-api 가 unhealthy 면 되돌린다'
+new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
+new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
+printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
+export STUB_UP_STATE='backend-api=running,false,0,unhealthy' STUB_UP_STATE_FIRST_ONLY=1
+run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
+[ "$rc" != 0 ] || fail 'unhealthy 인 backend-api 를 성공으로 끝냈다'
+assert_contains '오류 메시지' 'unhealthy' "$(stderr_of)"
+assert_eq 'HEAD' "$c_base" "$(head_of)"
+assert_env_untouched
+assert_eq 'up 호출 수' 2 "$(log_count ' up -d ')"
+end_case
+
+new_case 'deploy all: healthcheck 가 없는 서비스(none)는 확인을 통과한다'
+# backend-worker 는 health 가 none 으로 뜬다 — 그것만으로 실패가 되면 안 된다.
+new_frontend="easy-doc-frontend:20261202-${c_backend:0:8}"
+new_backend="easy-doc-backend:20261202-${c_backend:0:8}"
+printf '%s\n%s\n' "$new_frontend" "$new_backend" >> "$state/images"
+run_deploy deploy "$server" "$c_backend" all "$new_frontend" "$new_backend"
+assert_eq '종료 코드' 0 "$rc"
+grep -q "^backend-worker|c-worker|$new_backend|none|running|" "$state/containers" \
+  || fail 'worker 가 health none 으로 뜬 상태가 아니다'
+end_case
 
 new_case 'deploy all: worker 가 되풀이해 떠도 마이그레이션을 더했으면 되돌리지 않는다'
 new_frontend="easy-doc-frontend:20261202-${c_migration:0:8}"
